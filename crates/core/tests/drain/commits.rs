@@ -11,6 +11,7 @@ use register_core::event::{self, AbsolutePath, Phase};
 use register_core::ids::{SessionKey, SnapshotId};
 use register_core::json;
 use register_core::ledger::Ledger;
+use register_core::link::Observer;
 use register_core::record::{Body, Evidence, Link, LinkKind, Record, Void};
 use register_core::redaction::{Options, redact_transcript};
 
@@ -185,8 +186,13 @@ fn a_commit_is_decided_once_and_again_when_there_is_news() {
     }
 }
 
-fn facts(lines: &[String]) -> SessionFacts {
-    let text = header(ONE, None) + &lines.concat();
+pub fn facts(lines: &[String]) -> SessionFacts {
+    facts_under(None, lines)
+}
+
+/// The same for a session that another one started.
+pub fn facts_under(parent: Option<&str>, lines: &[String]) -> SessionFacts {
+    let text = header(ONE, parent) + &lines.concat();
     let custom = Custom::new(&[], &[]).unwrap();
     let options = Options {
         custom: &custom,
@@ -248,7 +254,9 @@ impl Case {
             (key(session), member)
         });
         let members = members.collect();
-        let decided = decide(&commit, &history, &[path(HERE)], &members, time(now)).unwrap();
+        let observer = Observer::from(&commit);
+        let here = [path(HERE)];
+        let decided = decide(&commit, &observer, &history, &here, &members, time(now)).unwrap();
         for link in &decided.links {
             assert_eq!((link.at(), link.commit()), (time(105), &commit_id('a', 1)));
         }
@@ -257,7 +265,7 @@ impl Case {
 }
 
 /// Where Git says which commit it made.
-fn shown() -> String {
+pub fn shown() -> String {
     format!("[main {}] x", &commit_id('a', 1).as_str()[..7])
 }
 

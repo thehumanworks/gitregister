@@ -6,7 +6,7 @@ use crate::{Candidate, Moment, Name};
 
 pub(crate) const DAY: u64 = 86_400;
 /// How the name of a file ends, as it is written and as it is compressed.
-const ENDINGS: [&str; 2] = [".jsonl", ".jsonl.zst"];
+pub(crate) const ENDINGS: [&str; 2] = [".jsonl", ".jsonl.zst"];
 /// The most days that later files are looked for in. The ID of a thread can state any time since 1970.
 const MAX_DAYS: usize = 1000;
 

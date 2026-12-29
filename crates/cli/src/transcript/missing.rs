@@ -135,16 +135,6 @@ pub(super) fn not_got(lacks: &Lacks, said: &[String], program: &str) -> Missing 
     Missing::new(state(lacks), problem)
 }
 
-/// A purge at the same time could not be kept out, and could leave the transcript here.
-pub(super) fn without_locks(lacks: &Lacks, program: &str) -> Missing {
-    let problem = format!(
-        "{}, and nothing was fetched: the file system of this clone has no locks, so a purge at the same time could leave the transcript here. Run this in a clone on a file system that has locks, such as a local disk. {}",
-        lead(lacks),
-        what_else(lacks, program)
-    );
-    Missing::new(state(lacks), problem)
-}
-
 fn lead(lacks: &Lacks) -> String {
     let key = lacks.session.as_str();
     match state(lacks) {

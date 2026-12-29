@@ -1,14 +1,19 @@
 //! What the commands that share the register have in common (ARCHITECTURE section 5.5): the settings and the state files of
 //! a remote, and the two halves of a synchronisation.
 
+pub(crate) mod auto;
 pub mod command;
 pub mod copies;
 pub mod cut_short;
+pub mod diagnosis;
 pub mod gate;
 mod late;
 pub mod leaving;
 pub mod left;
 mod letters;
+mod markers;
+pub(crate) use markers::combine_pushes;
+pub(crate) mod merges;
 mod publish;
 pub mod published;
 pub mod purging;
@@ -18,6 +23,7 @@ pub mod received;
 pub mod removal;
 mod report;
 mod restore;
+pub mod scrubbing;
 mod sent;
 mod sessions;
 pub mod settings;

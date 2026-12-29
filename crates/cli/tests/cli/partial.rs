@@ -172,21 +172,44 @@ impl Fixture {
     /// Makes the ledger larger than what is read at once, with links of one commit that are as large as a record can be. They
     /// are never read.
     pub fn overfill(&self) {
+        self.overfill_for(&"cd".repeat(20));
+    }
+
+    fn overfill_for(&self, commit: &str) {
         let store = self.store();
         let blob = object(&store, "blob", &[b' '; 65_536]);
-        let commit = "cd".repeat(20);
         let mut stream = format!(
             "commit refs/planted\nmark :1\ncommitter gitregister <gitregister@localhost> 1 +0000\ndata 8\nrecords\n\nfrom {LEDGER_REF}^0\n"
         );
         // 8,192 of them are 512 MiB.
         for number in 0..8_193_u32 {
-            let path = record_path("links", &commit, &number.to_be_bytes());
+            let path = record_path("links", commit, &number.to_be_bytes());
             stream += &format!("M 100644 {blob} {path}\n");
         }
         stream += "get-mark :1\n";
         let id = git_with(&store, &["fast-import", "--quiet"], stream.as_bytes());
         git_with(&store, &["update-ref", "-d", "refs/planted"], b"");
         point(&store, LEDGER_REF, &id);
+    }
+}
+
+// REQ-QUERY-002, REQ-NFR-005: unreadable links in the first batch cannot be shown as an empty sessions column.
+#[test]
+fn a_commit_whose_links_alone_exceed_the_limit() {
+    let fixture = Fixture::with_store("sha1");
+    fixture.ok(&["link", "HEAD", KEY]);
+    let old = fixture.id("HEAD");
+    fixture.overfill_for(&old);
+    git(
+        &fixture.code,
+        &["commit", "-q", "--allow-empty", "-m", "later"],
+    );
+    for form in [vec!["log"], vec!["log", "--json"]] {
+        let err = fixture.refused(&form);
+        assert!(err.contains("larger than the limit of 536870912"), "{err}");
+        let mut range = form;
+        range.push("HEAD~1..HEAD");
+        assert!(fixture.ok(&range).contains("later"));
     }
 }
 

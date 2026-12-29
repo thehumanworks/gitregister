@@ -500,3 +500,30 @@ fn a_configuration_that_cannot_be_read_leaves_the_question_open() {
     assert!(!commands.any(|line| line.contains("verify-commit")));
     assert_eq!(signed.note(), note);
 }
+
+// REQ-LEDGER-006. A fresh unsigned history can be joined to an older signed ledger.
+#[test]
+fn a_signed_join_is_no_reason_to_trust_an_unsigned_line() {
+    each(|signed| {
+        let good = Some("good");
+        let first = signed.commit(good, None);
+        let other = signed.commit(None, None);
+        let join = signed.with_parents(good, &[&first, &other]);
+        signed.publish("origin", &join);
+        for args in [&REQUIRED[..], &["verify", "--require-signed", "--full"]] {
+            let red = signed.run(args);
+            assert_fails(&red, &[(&other, "origin")]);
+            assert!(
+                red.ran.out.contains("Ask who published it."),
+                "{}",
+                red.ran.out
+            );
+            assert!(!red.ran.out.contains("signedFrom"), "{}", red.ran.out);
+        }
+        // The user can still name that commit explicitly.
+        signed.from("origin", other.as_str());
+        let green = signed.run(&REQUIRED);
+        assert_eq!(green.ran.status, 0, "{}", green.ran.out);
+        assert!(green.ran.out.contains("1 left out by signedFrom"));
+    });
+}

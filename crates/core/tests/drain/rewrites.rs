@@ -847,6 +847,24 @@ fn tell_the_rest(world: &mut World) {
     world.add(90, Body::Session(session(160, ONE, Phase::Stop)));
 }
 
+// REQ-LINEAGE-001 (ARCHITECTURE section 5.1): the rewrite arrives after a drain saw that nothing reached the old commit.
+// Its event still waits for a transcript. Only the note of when it lost its ref goes away.
+#[test]
+fn a_rewrite_ends_the_minute_of_its_old_commit() {
+    let mut world = replaced_before_decided("a");
+    let notes = [(name(11), time(102))].into();
+    world.tried = world.tried().with_unreached(notes).encode().unwrap();
+    world.made(&id('A'), 102, &[]);
+    world.add(20, rewrite(102, REBASE, &[('a', 'A')]));
+    world.drain();
+    assert!(world.has_event(11) && world.tried().is_decided(&name(11)));
+    assert!(!world.tried().unreached().contains_key(&name(11)));
+    tell_the_rest(&mut world);
+    world.drain();
+    assert_eq!(links(&world, 'A'), ["one rewritten a"]);
+    assert!(world.queue.is_empty());
+}
+
 // REQ-LINEAGE-001, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D56): the commit waits for its transcript when somebody
 // else amends or rebases it. What is known of it is copied at once, and the link that is found later follows.
 #[test]
@@ -1671,4 +1689,183 @@ fn a_failure_in_a_later_round_keeps_what_led_to_it() {
     first.drain();
     assert_eq!(links(&first, 'C'), ["one rewritten B"]);
     assert!(first.queue.is_empty());
+}
+
+/// The rebase left T alone, then T was amended. Its object is gone. Without the first
+/// event this looks like a squash that only used T on the way from a to N.
+fn a_rebase_that_left_one_alone(witness: u64) -> World {
+    let mut w = world(&["a one agent", "b two agent"], "abN");
+    w.add(witness, rewrite(160, REBASE, &[('T', 'T')]));
+    w.add(3, rewrite(118, REBASE, &[('a', 'T')]));
+    w.add(4, rewrite(129, AMEND, &[('T', 'N')]));
+    w.add(5, rewrite(121, REBASE, &[('b', 'N')]));
+    w
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-008 (§5.4): the file naming T as real must survive
+// a turn, a failed plan or a restart, even when its name sorts before the amendment.
+// model: RealSource.AmendHasWitness, RealSource.OnlyAmendOrigin
+#[test]
+fn a_rebase_that_left_a_commit_unchanged_stays_with_its_amendment() {
+    for witness in [1, 6] {
+        for why in ["busy", "failed", "write"] {
+            let mut w = a_rebase_that_left_one_alone(witness);
+            w.add(7, rewrite(108, REBASE, &[('a', 'a')]));
+            let mut direct = w.clone();
+            direct.drain();
+            let expected = ["one rewritten T", "two rewritten b"];
+            assert_eq!(links(&direct, 'N'), expected);
+            match why {
+                "busy" => stands(&mut w, 'N', Standing::Busy),
+                "failed" => stands(&mut w, 'N', Standing::Failed(Fault::Git)),
+                _ => w.store_fails = true,
+            }
+            w.drain();
+            assert!(w.has_event(4), "{why}");
+            assert!(w.has_event(witness), "{why}");
+            assert!(!w.has_event(7), "unrelated rebase, {why}");
+            assert_eq!(w.tries(&name(witness)), 0, "{why}");
+            stands(&mut w, 'N', Standing::Here);
+            w.store_fails = false;
+            w.drain();
+            assert_eq!(links(&w, 'N'), expected, "{why}");
+            assert!(w.queue.is_empty() && w.failed.is_empty(), "{why}");
+        }
+    }
+}
+
+// REQ-CAPTURE-008, REQ-LINEAGE-001 (§5.1 and §5.4). The evidence must be there
+// when a completed repair returns the failed chain. The witness itself never failed.
+// model: RealSource.EveryAmendDecided
+#[test]
+fn an_unchanged_pair_goes_aside_with_the_amendment_that_needs_it() {
+    let mut w = a_rebase_that_left_one_alone(1);
+    w.store_fails = true;
+    for _ in 0..3 {
+        w.drain();
+    }
+    assert!(w.failed.contains_key(&name(4).to_string()));
+    assert!(w.failed.contains_key(&name(1).to_string()));
+    assert_eq!(w.tries(&name(1)), 0);
+    w.queue.extend(std::mem::take(&mut w.failed));
+    w.store_fails = false;
+    w.drain();
+    assert_eq!(links(&w, 'N'), ["one rewritten T", "two rewritten b"]);
+    assert!(w.queue.is_empty());
+}
+
+// REQ-CAPTURE-009, REQ-LINEAGE-001. Even a whole batch of evidence leaves
+// room for its amend in the second round. The shell can still remember the
+// amend in its summary of earlier overflow after handing its file over.
+// model: RealSource.AmendHasWitness, RealSource.EveryAmendDecided
+#[test]
+fn a_full_batch_of_rebase_inputs_leaves_room_for_the_amend() {
+    let mut w = world(&["a one agent", "b two agent"], "abN");
+    let events = MAX_PAIRS.div_ceil(250) as u64;
+    for n in 1..=events {
+        w.add(n, rewrite(100, REBASE, &[('T', 'T'); 250]));
+    }
+    let amend = rewrite(129, AMEND, &[('T', 'N')]);
+    let later = [file(name(100), bytes(amend.clone()))];
+    w.replaced = batch(later, &Carried::default()).replaced;
+    w.add(100, amend);
+    w.add(101, rewrite(118, REBASE, &[('a', 'T')]));
+    w.add(102, rewrite(121, REBASE, &[('b', 'N')]));
+    let first = w.round(Carried::default());
+    assert!(first.more && first.settled.is_empty());
+    assert_eq!(first.kept.len(), events as usize);
+    let next = first
+        .carried
+        .for_next_turn(|event| w.queue.contains_key(&event.to_string()));
+    let last = w.round(next);
+    assert!(!last.more && !last.is_stalled);
+    assert_eq!(links(&w, 'N'), ["one rewritten T", "two rewritten b"]);
+    assert!(w.queue.is_empty());
+}
+
+// REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-LINEAGE-001. One file contains T → T and
+// x → X. After two failed writes of x's link the amend of T arrives behind a
+// full batch. Moving just the first file on a third failure would leave the
+// next turn to infer that T was temporary and give a's origin to N.
+// model: SourceBatches.OnlyJointAttempts, SourceBatches.KeepTheCount, SourceBatches.OnlyRealOrigin
+#[test]
+fn the_last_try_waits_for_an_amend_beyond_the_pair_limit() {
+    let mut w = world(&["a one agent", "b two agent", "x one agent"], "abNXY");
+    w.add(1, rewrite(100, REBASE, &[('T', 'T'), ('x', 'X')]));
+    w.store_fails = true;
+    w.drain();
+    w.drain();
+    assert_eq!(w.tries(&name(1)), 2);
+
+    // A separate file leads on from X and needs the link that has yet to arrive.
+    w.add(2, rewrite(105, AMEND, &[('X', 'Y')]));
+    for n in 0..MAX_PAIRS.div_ceil(250) as u64 {
+        w.add(3 + n, rewrite(110, REBASE, &[('c', 'c'); 250]));
+    }
+    w.add(100, rewrite(129, AMEND, &[('T', 'N')]));
+    w.add(101, rewrite(118, REBASE, &[('a', 'T')]));
+    w.add(102, rewrite(121, REBASE, &[('b', 'N')]));
+    let first = w.round(Carried::default());
+    assert!(first.more && !first.is_stalled && first.set_aside.is_empty());
+    assert_eq!(w.tries(&name(1)), 2);
+    assert_eq!(w.queue.len(), 5);
+    assert!(w.has_event(1) && w.has_event(2) && w.has_event(100));
+    assert_eq!(w.tries(&name(2)), 0);
+
+    let next = first
+        .carried
+        .for_next_turn(|event| w.queue.contains_key(&event.to_string()));
+    let mut still_failing = w.clone();
+    let last = still_failing.round(next.clone());
+    assert!(!last.more && !last.is_stalled);
+    for event in [1, 2, 100] {
+        assert!(still_failing.failed.contains_key(&name(event).to_string()));
+        assert!(!still_failing.has_event(event));
+    }
+
+    w.store_fails = false;
+    let last = w.round(next);
+    assert!(!last.more && !last.is_stalled);
+    assert_eq!(links(&w, 'N'), ["one rewritten T", "two rewritten b"]);
+    assert_eq!(links(&w, 'X'), ["one rewritten x"]);
+    assert_eq!(links(&w, 'Y'), ["one rewritten X"]);
+    assert!(w.queue.is_empty() && w.failed.is_empty());
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-008, REQ-CAPTURE-009. Reverse the file
+// order. The amendment has failed twice. Its recent timestamp must not
+// keep it asleep when the rebase finally fits beside it.
+// model: SourceBatches.OnlyJointAttempts, SourceBatches.KeepTheCount, SourceBatches.EveryBatchDrains
+#[test]
+fn the_last_try_of_a_recent_amend_waits_for_the_rebase_too() {
+    let mut w = world(&["T one agent", "x two agent"], "NX");
+    w.add(1, rewrite(180, AMEND, &[('T', 'N')]));
+    w.store_fails = true;
+    w.drain();
+    w.drain();
+    assert_eq!(w.tries(&name(1)), 2);
+    for n in 0..MAX_PAIRS.div_ceil(250) as u64 {
+        w.add(2 + n, rewrite(110, REBASE, &[('c', 'c'); 250]));
+    }
+    w.add(100, rewrite(170, REBASE, &[('T', 'T'), ('x', 'X')]));
+    let first = w.round(Carried::default());
+    assert!(first.more && !first.is_stalled && first.set_aside.is_empty());
+    assert_eq!(w.tries(&name(1)), 2);
+    assert_eq!(w.queue.len(), 2);
+
+    // The lock can also be retained for both rounds. A repeated failure
+    // on the second one puts the complete chain aside.
+    let mut failing = w.clone();
+    let last = failing.round(first.carried.clone());
+    assert!(!last.more && !last.is_stalled);
+    for event in [1, 100] {
+        assert!(failing.failed.contains_key(&name(event).to_string()));
+        assert!(!failing.has_event(event));
+    }
+    w.store_fails = false;
+    let last = w.round(first.carried);
+    assert!(!last.more && !last.is_stalled);
+    assert_eq!(links(&w, 'N'), ["one rewritten T"]);
+    assert_eq!(links(&w, 'X'), ["two rewritten x"]);
+    assert!(w.queue.is_empty() && w.failed.is_empty());
 }

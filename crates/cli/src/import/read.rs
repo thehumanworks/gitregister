@@ -1,6 +1,7 @@
 //! What a transcript says, by its adapter.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use register_adapters::{
     AdapterError, Format, Known, Limits, detect, entries_known, facts_known, tried_files,
@@ -104,14 +105,32 @@ pub fn is_excluded_known(
     if exclude.is_empty() {
         return false;
     }
-    let Ok(files) = tried_files(format, bytes, Limits::TRANSCRIPT, known) else {
+    match tried_files(format, bytes, Limits::TRANSCRIPT, known) {
+        Ok(files) => are_excluded(host, files, directories, exclude, worktrees, paths),
+        Err(_) => false,
+    }
+}
+
+/// The same for the names of files, each with the directory that it is told from when that is known.
+pub fn are_excluded(
+    host: &mut impl Host,
+    files: impl Iterator<Item = (String, Option<Arc<str>>)>,
+    directories: &[&str],
+    exclude: &Exclude,
+    worktrees: &[String],
+    paths: &mut RealPaths,
+) -> bool {
+    if exclude.is_empty() {
         return false;
-    };
-    let roots: Vec<String> = exclude
+    }
+    let roots: Option<Vec<String>> = exclude
         .roots()
         .iter()
-        .map(|root| paths.of(host, root))
+        .map(|root| paths.on_time(host, root))
         .collect();
+    let Some(roots) = roots else {
+        return true;
+    };
     let exclude = exclude.with_real_roots(&roots);
     let mut places = BTreeSet::new();
     for (file, directory) in files {
@@ -129,7 +148,11 @@ pub fn is_excluded_known(
         }
     }
     let mut places = places.iter();
-    places.any(|place| exclude.matches(&paths.of(host, place), None, worktrees))
+    places.any(|place| {
+        paths
+            .on_time(host, place)
+            .is_none_or(|real| exclude.matches(&real, None, worktrees))
+    })
 }
 
 /// Refuses a provider that is not the one of the file. `stated` has gone through redaction.
@@ -320,5 +343,26 @@ mod tests {
         assert!(!is_excluded(Some("/w")));
         assert!(!is_excluded(Some("/other/private")));
         assert!(!is_excluded(None));
+    }
+
+    // REQ-PRIV-004. A file that timed out can be a link to anything, including a private directory.
+    #[test]
+    fn an_unresolved_place_cannot_bypass_an_exclusion() {
+        let mut host = FakeHost::new();
+        host.write_file_atomic("/w/hung/f", b"").unwrap();
+        let exclude = Exclude::new(&["private".to_string()]).unwrap();
+        for (late, excluded) in [(Some("/w/hung".to_string()), true), (None, false)] {
+            host.late_resolution = late;
+            let files = [("/w/hung/f".to_string(), None)];
+            let answer = are_excluded(
+                &mut host,
+                files.into_iter(),
+                &["/w"],
+                &exclude,
+                &["/w".to_string()],
+                &mut RealPaths::default(),
+            );
+            assert_eq!(answer, excluded);
+        }
     }
 }

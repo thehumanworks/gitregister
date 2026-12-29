@@ -3,13 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::news::News;
 use register_core::drain::round::Ended;
 use register_core::drain::{
     Around, Before, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Queued, Replacements,
-    Tried, batch, is_due, resting,
+    Tried, batch, candidates, is_due, resting,
 };
 use register_core::event::{self, AbsolutePath, Body, Commit, EventName, Parsed, Rewrite};
-use register_core::ids::{SessionKey, Time};
+use register_core::ids::{SessionId, SessionKey, Time};
 use register_core::record::Rewrite as How;
 use register_host::{Host, HostError, Layout, MAX_DIR_ENTRIES};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -30,8 +31,12 @@ enum Class {
     Commit,
     /// It is no event, or could not be read.
     Bad,
-    /// It has this many pairs.
-    Rewrite(usize),
+    Rewrite {
+        pairs: usize,
+        how: How,
+        /// The last look saw it, but the round had no room for it.
+        beyond: bool,
+    },
     /// This version does nothing with it.
     Left,
 }
@@ -49,6 +54,9 @@ pub struct Queue {
     replaced: Replacements,
     /// What the files are that were opened.
     classes: BTreeMap<String, Class>,
+    /// After the class cache fills, count the remaining rewrites beyond the pair limit by worktree.
+    /// While the lock is held, hooks only add files, so the second listing can tell if one arrived.
+    unremembered: BTreeMap<AbsolutePath, usize>,
     /// The files that a round was given and that are still there.
     given: BTreeSet<String>,
     /// The files that stay whatever a round says, because they could not be removed.
@@ -129,6 +137,7 @@ impl Queue {
             others: BTreeSet::new(),
             replaced: Replacements::default(),
             classes: BTreeMap::new(),
+            unremembered: BTreeMap::new(),
             given: BTreeSet::new(),
             staying: BTreeSet::new(),
             has_unnamed: false,
@@ -156,6 +165,7 @@ impl Queue {
     ) -> Result<Found, HostError> {
         let mut before = std::mem::take(&mut self.files);
         self.others.clear();
+        self.unremembered.clear();
         let given = std::mem::take(&mut self.given);
         let mut kept = Kept::default();
         let mut after = None;
@@ -238,13 +248,10 @@ impl Queue {
                 None => return,
             },
         };
-        let class = match &content {
+        let mut class = match &content {
             Some(content) => class_of(content),
             None => self.classes.get(&name).copied().unwrap_or(Class::Bad),
         };
-        if self.classes.len() < MAX_REMEMBERED {
-            self.classes.insert(name.clone(), class);
-        }
         let first = self.first.as_ref();
         let is_later = class != Class::Left && first.is_some_and(|first| !first.has(&name));
         kept.found.is_later |= is_later;
@@ -259,16 +266,29 @@ impl Queue {
             _ if is_done => false,
             Class::Session => has_place(&mut kept.sessions),
             Class::Commit => has_place(&mut kept.commits),
-            Class::Rewrite(pairs) => kept.has_place_for(pairs),
+            Class::Rewrite { pairs, .. } => kept.has_place_for(pairs),
             Class::Bad => has_place(&mut kept.bad),
         };
+        let overflow = !has_place && !is_done && !is_later;
+        if let Class::Rewrite { beyond, .. } = &mut class {
+            *beyond = overflow;
+        }
+        let remembered = self.classes.len() < MAX_REMEMBERED || self.classes.contains_key(&name);
+        if remembered {
+            self.classes.insert(name.clone(), class);
+        }
         if !has_place {
             kept.found.is_left |= !is_later && !is_done && class != Class::Left;
             let is_told = |event: &EventName| is_done || tried.names(event);
             self.others.extend(event.filter(is_told));
             // It is not opened again before there is a place for it.
-            if let (Class::Rewrite(_), Some(content)) = (class, content) {
+            if let (Class::Rewrite { .. }, Some(content)) = (class, content) {
                 let batch = batch([File { name, content }], &Carried::default());
+                if overflow && !remembered {
+                    for queued in batch.rewrites {
+                        *self.unremembered.entry(queued.event.worktree).or_default() += 1;
+                    }
+                }
                 self.replaced.extend(batch.replaced);
             }
             return;
@@ -289,6 +309,84 @@ impl Queue {
             Ok(bytes) => Some(Content::Bytes(bytes)),
             Err(error) if error.is_not_found() => None,
             Err(_) => Some(Content::Unreadable),
+        }
+    }
+
+    /// Git leaves its rebase event before it removes the busy directory. Check the queue again after
+    /// that question, including files a reader cannot take and those that a busy answer already held
+    /// in this turn. Rewrites beyond the pair limit are already known through `replaced`.
+    pub fn changed(
+        &mut self,
+        host: &mut impl Host,
+        free: &BTreeSet<&AbsolutePath>,
+    ) -> Result<BTreeSet<AbsolutePath>, HostError> {
+        let mut changed = BTreeSet::new();
+        if free.is_empty() {
+            return Ok(changed);
+        }
+        let mut extra = BTreeMap::new();
+        let mut after = None;
+        loop {
+            let names = self.names_after(host, after.as_deref())?;
+            for name in &names {
+                if name == FAILED
+                    || self.files.contains_key(name)
+                    || EventName::parse(name).is_none()
+                {
+                    continue;
+                }
+                let cached = self.classes.get(name);
+                if !matches!(cached, None | Some(Class::Rewrite { beyond: false, .. })) {
+                    continue;
+                }
+                let Some(Content::Bytes(bytes)) = self.read(host, name) else {
+                    continue;
+                };
+                let Ok(Parsed::Known(event)) = event::parse(&bytes) else {
+                    continue;
+                };
+                let Body::Rewrite(pair) = event.body() else {
+                    continue;
+                };
+                if !free.contains(&pair.worktree) {
+                    continue;
+                }
+                if cached.is_none() {
+                    let count = extra.entry(pair.worktree.clone()).or_insert(0);
+                    *count += 1;
+                    if *count <= self.unremembered.get(&pair.worktree).copied().unwrap_or(0) {
+                        continue;
+                    }
+                }
+                changed.insert(pair.worktree.clone());
+            }
+            if names.len() < self.piece || changed.len() == free.len() {
+                return Ok(changed);
+            }
+            after = names.last().cloned();
+        }
+    }
+
+    /// The worktree for a failed removal, or for a rebase that has to wait for one.
+    fn worktree(&self, host: &mut impl Host, name: &str) -> Option<AbsolutePath> {
+        let read;
+        let content = match self.files.get(name) {
+            Some(content) => content,
+            None => {
+                read = self.read(host, name)?;
+                &read
+            }
+        };
+        let Content::Bytes(bytes) = content else {
+            return None;
+        };
+        let Parsed::Known(event) = event::parse(bytes).ok()? else {
+            return None;
+        };
+        match event.body() {
+            Body::Commit(commit) => Some(commit.worktree.clone()),
+            Body::Rewrite(rewrite) => Some(rewrite.worktree.clone()),
+            _ => None,
         }
     }
 
@@ -314,13 +412,29 @@ impl Queue {
         moved
     }
 
-    /// The sessions that the markers of the commits name.
-    pub fn named_sessions(&self) -> BTreeSet<SessionKey> {
+    /// The sessions named by commit markers without a working watch, and those of the session events beside the commits.
+    pub fn named_sessions(
+        &self,
+        watched: &BTreeSet<(EventName, SessionId)>,
+    ) -> (BTreeSet<SessionKey>, BTreeSet<SessionKey>) {
         let batch = batch(self.files(), &Carried::default());
-        let commits = batch.commits.iter();
-        commits
-            .flat_map(|queued| queued.event.markers.sessions())
-            .collect()
+        if batch.commits.is_empty() {
+            return Default::default();
+        }
+        let named = batch.commits.iter().flat_map(|queued| {
+            queued
+                .event
+                .markers
+                .sessions()
+                .into_iter()
+                .filter(move |session| !watched.contains(&(queued.name, session.id().clone())))
+        });
+        let told = batch
+            .sessions
+            .into_iter()
+            .filter(|queued| queued.event.phase != event::Phase::ChildEnd)
+            .map(|queued| queued.event.session);
+        (named.collect(), told.collect())
     }
 
     /// The worktrees in which a rebase has told of its commits in the last seconds before `now`.
@@ -335,15 +449,14 @@ impl Queue {
             .collect()
     }
 
-    /// Whether the files hold something for a drain at `now`. If not, it does not take the lock. `news` is as in
-    /// [`Opening`](register_core::drain::round::Opening), and `is_busy` says of a worktree that Git is at work there, so
-    /// that its commits and rewrites wait.
+    /// Whether the files hold something for a drain at `now`. If not, it does not take the lock. `is_busy` says of a worktree that
+    /// Git is at work there, so that its commits and rewrites wait.
     pub fn has_work(
         &self,
         tried: &Tried,
         is_paused: bool,
         now: Option<Time>,
-        news: &BTreeSet<SessionKey>,
+        news: &News,
         mut is_busy: impl FnMut(&str) -> bool,
     ) -> bool {
         let batch = batch(self.files(), &Carried::default());
@@ -352,13 +465,17 @@ impl Queue {
         if self.has_unnamed || has_sessions || !batch.damaged.is_empty() || batch.more {
             return true;
         }
-        // Without an event of a session a commit that waits has no other news. One that nothing reached is looked at
-        // when its time is over, or beside a new event.
+        // This cheap look does not ask which sessions are open. Assume each decided commit still waits for one.
+        // News or the end of its day takes the lock. The round then has the session states to ask (D88).
         let is_due = |queued: &&Queued<Commit>| {
-            let named = queued.event.markers.sessions();
+            // Those that it names, and of the others with news those that can have made it. The other worktrees are not known here,
+            // and a round that comes for nothing does no harm.
+            let known = candidates(&queued.event, &news.states, &[]);
+            let mut known = known.sessions.iter().chain(&known.search);
             let before = Before {
                 is_decided: tried.is_decided(&queued.name),
-                has_news: named.iter().any(|session| news.contains(session)),
+                has_news: news.changed.contains(&queued.name)
+                    || known.any(|session| news.sessions.contains(session)),
                 is_awaited: true,
             };
             let is_due =
@@ -422,18 +539,83 @@ impl Queue {
 
     /// Deletes and moves the files that a round is done with.
     pub fn finish(&mut self, host: &mut impl Host, ended: &Ended) {
-        for event in &ended.settled {
-            let name = event.to_string();
-            let path = format!("{}/{name}", self.directory);
-            if host.remove_file(&path).is_err() {
-                self.staying.insert(name);
-            }
-        }
-        for name in &ended.set_aside {
-            let path = format!("{}/{name}", self.directory);
-            let aside = format!("{}/{FAILED}/{name}", self.directory);
-            if host.rename(&path, &aside).is_err() {
-                self.staying.insert(name.clone());
+        // When the clock goes back, the rebase pair can sort before its amends. If we die between removals,
+        // the next drain must not see an amend and its temporary commit without the real origins.
+        // Moving a failed chain aside has the same requirement. Do the amends
+        // first even when one file is to be removed and another moved.
+        let classify = |(name, aside): (String, bool)| {
+            let class = self
+                .classes
+                .get(&name)
+                .copied()
+                .or_else(|| self.files.get(&name).map(class_of))
+                .or_else(|| {
+                    // A rewrite from a past round beyond the class cache. The
+                    // same byte limit applies. Never open a malformed name.
+                    EventName::parse(&name)?;
+                    match self.read(host, &name)? {
+                        Content::Unreadable => None,
+                        content => Some(class_of(&content)),
+                    }
+                });
+            (name, aside, class)
+        };
+        let remove = ended.settled.iter().map(|name| (name.to_string(), false));
+        let move_aside = ended.set_aside.iter().map(|name| (name.clone(), true));
+        let files = remove.chain(move_aside).map(classify);
+        let (rebases, ordinary): (Vec<_>, Vec<_>) = files.partition(|(_, _, class)| {
+            matches!(
+                class,
+                Some(Class::Rewrite {
+                    how: How::Rebase,
+                    ..
+                })
+            )
+        });
+        let mut failed = BTreeSet::new();
+        let mut unknown = false;
+        for (is_rebase, files) in [(false, ordinary), (true, rebases)] {
+            for (name, aside, class) in files {
+                // An earlier event we can no longer classify could itself be
+                // a rebase. Leave it, and any evidence it might depend on.
+                let Some(class) = class else {
+                    unknown = true;
+                    self.staying.insert(name);
+                    continue;
+                };
+                if is_rebase
+                    && (unknown
+                        || (!failed.is_empty()
+                            && self
+                                .worktree(host, &name)
+                                .is_none_or(|tree| failed.contains(&tree))))
+                {
+                    self.staying.insert(name);
+                    continue;
+                }
+                let path = format!("{}/{name}", self.directory);
+                let result = if aside {
+                    host.rename(&path, &format!("{}/{FAILED}/{name}", self.directory))
+                } else {
+                    host.remove_file(&path)
+                };
+                if result.is_err() {
+                    if matches!(
+                        class,
+                        Class::Commit
+                            | Class::Rewrite {
+                                how: How::Amend,
+                                ..
+                            }
+                    ) {
+                        if let Some(tree) = self.worktree(host, &name) {
+                            failed.insert(tree);
+                        } else {
+                            unknown = true;
+                        }
+                    }
+                    self.staying.insert(name);
+                }
             }
         }
     }
@@ -447,7 +629,11 @@ fn class_of(content: &Content) -> Class {
         Ok(Parsed::Known(event)) => match event.body() {
             Body::Session(_) => Class::Session,
             Body::Commit(_) => Class::Commit,
-            Body::Rewrite(rewrite) => Class::Rewrite(rewrite.pairs.as_slice().len()),
+            Body::Rewrite(rewrite) => Class::Rewrite {
+                pairs: rewrite.pairs.as_slice().len(),
+                how: rewrite.how,
+                beyond: false,
+            },
             Body::Pushed(_) => Class::Left,
         },
         Ok(Parsed::Newer) => Class::Left,
@@ -477,7 +663,7 @@ mod tests {
     use std::cell::RefCell;
 
     use register_core::drain::Standing;
-    use register_core::drain::round::{Opening, Searched, Written, begin};
+    use register_core::drain::round::{LookedAt, Opening, Searched, Written, begin};
     use register_core::event::{Event, Pairs, Phase, Pushed, RemoteName, Session};
     use register_core::ids::CommitId;
     use register_core::marker::Markers;
@@ -510,6 +696,7 @@ mod tests {
             phase: Phase::Stop,
             transcript: AbsolutePath::new("/s.jsonl").unwrap(),
             cwd: AbsolutePath::new("/w").unwrap(),
+            also: Vec::new(),
             is_outside: false,
         };
         Event::new(Body::Session(session))
@@ -520,6 +707,7 @@ mod tests {
 
     fn pushed() -> Vec<u8> {
         let pushed = Pushed {
+            pusher: None,
             at: Time::new(1).unwrap(),
             remote: RemoteName::new("origin").unwrap(),
         };
@@ -559,6 +747,80 @@ mod tests {
             .to_vec()
     }
 
+    fn moving_a_chain_aside() -> Ended {
+        Ended {
+            settled: vec![event(3)],
+            kept: Vec::new(),
+            left: Vec::new(),
+            set_aside: vec![name(1), name(2)],
+            tried: None,
+            log: Vec::new(),
+            more: false,
+            is_stalled: false,
+            is_unread: false,
+            carried: Carried::default(),
+        }
+    }
+
+    // REQ-LINEAGE-001, REQ-CAPTURE-009 (D105). A failed move of a known
+    // amend whose worktree cannot be recovered can affect either rebase.
+    // An unrelated damaged file asking for the same move holds neither.
+    // model: RealSource.AmendHasWitness
+    #[test]
+    fn a_lost_worktree_protects_both_rebases_only_for_a_known_amend() {
+        for damaged in [true, false] {
+            let other = rewrite("/other", How::Rebase, 3, 1);
+            let rebase = rewrite("/w", How::Rebase, 1, 1);
+            let second = if damaged {
+                vec![0]
+            } else {
+                rewrite("/w", How::Amend, 2, 1)
+            };
+            let mut host = host([(1, rebase), (2, second), (3, other)]);
+            let mut queue = Queue::at("/e".to_string(), PIECE);
+            assert!(look(&mut queue, &mut host));
+            // It came from an earlier round. Its bytes are no longer to hand,
+            // and the attempt to rename it fails.
+            queue.files.remove(&name(2));
+            host.remove_file(&format!("/e/{}", name(2))).unwrap();
+            queue.finish(&mut host, &moving_a_chain_aside());
+            for n in [1, 3] {
+                assert_eq!(host.file(&format!("/e/{}", name(n))).is_none(), damaged);
+            }
+        }
+    }
+
+    // REQ-LINEAGE-001, REQ-CAPTURE-009 (D105). Even when its name comes first,
+    // the rebase file must not vanish before the amend moves to failed/.
+    // model: RealSource.AmendHasWitness, RealSource.EveryAmendDecided
+    #[test]
+    fn a_failed_amend_move_keeps_its_rebase_in_the_queue() {
+        let rebase = rewrite("/w", How::Rebase, 1, 1);
+        let amend = rewrite("/w", How::Amend, 2, 1);
+        let other = rewrite("/other", How::Rebase, 3, 1);
+        let mut host = host([(1, rebase.clone()), (2, amend.clone()), (3, other)]);
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        assert!(look(&mut queue, &mut host));
+        let aside = |n| format!("/e/{FAILED}/{}", name(n));
+        let live = |n| format!("/e/{}", name(n));
+        assert!(host.create_directory(&aside(2)).unwrap());
+        let mut ended = moving_a_chain_aside();
+        queue.finish(&mut host, &ended);
+        assert!(host.file(&live(3)).is_none());
+        assert_eq!(host.file(&live(2)), Some(amend.as_slice()));
+        assert_eq!(host.file(&live(1)), Some(rebase.as_slice()));
+        assert!(host.file(&aside(1)).is_none());
+
+        host.remove_dir(&aside(2)).unwrap();
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        assert!(look(&mut queue, &mut host));
+        ended.settled.clear();
+        queue.finish(&mut host, &ended);
+        assert!(host.file(&live(1)).is_none() && host.file(&live(2)).is_none());
+        assert_eq!(host.file(&aside(1)), Some(rebase.as_slice()));
+        assert_eq!(host.file(&aside(2)), Some(amend.as_slice()));
+    }
+
     // REQ-LINEAGE-001, REQ-CAPTURE-009: as many rewrites as a round takes, counted by their pairs, and one more.
     #[test]
     fn a_look_keeps_the_rewrites_that_a_round_can_take() {
@@ -579,6 +841,83 @@ mod tests {
             assert!(!look(&mut queue, &mut host));
             assert_eq!(names(&queue), kept);
             assert_eq!(queue.give().2, replaced);
+        }
+    }
+
+    // REQ-LINEAGE-001, REQ-CAPTURE-009: only rewrites of a free worktree of this round count.
+    // The second listing neither admits later events to a reader nor keeps another worktree busy.
+    // model: Squash.OnlyRealOrigins
+    #[test]
+    fn a_second_listing_does_not_move_the_first_look_of_a_reader() {
+        let w = AbsolutePath::new("/w").unwrap();
+        let v = AbsolutePath::new("/v").unwrap();
+        let free = BTreeSet::from([&w, &v]);
+        for reader in [false, true] {
+            let mut queue = Queue::at("/e".to_string(), 2);
+            if reader {
+                queue.first = Some(First::default());
+            }
+            let files = [
+                (3, rewrite("/w", How::Amend, 1, 1)),
+                (4, rewrite("/v", How::Amend, 1, 1)),
+            ];
+            let mut host = host(files);
+            assert!(look(&mut queue, &mut host));
+            queue.give();
+            let before = host.calls;
+            assert!(
+                queue
+                    .changed(&mut host, &BTreeSet::new())
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(host.calls, before);
+            for (n, bytes) in [(1, commit("/w")), (2, rewrite("/u", How::Amend, 1, 1))] {
+                host.write_file_atomic(&format!("/e/{}", name(n)), &bytes)
+                    .unwrap();
+            }
+            assert!(queue.changed(&mut host, &free).unwrap().is_empty());
+            let pair = rewrite("/w", How::Rebase, 1, 2);
+            host.write_file_atomic(&format!("/e/{}", name(0)), &pair)
+                .unwrap();
+            assert_eq!(
+                queue.changed(&mut host, &free).unwrap(),
+                BTreeSet::from([w.clone()])
+            );
+            assert_eq!(names(&queue), [name(3), name(4)]);
+            assert_eq!(look(&mut queue, &mut host), !reader);
+            assert_eq!(
+                queue.changed(&mut host, &free).unwrap().contains(&w),
+                reader
+            );
+        }
+    }
+
+    // REQ-LINEAGE-001, REQ-NFR-004: a large queue must make progress. Even after the cache fills,
+    // a rewrite that was already beyond the pair limit is not one that arrived during this round.
+    // model: Squash.EveryOriginArrives
+    #[test]
+    fn the_second_listing_allows_the_next_batch() {
+        let w = AbsolutePath::new("/w").unwrap();
+        let free = BTreeSet::from([&w]);
+        for filled in [false, true] {
+            let mut queue = Queue::at("/e".to_string(), PIECE);
+            if filled {
+                queue
+                    .classes
+                    .extend((100..MAX_REMEMBERED + 100).map(|n| (name(n), Class::Left)));
+            }
+            let files = (0..43).map(|n| (n, rewrite("/w", How::Amend, 1, 250)));
+            let mut host = host(files);
+            assert!(look(&mut queue, &mut host));
+            assert!(queue.changed(&mut host, &free).unwrap().is_empty());
+            let pair = rewrite("/w", How::Rebase, 1, 2);
+            host.write_file_atomic(&format!("/e/{}", name(43)), &pair)
+                .unwrap();
+            assert_eq!(
+                queue.changed(&mut host, &free).unwrap(),
+                BTreeSet::from([w.clone()])
+            );
         }
     }
 
@@ -603,7 +942,7 @@ mod tests {
         let found: Vec<String> = queue.just_rebased(100).into_iter().collect();
         assert_eq!(found, ["/first", "/later"]);
         let has_work = |free: &str| {
-            let (none, now) = (BTreeSet::new(), Time::new(100));
+            let (none, now) = (News::default(), Time::new(100));
             queue.has_work(&Tried::new(), false, now, &none, |worktree| {
                 worktree != free
             })
@@ -642,7 +981,7 @@ mod tests {
             (0, true, true),
         ];
         let has_work = |queue: &Queue, now: u64, is_free: bool| {
-            let (none, now) = (BTreeSet::new(), Time::new(now).filter(|_| now > 0));
+            let (none, now) = (News::default(), Time::new(now).filter(|_| now > 0));
             queue.has_work(&tried, false, now, &none, |worktree| {
                 worktree == "/busy" || !is_free
             })
@@ -667,7 +1006,7 @@ mod tests {
         assert!(!has_work(&queue, 0, true));
     }
 
-    // REQ-LINEAGE-001, REQ-NFR-003 (ARCHITECTURE section 5.1): a commit that nothing reached is work when its minute is over and its
+    // REQ-LINEAGE-001, REQ-NFR-004 (ARCHITECTURE section 5.1): a commit that nothing reached is work when its minute is over and its
     // worktree is free, or when a pair came. A time to come counts as now, and a clock that cannot be read holds nothing up.
     #[test]
     fn a_commit_that_nothing_reached_is_work_when_its_minute_is_over() {
@@ -677,7 +1016,7 @@ mod tests {
         let content = Content::Bytes(commit("/w"));
         queue.files.insert(name(1), content);
         let has_work = |queue: &Queue, now: Option<u64>, is_free: bool| {
-            let (none, now) = (BTreeSet::new(), now.and_then(Time::new));
+            let (none, now) = (News::default(), now.and_then(Time::new));
             queue.has_work(&tried, false, now, &none, |_| !is_free)
         };
         for (now, expected) in [
@@ -700,7 +1039,7 @@ mod tests {
         assert!(has_work(&queue, Some(100), true));
     }
 
-    // REQ-LINEAGE-001, REQ-NFR-003 (ARCHITECTURE section 5.1): an old rewrite that was handled is no work as long as its new commit has
+    // REQ-LINEAGE-001, REQ-NFR-004 (ARCHITECTURE section 5.1): an old rewrite that was handled is no work as long as its new commit has
     // a note whose minute is not over.
     #[test]
     fn an_old_rewrite_is_work_when_the_minute_of_its_new_commit_is_over() {
@@ -737,7 +1076,7 @@ mod tests {
                 panic!("{noted}");
             };
             let has_work =
-                queue.has_work(&tried, false, Time::new(now), &BTreeSet::new(), |_| false);
+                queue.has_work(&tried, false, Time::new(now), &News::default(), |_| false);
             assert_eq!(has_work, expected, "{noted} {now}");
         }
     }
@@ -749,7 +1088,7 @@ mod tests {
         let mut queue = Queue::at("/e".to_string(), PIECE);
         let asked = RefCell::new(0);
         let has_work = |queue: &Queue| {
-            let none = BTreeSet::new();
+            let none = News::default();
             queue.has_work(&Tried::new(), false, Time::new(9), &none, |worktree| {
                 *asked.borrow_mut() += 1;
                 worktree == "/busy"
@@ -862,7 +1201,10 @@ mod tests {
         let matched = matched.answer(&standing, BTreeSet::new(), &BTreeMap::new());
         let session = SessionKey::new("codex:t").unwrap();
         let searched = BTreeMap::from([(session, Searched::NotFound)]);
-        let weighed = matched.answer(BTreeMap::new(), searched);
+        let weighed = matched.answer(Ok(LookedAt {
+            searched,
+            ..LookedAt::default()
+        }));
         let (planned, _) = weighed
             .answer(&BTreeMap::new())
             .plan(None, &BTreeMap::new());
@@ -935,7 +1277,7 @@ mod tests {
         host.unnamed.insert("/e".to_string(), 1);
         let mut queue = Queue::at("/e".to_string(), PIECE);
         look(&mut queue, &mut host);
-        let none = BTreeSet::new();
+        let none = News::default();
         let has_work = |queue: &Queue| {
             let now = Time::new(9);
             queue.has_work(&Tried::new(), false, now, &none, |_| false)

@@ -59,6 +59,8 @@ struct Holding<'a> {
     steps: &'a Steps<'a>,
     /// The ref of the session on the remote.
     name: &'a RemoteRef,
+    /// What the local copy of the ref held before this try's first look.
+    initial: Option<CommitId>,
     lock: Locked,
 }
 
@@ -68,17 +70,36 @@ struct Known {
     ledger: Ledger,
 }
 
-const NO_REF: &str = "no such ref.";
+/// What a remote said, kept apart from its words so a policy can use it.
+pub(super) enum Reply {
+    Kept(&'static str),
+    NoRef,
+    Purged,
+    Refused(Refused),
+    Failed(String),
+}
+
+impl Reply {
+    pub fn words(self) -> String {
+        match self {
+            Reply::Kept(words) => words.to_string(),
+            Reply::NoRef => "no such ref.".to_string(),
+            Reply::Purged => "the session was purged.".to_string(),
+            Reply::Refused(why) => format!("refused ({}).", why.as_str()),
+            Reply::Failed(words) => words,
+        }
+    }
+}
 
 impl Bringing<'_> {
     /// Asks one remote for the session. Gives what the remote answered, for the case that the clone still lacks something, in words
-    /// of gitregister alone, or none when nothing was fetched because the file system has no locks. The error is about this
+    /// of gitregister alone. The error is about this
     /// clone, and no other remote would change it.
     pub(super) fn bring(
         &self,
         machine: &mut impl Machine,
         told: &mut Told,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Reply, String> {
         let asked = Asked {
             accept: false,
             with_heads: false,
@@ -90,47 +111,48 @@ impl Bringing<'_> {
         };
         let steps = match Steps::begin(machine, self.layout, self.remote, &asked) {
             Ok(steps) => steps,
-            Err(stop) => return Ok(Some(told.failed(of_stop(stop)))),
+            Err(stop) => return Ok(Reply::Failed(told.failed(self.remote, of_stop(stop)))),
         };
         let Some(name) = RemoteRef::session(self.session.id()) else {
-            return Ok(Some(NO_REF.to_string()));
+            return Ok(Reply::NoRef);
         };
         let mut undescribed = None;
         for _ in 0..TRIES {
+            let initial = open(machine, self.layout)
+                .remote_session(self.remote, self.session.id())
+                .map_err(|error| advice::of_store(&error, self.program))?;
             // The look at the ledger and that at the session are one.
             let mut left = None;
             let looked = steps.end_and_look(machine, &name, &mut left);
             told.ended(self.remote, left, self.program);
             let first = match looked {
                 Ok(looked) => looked,
-                Err(stop) => return Ok(Some(told.failed(of_stop(stop)))),
+                Err(stop) => return Ok(Reply::Failed(told.failed(self.remote, of_stop(stop)))),
             };
             let lock = take_lock(machine, self.layout, self.program)?;
             let holding = Holding {
                 steps: &steps,
                 name: &name,
+                initial,
                 lock,
             };
-            // Without locks a purge could run whole between the question for it and the fetch (DECISIONS D93).
-            let held = (lock != Locked::Unsupported)
-                .then(|| self.try_once(machine, &holding, &first, undescribed.as_ref(), told));
+            let held = self.try_once(machine, &holding, &first, undescribed.as_ref(), told);
             // The system releases it when this program ends, if this fails.
             let _ = machine.unlock(&self.layout.lock());
-            let Some(held) = held else {
-                return Ok(None);
-            };
             undescribed = None;
             match held? {
-                Held::Kept { words, .. } => return Ok(Some(words.to_string())),
-                Held::NoRef => return Ok(Some(NO_REF.to_string())),
-                Held::Purged => return Ok(Some("the session was purged.".to_string())),
+                Held::Kept { words, .. } => return Ok(Reply::Kept(words)),
+                Held::NoRef => return Ok(Reply::NoRef),
+                Held::Purged => return Ok(Reply::Purged),
                 Held::Moved => {}
                 Held::NotDescribed(look, why) => undescribed = Some((look, why)),
-                Held::Refused(why) => return Ok(Some(refusal(why))),
-                Held::Failed(failure) => return Ok(Some(told.failed(failure))),
+                Held::Refused(why) => return Ok(Reply::Refused(why)),
+                Held::Failed(failure) => {
+                    return Ok(Reply::Failed(told.failed(self.remote, failure)));
+                }
             }
         }
-        Ok(Some(format!(
+        Ok(Reply::Failed(format!(
             "it was changed by others at each of {TRIES} tries. Run the command again."
         )))
     }
@@ -178,6 +200,13 @@ impl Bringing<'_> {
             "the clock of this machine is wrong, and the time has to be noted. Set it right, then run the command again."
                 .to_string()
         })?;
+        let opened = crate::sync::scrubbing::before_fetch(
+            machine,
+            self.layout,
+            self.session,
+            &known.ledger,
+            self.program,
+        )?;
         let held = self.fetch_and_keep(machine, holding, look, (&mut known, at), told);
         let is_all_kept = matches!(
             held,
@@ -192,6 +221,9 @@ impl Bringing<'_> {
         // because Git can have brought more than the ref leads to (DECISIONS D77). What an earlier removal left is tried again.
         if !is_all_kept || is_scrubbed || told.left.is_some() {
             told.left = self.remove(machine, holding.lock);
+        }
+        if opened && told.left.is_none() {
+            crate::sync::scrubbing::after_fetch(machine, self.layout, self.session, self.program)?;
         }
         held
     }
@@ -291,6 +323,18 @@ impl Bringing<'_> {
             Ok(Came::Not) => return Ok(Held::Moved),
             Err(error) => return Ok(self.not_got(error)),
         }
+        // Without locks a merge can have been cut since the first look. End it and judge by
+        // the ledger that is here now, including a purge that overtook this fetch (EndsMerge, Judge).
+        if holding.lock == Locked::Unsupported {
+            match holding.steps.end_merge(machine, holding.lock) {
+                Ok(left) => told.ended(self.remote, left, self.program),
+                Err(stop) => return Ok(Held::Failed(of_stop(stop))),
+            }
+            *known = self.known(machine)?;
+            if self.is_purged(known) {
+                return Ok(Held::Purged);
+            }
+        }
         let mut store = Store::new(machine, self.layout, limits);
         let words = match check(&mut store, (self.session, commit), &known.ledger) {
             Ok(Checked::Whole(words)) => words,
@@ -305,21 +349,34 @@ impl Bringing<'_> {
             },
         };
         let of_store = |error| advice::of_store(&error, self.program);
-        let kept = store.remotes().map_err(of_store)?;
-        let kept = kept.get(self.remote.as_str());
-        let old = kept.and_then(|kept| kept.sessions.get(self.session.id()));
-        if old != Some(commit) {
+        let old = store
+            .remote_session(self.remote, self.session.id())
+            .map_err(of_store)?;
+        if old.as_ref() != Some(commit) {
+            // Another reader can finish while we are looking. Do not put the older
+            // ref back even when our own ref still keeps its entire tree (MayKeep).
+            // The transaction compares this value and the ledger again at publication.
+            if old != holding.initial {
+                return Ok(Held::Moved);
+            }
             let new = Some(commit.clone());
             let mut plan = StorePlan::records(known.head.clone(), at, Word::Records, []);
-            plan.keep_remote_session(self.remote, self.session.id(), old.cloned(), new)
+            plan.keep_remote_session(self.remote, self.session.id(), old.clone(), new)
                 .map_err(|error| error.to_string())?;
             if store.apply(&plan, holding.lock).map_err(of_store)? == Applied::Moved {
                 return Ok(Held::Moved);
             }
         }
+        // A transaction verifies the ledger along with the new ref. When the ref was there already
+        // (also when a second writer put it there) no transaction ran, so check again (Publish).
+        if holding.lock == Locked::Unsupported
+            && store.ledger_head().map_err(of_store)? != known.head
+        {
+            return Ok(Held::Moved);
+        }
         Ok(Held::Kept {
             words,
-            has_replaced: old.is_some_and(|old| old != commit),
+            has_replaced: old.as_ref().is_some_and(|old| old != commit),
         })
     }
 
@@ -357,6 +414,12 @@ impl Bringing<'_> {
     /// Takes everything out of the store that no ref leads to, and says why something may still be there. That is the routine
     /// of a purge, and what it says is passed on.
     fn remove(&self, machine: &mut impl Machine, lock: Locked) -> Option<String> {
+        if lock == Locked::Unsupported {
+            return Some(format!(
+                "What was fetched and is not kept may still be in the store. When no other gitregister or Git command is at work here, run '{} repair --nothing-running'.",
+                self.program
+            ));
+        }
         let mut store = open(machine, self.layout);
         let removed = store.remove_unreferenced(lock);
         Some(match removed.and_then(|()| store.unreached()) {
@@ -364,7 +427,7 @@ impl Bringing<'_> {
             // It was done, and what it left is not gitregister's to remove.
             Ok(Some(unreached)) => format!(
                 "What was fetched and is not kept was deleted, but some of it may still be in the store: {}",
-                kept_by(self.layout, &unreached, lock, self.program)
+                kept_by(self.layout, &unreached)
             ),
             Err(error) => format!(
                 "This clone's store could not be cleaned, so what was fetched and is not kept may still be in the store: {}",
@@ -390,8 +453,4 @@ fn look_of(looked: &Looked, name: &RemoteRef) -> Option<Look> {
         ledger: looked.seen.at(&RemoteRef::ledger()).cloned(),
         session: looked.seen.at(name)?.clone(),
     })
-}
-
-fn refusal(why: Refused) -> String {
-    format!("refused ({}).", why.as_str())
 }

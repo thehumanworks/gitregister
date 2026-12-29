@@ -485,3 +485,99 @@ fn every_order_of_a_remote_keeps_the_promises() {
         assert!(ends.contains_key(word), "{word}: {ends:?}");
     }
 }
+
+// REQ-PRIV-002, REQ-SYNC-007. Reuse the locked generator and real protocols with unlocked writers.
+// A failed attempt can leave objects. The answer must tell the person how they go.
+// model: OnDemand.ItEnds
+// model: OnDemand.WhatIsPurgedHereHasNoRef
+// model: OnDemand.WhatStaysIsNamed
+#[test]
+fn a_fetch_without_locks_says_that_unreachable_objects_stay() {
+    for program in gits() {
+        let world = World::new(program);
+        let served = &world.served;
+        let mut left = 0;
+        for run in 0..if is_whole() { 160 } else { 16 } {
+            let mut rng = Rng::new(77 + run as u64);
+            let begun = &world.begun[run % world.begun.len()];
+            served.restores(&begun.saved);
+            served.speaks(2 * (run % 2));
+            let state = [FOREIGN, OLD, CHILD, NEW][run % 4];
+            let mood = [Mood::Calm, Mood::Broken, Mood::Calm, Mood::Busy][run % 4];
+            let adds = vec![Add::Entry];
+            served.remote.has(Some(state), &adds);
+            let steps = (0..30).map(|number| step(&mut rng, mood, number)).collect();
+            let result = served.runs_in(adds, steps, None, true);
+            let ran = &result.ran;
+            assert!(result.looks().len() <= 3 * 5);
+            let kept = served.kept();
+            assert!(!matches!(kept, Some(FOREIGN | CHILD)), "{run}: {ran:?}");
+            if ran.err.contains("was purged") {
+                assert!(kept.is_none(), "{run}: {ran:?}");
+            }
+            if !served.left().is_subset(&begun.left) {
+                assert_eq!(ran.status, 2, "{run}: {ran:?}");
+                assert!(
+                    ran.err.contains("repair --nothing-running"),
+                    "{run}: {ran:?}"
+                );
+                left += 1;
+            }
+        }
+        assert!(left > 0);
+    }
+}
+
+// REQ-SYNC-007. Reader one has just seen the old state. It stays reachable under the clone's
+// own ref. Another reader sees the new state and actually fetches and publishes it. The first
+// reader must take a new look even though it could keep the old state without fetching anything.
+// model: OnDemand.NoReaderIsUndone
+#[test]
+fn a_reader_that_finishes_late_does_not_undo_a_second_reader() {
+    use crate::run_on;
+    for program in gits() {
+        let served = Served::new(program);
+        served.remote.has(Some(OLD), &[Add::Entry]);
+        served.fetches();
+        Start::Own.makes(&served);
+        let before = served.saves("before-either-reader");
+        for without_locks in [false, true] {
+            for also_kept in [false, true] {
+                served.restores(&before);
+                served.remote.has(Some(OLD), &[Add::Entry]);
+                if also_kept {
+                    Start::Kept.makes(&served);
+                }
+                assert_eq!(served.kept(), also_kept.then_some(OLD));
+                let mut first = served.two.machine(&served.two.b);
+                first.without_locks = without_locks;
+                let remote = served.remote.clone();
+                let mut second = served.two.machine(&served.two.b);
+                second.without_locks = without_locks;
+                let mut moved = false;
+                first.after_look = Some(Box::new(move || {
+                    if !moved {
+                        moved = true;
+                        remote.has(Some(NEW), &[Add::Entry]);
+                        let ran = run_on(&FETCH, &mut second);
+                        assert_eq!(ran.status, 0, "second reader: {ran:?}");
+                    }
+                }));
+                let ran = run_on(&FETCH, &mut first);
+                assert_eq!(served.kept(), Some(NEW), "first reader: {ran:?}");
+                assert_eq!(ran.status, 0, "first reader: {ran:?}");
+                assert_eq!(
+                    first
+                        .git
+                        .iter()
+                        .filter(|git| git.contains("ls-remote"))
+                        .count(),
+                    2,
+                    "{:#?}",
+                    first.git
+                );
+                assert!(!first.git.iter().any(|git| git.contains(" fetch ")));
+            }
+        }
+    }
+}

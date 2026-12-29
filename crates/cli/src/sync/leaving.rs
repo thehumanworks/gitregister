@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use register_core::drain::Parsed;
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::plan::{StorePlan, Word};
@@ -16,7 +17,6 @@ use register_host::{Applied, Host, Layout, Locked, Overview, StoreError, TEMPORA
 
 use super::copies::Copies;
 use super::cut_short::{self, Before};
-use super::left::kept_by;
 use super::purging;
 use crate::advice;
 use crate::machine::Machine;
@@ -194,12 +194,27 @@ pub(super) fn remove_state(
     machine: &mut impl Machine,
     layout: &Layout,
     sessions: &BTreeSet<SessionKey>,
+    lock: Locked,
     program: &str,
 ) -> Vec<String> {
     if sessions.is_empty() {
         return Vec::new();
     }
     let mut problems = Vec::new();
+    // A removal without locks can run beside a drain. It must never replace the drain's failure counts.
+    // Its next ordinary write of tried drops all old watches. Missing session state invalidates them meanwhile.
+    if lock == Locked::Held
+        && let Ok(Parsed::Known(tried)) = crate::drain::tried(machine, layout)
+    {
+        let ids = sessions
+            .iter()
+            .map(|session| session.id().clone())
+            .collect();
+        if let Some(bytes) = tried.without_watches(&ids).and_then(|after| after.encode()) {
+            let path = format!("{}/state/tried", layout.register());
+            problems.extend(machine.write_unsynced(&path, &bytes).err());
+        }
+    }
     for directory in STATE {
         // What a killed writer left there can be of one of them, and no listing shows it.
         let unfinished = format!("{}/state/{directory}/{TEMPORARY}", layout.register());
@@ -223,10 +238,12 @@ pub struct Removed {
     pub problems: Vec<String>,
     /// What keeps something that no ref of gitregister reaches. It is asked only when nothing went wrong.
     pub unreached: Option<Unreached>,
+    /// The removal must wait for a repair on the person's word.
+    pub deferred: Option<String>,
 }
 
 /// Takes the sessions out of this clone: their refs, state files and waiting events, and every object that no ref leads to.
-/// Without locks no object goes, and they stay open as long as there is one that no ref of gitregister reaches (DECISIONS D89).
+/// Without locks no object goes and they stay open even if there is none right now (D94).
 /// The files that say so are there. They lose their `here` only when nothing went wrong and the store, asked afterwards, has
 /// nothing that is not gitregister's to keep.
 pub fn remove(
@@ -240,7 +257,14 @@ pub fn remove(
     let forgotten = forget(machine, layout, all, lock, program);
     let mut problems: Vec<String> = forgotten.err().into_iter().collect();
     let sessions = all.iter().map(|one| one.session.clone()).collect();
-    problems.extend(remove_state(machine, layout, &sessions, program));
+    problems.extend(remove_state(machine, layout, &sessions, lock, program));
+    if lock == Locked::Unsupported {
+        return Removed {
+            problems,
+            unreached: None,
+            deferred: Some(super::left::deferred(program)),
+        };
+    }
     let removed = open(machine, layout).remove_unreferenced(lock);
     problems.extend(removed.err().map(of_store));
     let mut unreached = None;
@@ -260,6 +284,7 @@ pub fn remove(
     Removed {
         problems,
         unreached,
+        deferred: None,
     }
 }
 
@@ -353,7 +378,7 @@ pub(super) fn open_here(
 ) -> Result<Vec<(SessionId, Purging)>, String> {
     let notes = purging::all(host, layout);
     let mut notes = notes.map_err(|error| advice::of_host(&error, program))?;
-    let is_open = |note: &Purging| note.kind() == Kind::Purge && note.is_open_here();
+    let is_open = |note: &Purging| note.is_open_here();
     notes.known.retain(|(_, note)| is_open(note));
     Ok(notes.known)
 }
@@ -366,7 +391,6 @@ fn again_locked(
     lock: Locked,
     program: &str,
 ) -> Result<Vec<String>, String> {
-    let of_store = |error| advice::of_store(&error, program);
     let notes = open_here(machine, layout, program)?;
     let ids: Vec<SessionId> = notes.iter().map(|(id, _)| id.clone()).collect();
     let purged = purged(machine, layout, &ids, program)?;
@@ -376,44 +400,113 @@ fn again_locked(
         (all, problems) = cut_short::leaving(machine, layout, cut, &noted, told, program)?;
     }
     for (id, mut note) in notes {
-        if let Some(session) = purged.get(&id) {
-            note.name(session);
-            let session = session.clone();
-            all.push(Leaving { session, note });
+        if note.kind() == Kind::Scrub && !purged.contains_key(&id) {
+            if let Err(problem) =
+                super::scrubbing::finish(machine, layout, &mut note, lock, program)
+            {
+                problems.push(problem);
+            }
             continue;
         }
-        let Some(session) = note.session().cloned() else {
-            problems.push(format!(
-                "a deletion of the session {} is not finished, and nothing here says which session that is. Run '{program} purge <session>' with its whole key.",
-                short(id.as_str())
-            ));
-            continue;
-        };
-        // The kill came between the file and the tombstone. A `sync` that was at work can have sent the session since.
-        let overview = open(machine, layout).overview().map_err(of_store)?;
-        let is_ordered = note.is_ordered(false);
-        let stamp = purging::stamp(machine);
-        let copies = Copies::read(&mut open(machine, layout), &overview.remotes);
-        note.add(copies.may_hold(&session, stamp));
-        if is_ordered {
-            note.order();
-        }
-        let leaving = Leaving { session, note };
-        let buried = leaving
-            .write(machine, layout, program)
-            .and_then(|()| leaving.bury(machine, layout, lock, program));
-        match buried {
-            Ok(()) => all.push(leaving),
+        match resume(machine, layout, purged.get(&id), id, note, lock, program) {
+            Ok(mut one) => {
+                one.note.name(&one.session);
+                all.push(one);
+            }
             Err(problem) => problems.push(problem),
         }
     }
     if !all.is_empty() {
         let removed = remove(machine, layout, &mut all, lock, program);
         problems.extend(removed.problems);
-        if let (Locked::Unsupported, Some(unreached)) = (lock, removed.unreached) {
-            // `purge` would say no more, so it is said here.
-            problems.push(kept_by(layout, &unreached, lock, program));
-        }
+        problems.extend(removed.deferred);
     }
     Ok(problems)
+}
+
+/// A tombstone can be missing after a kill between the file and the ledger change.
+/// Look for copies again, because a sync could have sent the session in between.
+fn resume(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    buried: Option<&SessionKey>,
+    id: SessionId,
+    mut note: Purging,
+    lock: Locked,
+    program: &str,
+) -> Result<Leaving, String> {
+    if let Some(session) = buried {
+        return Ok(Leaving {
+            session: session.clone(),
+            note,
+        });
+    }
+    let Some(session) = note.session().cloned() else {
+        return Err(format!(
+            "a deletion of the session {} is not finished, and nothing here says which session that is. Run '{program} purge <session>' with its whole key.",
+            short(id.as_str())
+        ));
+    };
+    let overview = open(machine, layout)
+        .overview()
+        .map_err(|error| advice::of_store(&error, program))?;
+    let is_ordered = note.is_ordered(false);
+    let stamp = purging::stamp(machine);
+    let copies = Copies::read(&mut open(machine, layout), &overview.remotes);
+    note.add(copies.may_hold(&session, stamp));
+    if is_ordered {
+        note.order();
+    }
+    let leaving = Leaving { session, note };
+    leaving.write(machine, layout, program)?;
+    leaving.bury(machine, layout, lock, program)?;
+    Ok(leaving)
+}
+
+/// Step 4 of repair on the person's word. The files returned are exactly those whose removal was prepared,
+/// as they were on disk. Nobody may finish a removal that started after those files were read.
+pub fn for_repair(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    program: &str,
+) -> Result<Vec<(SessionId, Purging)>, String> {
+    let notes = purging::all(machine, layout).map_err(|error| advice::of_host(&error, program))?;
+    if let Some(problem) = notes.unreadable(program).next() {
+        return Err(problem);
+    }
+    let notes: Vec<_> = notes
+        .known
+        .into_iter()
+        .filter(|(_, note)| note.is_open_here())
+        .collect();
+    let ids: Vec<_> = notes.iter().map(|(id, _)| id.clone()).collect();
+    let buried = purged(machine, layout, &ids, program)?;
+    let mut all = Vec::new();
+    let mut expected = Vec::new();
+    let lock = Locked::Unsupported;
+    for (id, note) in notes {
+        if note.kind() == Kind::Scrub && !buried.contains_key(&id) {
+            super::scrubbing::prepare(machine, layout, &note, lock, program)?;
+            expected.push((id, note));
+        } else {
+            let one = resume(
+                machine,
+                layout,
+                buried.get(&id),
+                id.clone(),
+                note,
+                lock,
+                program,
+            )?;
+            expected.push((id, one.note.clone()));
+            all.push(one);
+        }
+    }
+    forget(machine, layout, &all, lock, program)?;
+    let sessions = all.into_iter().map(|one| one.session).collect();
+    let problems = remove_state(machine, layout, &sessions, lock, program);
+    if !problems.is_empty() {
+        return Err(problems.join(" "));
+    }
+    Ok(expected)
 }

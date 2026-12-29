@@ -243,10 +243,11 @@ pub fn clear(
         program,
     );
     let mut problems = removed.problems;
+    problems.extend(removed.deferred);
     problems.extend(
         removed
             .unreached
-            .map(|unreached| kept_by(layout, &unreached, lock, program)),
+            .map(|unreached| kept_by(layout, &unreached)),
     );
     Ok(Cleared {
         here: Here {

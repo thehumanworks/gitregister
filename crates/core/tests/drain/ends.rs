@@ -115,7 +115,8 @@ fn states_that_fail() -> World {
     world.write(ONE, &header(ONE, None));
     commits(&mut world, 11, 100, HERE, &[THREE]);
     commits(&mut world, 13, 160, HERE, &[ONE]);
-    (world.states_fail, world.room) = (true, Some(1));
+    world.fail_states(&[ONE, THREE], true);
+    (world.cache_fails, world.room) = (true, Some(1));
     world
 }
 
@@ -142,18 +143,21 @@ fn family(subs: usize) -> (World, Vec<String>) {
 
 const STALLED: (Operation, Kind, u64, u64) = (Operation::Queue, Kind::Stalled, 1, 0);
 
-// REQ-CAPTURE-008 (ARCHITECTURE section 5.1): an agent writes to a transcript each time that a round reads it, and there is
-// no room for that of its sub-agent. The drain ends after the round that stored the session a second time, and the event
-// waits without a count. When the agent is quiet the next drain does it.
+// REQ-CAPTURE-008 (ARCHITECTURE section 5.1): an agent and its sub-agent write to their transcripts each time that a round reads one,
+// and a round has room for one. The drain ends after the round that stored the session a second time, and the event waits without a
+// count. When they are quiet the next drain does it.
 // model: Drain.ADrainEnds, Drain.ADrainIsBounded
 #[test]
 fn a_transcript_that_grows_in_every_round_does_not_keep_the_drain_going() {
     let (mut world, subs) = family(1);
     world.growing.insert(transcript_of(ONE));
+    world.growing.insert(transcript_of(&subs[0]));
     let before = world.clone();
     let rounds = world.drain();
-    assert_eq!((rounds.len(), world.reads.len()), (2, 2));
-    let last = &rounds[1];
+    // The second round is that of the sub-agent, for which the first one had no room.
+    assert_eq!(world.reads, [key(ONE), key(&subs[0]), key(ONE)]);
+    assert_eq!(rounds.len(), 3);
+    let last = &rounds[2];
     assert!(last.is_stalled && last.is_unread && !last.more);
     assert!(!rounds[0].is_stalled && !rounds[0].is_unread);
     assert_eq!(kinds(&world), [STALLED]);
@@ -163,7 +167,7 @@ fn a_transcript_that_grows_in_every_round_does_not_keep_the_drain_going() {
     // One that gives way after each round is one drain for this.
     let mut in_turns = before;
     in_turns.drain_in_turns();
-    assert_eq!((in_turns.reads.len(), kinds(&in_turns)), (2, vec![STALLED]));
+    assert_eq!((in_turns.reads.len(), kinds(&in_turns)), (3, vec![STALLED]));
 
     world.growing.clear();
     world.drain();
@@ -257,8 +261,8 @@ fn news_from_the_disk_counts_once_in_a_drain() {
 }
 
 // REQ-LINK-008, REQ-CAPTURE-008: the commit of a person reads a transcript that it is not linked to and that nobody stores.
-// It is judged again when the next one names a session of which nobody told, and the drain stores that. The third one, which
-// no round has judged yet, comes before it then, or that round would settle nothing.
+// Then a commit comes that names a session of which nobody told, and the next round stores that. So the first commit is judged
+// again. The third one, which no round has judged yet, comes before it then, or that round would settle nothing.
 #[test]
 fn a_commit_that_is_judged_again_does_not_take_the_room() {
     let mut world = World::new(200);
@@ -270,16 +274,18 @@ fn a_commit_that_is_judged_again_does_not_take_the_room() {
     began(&mut world, 1, 80, ONE, HERE);
     began(&mut world, 3, 80, THREE, OTHER);
     commits(&mut world, 11, 102, HERE, &[]);
-    commits(&mut world, 12, 101, HERE, &[TWO]);
     commits(&mut world, 13, 102, OTHER, &[]);
-    let rounds = world.drain();
-    assert!(is_linked(&world, 12, TWO));
-    assert!(
-        [11, 12, 13]
-            .iter()
-            .all(|n| world.tried().is_decided(&name(*n)))
-    );
-    assert_eq!((rounds.len(), kinds(&world)), (3, vec![]));
+    let first = world.round(Carried::default());
+    assert!(first.more && world.tried().is_decided(&name(11)));
+    assert!(!world.tried().is_decided(&name(13)));
+    commits(&mut world, 12, 101, HERE, &[TWO]);
+    let second = world.round(first.carried);
+    assert!(is_linked(&world, 12, TWO) && !world.tried().is_decided(&name(11)));
+    assert!(!world.tried().is_decided(&name(13)));
+    let third = world.round(second.carried);
+    let decided = [11, 12, 13].map(|n| world.tried().is_decided(&name(n)));
+    assert_eq!((third.more, decided), (false, [true; 3]));
+    assert_eq!(kinds(&world), []);
 }
 
 /// `ONE` has grown and nobody told of it. A round read it for the commit of a person, which is not linked to it and waits for
@@ -338,15 +344,102 @@ fn what_was_read_before_is_not_enough_for_a_link() {
 fn what_was_read_before_is_not_enough_for_a_capture() {
     let (mut world, carried) = judged_again();
     world.write(THREE, &(header(THREE, None) + &moment(160)));
-    // The first by its key has the room.
+    // The first by its key has the room. The other one has it as well, because a commit that no round has judged needs it, and it
+    // is read once more.
     world.write(IDLE, &(header(IDLE, None) + &moment(160)));
     world.add(20, stopped(160, IDLE));
     world.add(21, stopped(160, ONE));
+    world.reads.clear();
     let ended = world.round(carried);
-    assert!(ended.more && !world.has_event(20) && world.has_event(21));
-    world.drain();
-    assert!(!world.has_event(21));
+    assert!(!ended.more && !world.has_event(20) && !world.has_event(21));
+    assert_eq!(world.reads, [key(IDLE), key(ONE)]);
     let text = grown(&world, ONE);
     let mut stored = world.trees[&key(ONE)].values();
     assert!(stored.any(|(_, transcript)| transcript == text.as_bytes()));
+}
+
+// REQ-CAPTURE-009 (ARCHITECTURE section 5.1, "A drain ends", DECISIONS D92): a transcript that could not be read had no room in that
+// round, because nobody has seen what it says. When it can be read in the next one it comes before that of an agent that writes on.
+#[test]
+fn a_transcript_that_failed_comes_before_one_that_was_read() {
+    let mut world = World::new(200);
+    world.room = Some(1);
+    for (n, one) in [(1, ONE), (2, TWO)] {
+        world.write(one, &(header(one, None) + &moment(90)));
+        world.add(n, stopped(100, one));
+    }
+    world.unreadable.insert(transcript_of(TWO));
+    let ended = world.round(Carried::default());
+    assert_eq!((left(&world), &world.reads[..]), (vec![2], &[key(ONE)][..]));
+
+    world.unreadable.clear();
+    for (n, one) in [(3, ONE), (4, TWO)] {
+        grow(&mut world, one, &moment(110));
+        world.add(n, stopped(110, one));
+    }
+    world.round(ended.carried);
+    assert_eq!(world.reads, [key(ONE), key(TWO)]);
+    assert_eq!(left(&world), [2, 3]);
+}
+
+// model: SessionEvidence.OnlyKnownChildEnds and SessionEvidence.EveryCaseIsDecided.
+// A marker found the child, but its hook only told the parent. Only a later parent End can close it.
+#[test]
+fn a_parent_end_closes_an_older_child() {
+    let child = "claude-code:one.sub";
+    for (ended, when, is_closed) in [(ONE, 120, true), (ONE, 80, false), (TWO, 120, false)] {
+        let mut world = World::new(200);
+        world.write(ended, &(header(ended, None) + &moment(when)));
+        world.write(child, &(header(child, Some(ONE)) + &moment(95)));
+        commits(&mut world, 1, 100, HERE, &[child]);
+        world.drain();
+        assert_eq!(world.state(&key(child)).unwrap().phase(), Phase::Start);
+        world.add(2, Body::Session(session(when, ended, Phase::End)));
+        commits(&mut world, 3, 140, HERE, &[]);
+        world.drain();
+        let state = world.state(&key(child)).unwrap();
+        assert_eq!(!state.is_open(), is_closed, "{ended} {when}");
+        if is_closed {
+            assert!(!world.has_event(3));
+        }
+    }
+}
+
+// A child purged after the hook checked its file cannot come back, even when its transcript is still there.
+#[test]
+fn a_child_end_without_its_state_is_settled_without_a_capture() {
+    let mut world = World::new(200);
+    let child = "claude-code:one.sub";
+    world.write(child, &(header(child, Some(ONE)) + &moment(95)));
+    world.add(1, Body::Session(session(100, child, Phase::ChildEnd)));
+    world.drain();
+    assert!(!world.has_event(1));
+    assert!(world.state(&key(child)).is_none() && world.reads.is_empty());
+}
+
+// model: SessionEvidence.OnlyDirectEvidence and NoAdditionalScope. No hook ran in the nested worktree.
+#[test]
+fn an_edit_can_nominate_a_session_but_cannot_add_a_hook_directory() {
+    let side = format!("{HERE}/nested");
+    for (file, expected) in [
+        (format!("{side}/file"), true),
+        (format!("{HERE}/file"), false),
+        (format!("{side}/else/../file"), false),
+        ("/outside/file".to_string(), false),
+    ] {
+        let mut world = World::new(200);
+        world.worktrees.push(side.clone());
+        let edit = crate::format::edit_at(90, &file);
+        world.write(ONE, &(header(ONE, None) + &edit + &moment(95)));
+        world.add(1, Body::Session(session(100, ONE, Phase::End)));
+        commits(&mut world, 2, 101, &side, &[]);
+        world.made(&made(2), 101, &["file"]);
+        world.drain();
+        assert_eq!(is_linked(&world, 2, ONE), expected, "{file}");
+        let state = world.state(&key(ONE)).unwrap();
+        assert_eq!(
+            state.directories().cloned().collect::<Vec<_>>(),
+            [path(HERE)]
+        );
+    }
 }

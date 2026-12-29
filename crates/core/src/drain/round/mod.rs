@@ -8,9 +8,9 @@
 //! | [`begin`] | has the lock, and gives the files of the queue |
 //! | [`Begun`] | reads state files of sessions |
 //! | [`Folded`] | looks at the transcripts of the sessions to capture |
-//! | [`Captured`] | reads what the ledger has of the commits, and of those that Git replaced and put in their place |
+//! | [`Captured`] | reads what the ledger has of the commits, and of those that Git replaced and put in their place, and says who started a session that a marker named |
 //! | [`Sorted`] | asks Git how the commits stand |
-//! | [`Matched`] | looks at the transcripts of the other candidates, and for the files of sessions that a marker names |
+//! | [`Matched`] | looks at the transcripts of the other candidates, and for the files of sessions that a marker names, and says what the store has of those whose files cannot be used |
 //! | [`Weighed`] | asks Git which of the edited paths the commits changed |
 //! | [`Drafted`] | gives what the store plan needs: the redacted transcripts, and the refs as they are |
 //! | [`Planned`] | applies the store plan |
@@ -40,7 +40,7 @@ use crate::drain::sessions::can_be_outside;
 use crate::event::{self, AbsolutePath, EventName};
 use crate::ids::{CommitId, SessionId, SessionKey, Time};
 
-pub use candidates::{Matched, SearchFor, Searched};
+pub use candidates::{LookedAt, Matched, SearchFor, Searched};
 pub use commits::{Captured, Sorted};
 pub use decision::{Ask, Drafted, Weighed};
 pub use finish::{Applied, Directory, Ended, Planned, StateFile, Stock, Written};
@@ -66,9 +66,10 @@ pub struct Opening {
     pub others: BTreeSet<EventName>,
     /// What rewrites of the queue replaced that are not among `files`.
     pub replaced: Replacements,
-    /// Of the sessions that markers of the queued commits name, those with news of which no event tells: this clone has
+    /// Of the sessions that markers or events of the queue name, those with news beyond the event itself: this clone has
     /// captured one that has no state, as after an `import`, or one is silent ([`SessionState::is_silent`]) and its files are
-    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]), or nothing says how they were then.
+    /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]), or nothing says how they were then. With
+    /// each of them the sessions above it, as in [`Family::above`]: a commit waits for the whole family of a session.
     pub news: BTreeSet<SessionKey>,
 }
 
@@ -115,6 +116,8 @@ pub struct LookAt<'r> {
     /// The directories of its events, sorted: `register.exclude` is tried with each of them (ARCHITECTURE section 5.3). None
     /// when no event named the session.
     pub directories: Vec<&'r AbsolutePath>,
+    /// Antigravity named more directories than the state holds. Treat the conversation as excluded (D107).
+    pub workspaces_missing: bool,
     /// Whether an event said that the conversation had a directory outside this repository.
     pub is_outside: bool,
     /// The time of its last event: the end of a session whose transcript has no time (FORMATS section 3.3).
@@ -162,12 +165,15 @@ pub fn begin(opening: Opening) -> Begun {
         is_paused: opening.is_paused,
         worktrees: opening.worktrees,
         states: BTreeMap::new(),
+        inferred: BTreeMap::new(),
+        filed: BTreeSet::new(),
         changed: BTreeSet::new(),
         barred: BTreeSet::new(),
         damaged: BTreeSet::new(),
         news: opening.news,
+        changed_files: BTreeSet::new(),
+        found: BTreeSet::new(),
         unlisted: None,
-        holds_commits: false,
         families: BTreeMap::new(),
         to_store: BTreeSet::new(),
         known: BTreeMap::new(),
@@ -175,6 +181,7 @@ pub fn begin(opening: Opening) -> Begun {
         failures: BTreeMap::new(),
         lines: Lines::default(),
         has_settled: false,
+        lacks_state: false,
     };
     for _ in &round.batch.damaged {
         let lines = &mut round.lines;
@@ -232,6 +239,10 @@ struct Round {
     is_paused: bool,
     worktrees: Vec<AbsolutePath>,
     states: BTreeMap<SessionKey, SessionState>,
+    /// Candidate selection only. Never part of the directories reported by hooks or of a scope decision.
+    inferred: BTreeMap<SessionKey, BTreeSet<AbsolutePath>>,
+    /// Those of which a state file told that this version can use.
+    filed: BTreeSet<SessionKey>,
     /// The sessions whose state is to be written.
     changed: BTreeSet<SessionKey>,
     /// The sessions whose state file is there and cannot be used. It is not written over.
@@ -240,10 +251,12 @@ struct Round {
     damaged: BTreeSet<SessionId>,
     /// As in [`Opening::news`].
     news: BTreeSet<SessionKey>,
+    /// The decisions that watched files which have changed since.
+    changed_files: BTreeSet<EventName>,
+    /// The sessions whose first state this round obtained from a marker search.
+    found: BTreeSet<SessionKey>,
     /// Why nobody knows all sessions that can have made a commit.
     unlisted: Option<Unlisted>,
-    /// Whether the pause keeps the event of a session whose state could not be read. Its commits wait with it.
-    holds_commits: bool,
     families: BTreeMap<SessionKey, Family>,
     /// The families whose captures are written.
     to_store: BTreeSet<SessionKey>,
@@ -255,15 +268,26 @@ struct Round {
     lines: Lines,
     /// Whether the round did something that no other round of this drain did.
     has_settled: bool,
+    /// Whether an event stays because the state file of its session could not be written.
+    lacks_state: bool,
 }
 
 impl Round {
     /// Counts a failure of an event of a session, which holds up the commits that the session can have made.
     fn fail_session(&mut self, event: EventName, session: &SessionKey, failure: Failure) {
-        self.carried.failed.insert(session.clone(), failure.1);
-        let failed = Failed::Session(session.clone(), failure.1);
+        self.carried.asking.insert(event, session.clone());
+        let failed = Failed::Session(session.clone());
         self.carried.failures.insert(event, failed);
         self.fail(event, failure);
+    }
+
+    /// Leaves an event of a session in the queue, with which nothing is wrong. When it asks for a capture, it is tried again for that.
+    fn keep_session(&mut self, event: &Queued<event::Session>, asks: bool) {
+        self.fates.insert(event.name, Fate::Kept);
+        if asks {
+            let session = event.event.session.clone();
+            self.carried.asking.insert(event.name, session);
+        }
     }
 
     fn fail(&mut self, event: EventName, failure: Failure) {
@@ -296,10 +320,37 @@ impl Round {
             session: state.session(),
             transcript: state.transcript(),
             directories: state.directories().collect(),
+            workspaces_missing: state.workspaces_missing(),
             is_outside: state.is_outside(),
             last: state.last(),
             is_required,
         })
+    }
+
+    /// A parent end closes a known child, including one just discovered by a marker. A later
+    /// event of the child wins. Never infer a relation from a name or from directories.
+    fn end_children(&mut self) {
+        for (main, family) in &self.families {
+            for (child, looked) in family.members(main) {
+                let parent = family
+                    .facts_of(child, looked)
+                    .and_then(|facts| facts.parent());
+                let Some(parent) = parent.and_then(|key| self.states.get(key)) else {
+                    continue;
+                };
+                if parent.is_open() {
+                    continue;
+                }
+                let at = parent.last();
+                if let Some(state) = self.states.get_mut(child)
+                    && state.is_open()
+                    && state.last() <= at
+                {
+                    state.end(at);
+                    self.changed.insert(child.clone());
+                }
+            }
+        }
     }
 
     /// Takes the answer about a session. None is one that failed.
@@ -309,6 +360,9 @@ impl Round {
         if family.subs.left_out() > 0 {
             let count = family.subs.left_out();
             self.lines.left_out(session.id().clone(), count);
+        }
+        if let Some(facts) = family.main.facts() {
+            self.infer_work(session, facts);
         }
         self.families.insert(session.clone(), family);
     }

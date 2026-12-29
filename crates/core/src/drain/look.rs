@@ -1,6 +1,6 @@
 //! What the shell finds when it looks at the transcript of a session, and at those of the sessions that it started.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::SessionFacts;
@@ -140,9 +140,12 @@ impl Looked {
         }
     }
 
-    /// Whether the round had room for it.
+    /// Whether the round had room for it. One that failed took none, and nobody has read it.
     pub(super) fn had_room(&self) -> bool {
-        !matches!(self, Looked::NoRoom | Looked::Remembered(_))
+        !matches!(
+            self,
+            Looked::NoRoom | Looked::Remembered(_) | Looked::Failed(_)
+        )
     }
 
     /// What there is to write.
@@ -311,13 +314,29 @@ impl SubSessions {
 pub struct Family {
     pub main: Looked,
     pub subs: SubSessions,
+    /// The facts of the last capture, by session, of those whose files cannot be used, when the store has that capture as a current
+    /// one: of the members that failed or were refused, and of the sessions below the main one that are not among the members, because
+    /// their files are gone. A commit is judged by them (ARCHITECTURE section 5.2). They store nothing, and the event of the session
+    /// is tried again all the same. A shell gives them only of the families of commits that are to be decided
+    /// ([`Matched::asks_store`](super::round::Matched::asks_store)).
+    pub stored: BTreeMap<SessionKey, SessionFacts>,
+    /// Who started each of the sub-sessions, as far as the ledger says. It is for those whose transcripts say nothing.
+    pub parents: BTreeMap<SessionKey, SessionKey>,
+    /// The sessions that started the main one: its parent, the parent of that one, and so on, as far as somebody knows. What is
+    /// news of a session is news for the commits that these can have made as well.
+    pub above: Vec<SessionKey>,
 }
 
 impl Family {
     /// A session that started no others.
     pub fn alone(main: Looked) -> Family {
-        let subs = SubSessions::new();
-        Family { main, subs }
+        Family {
+            main,
+            subs: SubSessions::new(),
+            stored: BTreeMap::new(),
+            parents: BTreeMap::new(),
+            above: Vec::new(),
+        }
     }
 
     /// The same, with the captures refused that the store would not take.
@@ -331,6 +350,7 @@ impl Family {
                 looked: looked.collect(),
                 left_out,
             },
+            ..self
         }
     }
 
@@ -342,10 +362,49 @@ impl Family {
         [(main, &self.main)].into_iter().chain(self.subs.iter())
     }
 
-    /// Whether there are facts that no earlier round had.
-    pub(super) fn is_new(&self) -> bool {
-        let mut all = [&self.main].into_iter().chain(self.subs.looked.values());
-        all.any(Looked::is_new)
+    /// The facts of a member: those of its transcript, or of its last capture when the files say nothing.
+    pub(super) fn facts_of<'f>(
+        &'f self,
+        session: &SessionKey,
+        looked: &'f Looked,
+    ) -> Option<&'f SessionFacts> {
+        let of_capture = match looked {
+            Looked::Failed(_) | Looked::Refused(_) => self.stored.get(session),
+            _ => None,
+        };
+        looked.facts().or(of_capture)
+    }
+
+    /// The sessions below the main one whose files are gone, with the facts of their last capture.
+    pub(super) fn gone<'f>(
+        &'f self,
+        main: &'f SessionKey,
+    ) -> impl Iterator<Item = (&'f SessionKey, &'f SessionFacts)> {
+        let is_member =
+            move |session: &SessionKey| session == main || self.subs.looked.contains_key(session);
+        let stored = self.stored.iter();
+        stored.filter(move |(session, _)| !is_member(session))
+    }
+
+    /// The sessions for whose commits it is news what a member says: the member, and every session above it.
+    pub(super) fn line<'f>(
+        &'f self,
+        main: &'f SessionKey,
+        member: &'f SessionKey,
+    ) -> BTreeSet<&'f SessionKey> {
+        let mut line = BTreeSet::from([main, member]);
+        line.extend(&self.above);
+        let mut below = member;
+        while let Some(looked) = self.subs.looked.get(below)
+            && let Some(parent) = match looked.facts() {
+                Some(facts) => facts.parent(),
+                None => self.parents.get(below),
+            }
+            && line.insert(parent)
+        {
+            below = parent;
+        }
+        line
     }
 
     /// Whether the next round has to look at it again.

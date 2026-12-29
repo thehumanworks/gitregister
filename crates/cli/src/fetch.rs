@@ -64,6 +64,7 @@ fn fetch(
         problems.extend(unknown);
         let waiting = purging::all(machine, &layout).map_err(of_host)?;
         let mut answer = nothing_enabled(program);
+        left_out(&mut answer, &settings, false, true);
         answer.notes.extend(notes);
         answer.notes.extend(waiting.unreadable(program));
         left::tell(machine, &layout, problems, &mut answer, program)?;
@@ -108,6 +109,9 @@ fn fetch(
     }
     let waiting = purging::all(machine, &layout).map_err(of_host)?;
     let mut answer = answer(&received, program);
+    if named.is_none() {
+        left_out(&mut answer, &settings, false, false);
+    }
     let merged = received.iter().filter_map(|one| one.merge.as_ref());
     answer.notes.extend(notes);
     answer
@@ -129,6 +133,9 @@ fn fetch(
 
 /// The remote of this name, which Git or gitregister has a setting for.
 pub fn known(settings: &Settings, name: &str) -> Result<RemoteName, String> {
+    if name.contains('/') && settings.with_slash().any(|(found, _)| found == name) {
+        return Err(slash(name));
+    }
     let remote = RemoteName::new(name);
     let remote = remote.filter(|remote| {
         let found = settings.of(remote);
@@ -141,6 +148,32 @@ pub fn known(settings: &Settings, name: &str) -> Result<RemoteName, String> {
             repeated(&shown_url(name))
         )
     })
+}
+
+fn slash(name: &str) -> String {
+    let name = repeated(&shown_url(name));
+    format!(
+        "gitregister cannot use the remote '{name}' because its name contains '/'. Rename it with 'git remote rename' and use a name without '/'."
+    )
+}
+
+/// A run without a name skips only the remotes it cannot use. Never say that none was enabled then.
+pub fn left_out(answer: &mut Answer, settings: &Settings, sending: bool, empty: bool) {
+    let problems: Vec<_> = settings
+        .with_slash()
+        .filter(|(_, set)| {
+            set.fetch || sending && set.level != Ok(register_core::sync::Level::None)
+        })
+        .map(|(name, _)| format!("left out a remote. {}", slash(name)))
+        .collect();
+    if problems.is_empty() {
+        return;
+    }
+    if empty {
+        answer.lines.clear();
+    }
+    let all = problems.join(" ");
+    fail(answer, problems, all);
 }
 
 fn nothing_enabled(program: &str) -> Answer {

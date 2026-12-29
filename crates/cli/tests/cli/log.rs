@@ -448,6 +448,9 @@ fn the_order_is_that_of_git() {
 #[test]
 fn the_log_of_a_shallow_clone() {
     let fixture = Fixture::with_store("sha1");
+    for index in 1..=3 {
+        fixture.commit(index, &["work"]);
+    }
     let shallow = fixture.dir.at("shallow");
     let from = format!("file://{}", fixture.code);
     let args = ["clone", "-q", "--depth=1", &from, &shallow];
@@ -459,6 +462,10 @@ fn the_log_of_a_shallow_clone() {
     assert!(ran.out.ends_with(note), "{}", ran.out);
     let json = run_on(&["log", "--json"], real(&shallow)).json();
     assert!(flag(&json, "rangeIsCut") && !flag(&json, "hasMore"));
+    git(&shallow, &["fetch", "--depth=3"]);
+    let range = run_on(&["log", "--json", "HEAD~1..HEAD"], real(&shallow)).json();
+    assert!(flag(&range, "rangeIsCut") && !flag(&range, "hasMore"));
+    assert_eq!(range.get("commits").unwrap().as_array().unwrap().len(), 1);
 }
 
 // REQ-QUERY-002, ARCHITECTURE section 7.5: colour is there on a terminal only, and says nothing that the words do not.

@@ -15,6 +15,7 @@ use crate::install::{File, Manner, own_program, take_lock_to_install};
 use crate::machine::Machine;
 use crate::output::{Answer, Status, object};
 use crate::place::{StoreState, enter, in_the_way, store_state};
+use crate::scan::since;
 use crate::view::text;
 use crate::words::repeated;
 
@@ -54,7 +55,7 @@ struct Report {
 }
 
 /// The answer of `gitregister init`.
-pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answer {
+pub fn run<M: Machine>(machine: &mut M, asked: &Asked<'_>, program: &str) -> Answer {
     let wishes = match understand(asked) {
         Ok(wishes) => wishes,
         Err(problem) => return Answer::failed(format!("{problem} Run '{program} help init'.")),
@@ -69,16 +70,23 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
     if let Err(problem) = store(machine, &layout, is_plan, &mut report, program) {
         return Answer::failed(problem);
     }
-    let done = match layout.is_bare {
-        true => {
+    let mut install = |machine: &mut M| {
+        if layout.is_bare {
             in_bare(machine, &layout, &wishes, is_plan, &mut report, program);
             Ok(())
+        } else {
+            hooks(machine, &layout, &wishes, is_plan, &mut report, program)
         }
-        // A plan changes nothing, so it waits for nobody.
-        false if is_plan => hooks(machine, &layout, &wishes, is_plan, &mut report, program),
-        false => match take_lock_to_install(machine, &layout, program) {
-            Ok(Some(_)) => {
-                let done = hooks(machine, &layout, &wishes, is_plan, &mut report, program);
+    };
+    let done = if is_plan {
+        install(machine)
+    } else {
+        match take_lock_to_install(machine, &layout, program) {
+            Ok(Some(lock)) => {
+                let done = crate::place::open(machine, &layout)
+                    .protect(lock)
+                    .map_err(|error| advice::of_store(&error, program))
+                    .and_then(|()| install(machine));
                 let _ = machine.unlock(&layout.lock());
                 done
             }
@@ -86,13 +94,14 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Answ
                 "somebody deleted the register at this moment, so no hook was installed. Run '{program} init' again."
             )),
             Err(problem) => Err(problem),
-        },
+        }
     };
     match (&done, is_plan) {
         (Err(_), _) => {}
         (Ok(()), true) => report.line("This was a plan. Nothing was changed."),
         (Ok(()), false) => report.lines.extend([
             "Next:".to_string(),
+            format!("  {program} scan --since <day>        record the sessions that ran here since that day"),
             format!("  {program} import <file>             record a session from its transcript"),
             format!("  {program} link <commit> <session>   say which commit it worked on"),
             format!("  {program} show <commit>             see the sessions of a commit"),
@@ -190,6 +199,8 @@ fn store(
     if let Some(problem) = in_the_way(machine, layout, program) {
         return Err(problem);
     }
+    // Both are asked for before the store is there: from then on a hook can write into the register.
+    let first = since::is_first(machine, layout).then(|| machine.now());
     let is_new = match is_plan {
         true => store_state(machine, layout).map(|state| state != StoreState::Present),
         false => machine.ensure_store(),
@@ -217,6 +228,14 @@ fn store(
     });
     report.line(format!("  path           {path}"));
     report.line(format!("  object format  {format}"));
+    if let Some(now) = first.filter(|_| !is_plan)
+        && let Err(error) = since::write(machine, layout, now)
+    {
+        // Everything else works without it.
+        report.line(format!(
+            "It could not be noted when this was. What is recorded from now on does not need it. {error}"
+        ));
+    }
     let result = if is_new { "created" } else { "unchanged" };
     let store = object([
         ("path", text(&path)),

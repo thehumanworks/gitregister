@@ -489,3 +489,101 @@ fn only_a_look_that_asked_for_a_session_says_that_it_is_gone() {
         }
     }
 }
+
+// REQ-PRIV-002, REQ-SYNC-007. D94. The purge overtakes the last question the fetch asked here.
+// Its file suffices even when the session has never been fetched in this clone.
+// model: Store.FinishedHereIsGone
+// model: OnDemand.WhatIsPurgedHereHasNoRef
+#[test]
+fn a_fetch_that_a_purge_overtakes_is_not_forgotten() {
+    for program in gits() {
+        let two = shared(program);
+        let commit = two.session_on_remote(SESSION).unwrap();
+        let saved = two.b.dir.at("before-the-fetch");
+        crate::copy(&two.b.register(), &saved);
+        let mut fetched = None;
+        for killed in [false, true] {
+            crate::copy(&saved, &two.b.register());
+            let code = two.b.code.clone();
+            let target = commit.clone();
+            let ran_once = Rc::new(Cell::new(false));
+            let first = Rc::clone(&ran_once);
+            let mut machine = two.machine(&two.b);
+            machine.without_locks = true;
+            machine.fault = fetched.map(|at| (at, Fault::EndsAfter));
+            machine.before_git = Some(Box::new(move |args| {
+                if args.contains(&"fetch")
+                    && args.contains(&target.as_str())
+                    && !first.replace(true)
+                {
+                    let mut other = Disturbed::new(&code);
+                    other.without_locks = true;
+                    other.refuses = Some("ls-remote");
+                    let ran = run_on(&["purge", SESSION], &mut other);
+                    assert_eq!(ran.status, 2, "{ran:?}");
+                }
+            }));
+            let ran = run_on(&FETCH, &mut machine);
+            assert!(ran_once.get(), "{ran:?}");
+            assert!(!ran.out.contains(MARKER), "{ran:?}");
+            if !killed {
+                assert_eq!(ran.status, 2, "{ran:?}");
+                assert!(ran.err.contains("repair --nothing-running"), "{ran:?}");
+                let at = machine
+                    .git
+                    .iter()
+                    .position(|one| one.contains(" fetch ") && one.contains(&commit))
+                    .unwrap();
+                fetched = Some(machine.of_git[at]);
+            }
+            drop(machine);
+            assert!(holds(&two.b, MARKER));
+            assert!(refs_of(&two.b, SESSION).is_empty());
+            let id = key(SESSION);
+            let path = format!("{}/state/purging/{}", two.b.register(), id.id().as_str());
+            let note = std::fs::read(path).unwrap();
+            assert!(
+                matches!(Purging::parse(&note),Ok(Parsed::Known(ref note)) if note.is_open_here())
+            );
+            let mut repair = two.machine(&two.b);
+            repair.without_locks = true;
+            let ran = run_on(&["repair", "--nothing-running"], &mut repair);
+            assert_eq!(ran.status, 0, "{ran:?}");
+            assert!(!holds(&two.b, MARKER));
+        }
+    }
+}
+
+// REQ-PRIV-002, REQ-SYNC-007. The second look found no change. While its answer is on the
+// way another command takes a ledger with a tombstone into this store and dies before the merge.
+// model: OnDemand.NothingPurgedIsKept
+#[test]
+fn a_merge_cut_during_the_second_look_is_ended_before_keeping_without_locks() {
+    for program in gits() {
+        let two = shared(program);
+        let before = two.b.dir.at("remote-before.git");
+        let after = two.b.dir.at("remote-after.git");
+        crate::copy(&two.remote, &before);
+        assert_eq!(two.run(&two.a, &["purge", SESSION]).status, 0);
+        crate::copy(&two.remote, &after);
+        crate::copy(&before, &two.remote);
+        let mut machine = two.machine(&two.b);
+        machine.without_locks = true;
+        let store = two.b.store();
+        let mut answers = 0;
+        machine.after_look = Some(Box::new(move || {
+            answers += 1;
+            if answers == 2 {
+                takes_the_copy(&store, &after);
+            }
+        }));
+        let ran = run_on(&FETCH, &mut machine);
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{ran:?}");
+        assert!(
+            ran.err.contains("was purged at") && ran.err.contains("repair --nothing-running"),
+            "{ran:?}"
+        );
+        assert!(!is_cut(&two.b));
+        assert!(refs_of(&two.b, SESSION).is_empty());
+    }
+}

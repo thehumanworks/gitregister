@@ -1,5 +1,5 @@
 //! What `transcript --fetch` says of a remote: a word of its own in the message and in `error`, and Git's words on standard error
-//! alone (DECISIONS D93); and a file system without locks, on which it fetches nothing.
+//! alone (DECISIONS D93); and fetching on a file system without locks.
 
 use register_core::sync::MAX_WORDS_BYTES;
 
@@ -186,64 +186,65 @@ fn a_merge_that_cannot_be_ended_in_the_hold_ends_the_remote() {
     assert!(said.contains("codex:1 was purged at") && !is_cut(&two.b));
 }
 
-// REQ-PRIV-002, REQ-NFR-009, DECISIONS D93: without locks a purge can run whole between the question and the fetch. So nothing is
-// fetched, and it is said before anybody is asked.
+// REQ-PRIV-002, REQ-NFR-009, D94. A writer can bring the session without a lock.
+// It must check for the lock file of Git before every fetch into the store.
 #[test]
-fn without_locks_nothing_is_fetched() {
+fn a_fetch_without_locks_waits_for_the_lock_file_of_git() {
     let two = plain();
-    for options in [&[][..], &["--json"]] {
+    two.b.ok(&["share", "origin", "all"]);
+    two.a.did("codex:88", "a ledger change", 2, "HEAD");
+    two.sync(&two.a, &[], 0);
+    let path = format!("{}/refs/register/ledger.lock", two.b.store());
+    crate::write(&path, b"");
+    for command in [&FETCH[..], &["fetch"], &["sync"]] {
         let mut machine = two.machine(&two.b);
         machine.without_locks = true;
-        let ran = run_on(&[&FETCH[..], options].concat(), &mut machine);
-        let commands = std::mem::take(&mut machine.git);
-        drop(machine);
-        assert_eq!(ran.status, 2);
-        assert!(!went_out(&two, &commands), "{commands:#?}");
-        let said = match options {
-            [] => ran.err,
-            _ => {
-                let json = ran.json();
-                assert_eq!(word(&json, &["transcript", "state"]), Some("not here"));
-                word(&json, &["error"]).unwrap().to_string()
-            }
-        };
-        for part in ["has no locks", "nothing was fetched", "codex:1"] {
-            assert!(said.contains(part), "{part}: {said}");
-        }
+        let ran = run_on(command, &mut machine);
+        assert_eq!(ran.status, 2, "{ran:?}");
+        assert!(
+            ran.err.contains("repair --nothing-running")
+                || ran.out.contains("repair --nothing-running"),
+            "{ran:?}"
+        );
+        assert!(
+            !machine.git.iter().any(|one| one.contains(" fetch ")),
+            "{:?}",
+            machine.git
+        );
+        assert!(std::fs::exists(&path).unwrap());
     }
     assert!(!holds(&two.b, MARKER) && refs_of(&two.b, SESSION).is_empty());
-    // What is here is read all the same.
-    prints(&two, &two.b, &FETCH);
+    std::fs::remove_file(path).unwrap();
     let mut machine = two.machine(&two.b);
     machine.without_locks = true;
     let ran = run_on(&FETCH, &mut machine);
     assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    assert!(ran.out.contains(MARKER));
 }
 
-// REQ-PRIV-002, DECISIONS D93: the answer about the lock counts at each request, and the last one is that of the fetch.
+// REQ-PRIV-002, D94. A lock can be unavailable even after an earlier request succeeded.
 #[test]
-fn at_each_request_the_lock_has_to_be_held() {
+fn a_fetch_can_go_on_when_locks_are_unavailable_later() {
     let two = plain();
     let saved = two.b.dir.at("saved");
     crate::copy(&two.b.register(), &saved);
     let mut machine = two.machine(&two.b);
-    assert_eq!(run_on(&FETCH, &mut machine).status, 0);
+    let first = run_on(&FETCH, &mut machine);
+    assert_eq!(first.status, 0);
     let requests = machine.locked;
     drop(machine);
+    assert!(requests > 0);
     for number in 1..=requests {
         crate::copy(&saved, &two.b.register());
         let mut machine = two.machine(&two.b);
         machine.without_locks_from = Some(number);
         let ran = run_on(&FETCH, &mut machine);
-        let commands = std::mem::take(&mut machine.git);
-        drop(machine);
-        assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{number}");
-        assert!(ran.err.contains("has no locks"), "{number}: {}", ran.err);
-        // A fetch of the session names the commit.
-        let commit = two.session_on_remote(SESSION).unwrap();
-        let is_fetch = |one: &&String| one.contains(" fetch ") && one.contains(&commit);
-        assert_eq!(commands.iter().filter(is_fetch).count(), 0, "{number}");
-        assert!(!holds(&two.b, MARKER), "{number}");
+        assert_eq!(
+            (ran.status, ran.out.as_str()),
+            (0, first.out.as_str()),
+            "{number}: {ran:?}"
+        );
+        assert!(holds(&two.b, MARKER), "{number}");
     }
 }
 
@@ -295,4 +296,37 @@ fn a_name_that_the_remote_chose_is_in_no_message() {
         }
         assert!(refs_of(&two.b, SESSION).is_empty());
     }
+}
+
+// REQ-SYNC-007, REQ-NFR-009. A diagnostic about one failing remote must not be
+// mistaken for a failure of another. The words of both stay out of the document.
+#[test]
+fn git_names_each_remote_whose_words_it_passes_on() {
+    let two = plain();
+    let code = &two.b.code;
+    git(
+        code,
+        &["remote", "set-url", "origin", "file:///nowhere/from-first"],
+    );
+    git(
+        code,
+        &["remote", "add", "zulu", "file:///nowhere/from-second"],
+    );
+    git(code, &["config", "register.zulu.fetch", "true"]);
+    let (lines, error) = told(&two);
+    for (name, word) in [("origin", "from-first"), ("zulu", "from-second")] {
+        let named = format!("  Git: {name}: ");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with(&named) && line.contains(word)),
+            "{lines:?}"
+        );
+        assert!(!error.contains(word));
+    }
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.starts_with("  Git: origin: ") || line.starts_with("  Git: zulu: "))
+    );
 }

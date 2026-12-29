@@ -22,7 +22,7 @@ use super::pushed::Refused;
 use super::receive::{Asked, Outcome, Received, Run, receive};
 use super::restore::{HAS_ALL, Remains};
 use super::sent::Sent;
-use super::state::{Files, Name};
+use super::state::Files;
 use super::stop::Stop;
 use super::synced::{Asking, Base, Ended, Published, Signatures, Synced, Wish};
 use crate::advice;
@@ -39,10 +39,12 @@ pub fn publish(
     layout: &Layout,
     remote: &RemoteName,
     signatures: Signatures,
+    released: BTreeSet<SessionId>,
     asking: &Asking<'_>,
 ) -> Synced {
     let mut done = Synced {
         signatures,
+        released,
         ..Synced::new(remote)
     };
     let files = match Files::find(machine, layout, remote) {
@@ -74,32 +76,13 @@ pub fn publish(
         // One that the remote had lost goes like any other when this clone captured it.
         done.notes.retain(|note| note != HAS_ALL);
     }
-    let stop = match ended {
-        Ok(published) => {
-            done.published = published;
-            // The marker is over with a run that finished, whatever it is of (ARCHITECTURE section 4.5), and so is what another
-            // run of this clone remembered while this one was at work.
-            let is_open = done.is_done() && !asking.is_dry;
-            let ended = match is_open && run.files.of_other().is_none() {
-                true => {
-                    let removed = run.files.remove(machine, Name::Pushed);
-                    let removed = removed.map_err(|error| run.of_host(error));
-                    removed.and_then(|_| run.forget_error(machine))
-                }
-                false => Ok(()),
-            };
-            match ended {
-                Ok(()) => return done,
-                Err(stop) => (published, stop),
-            }
+    match ended {
+        Ok(published) => done.published = published,
+        Err((published, stop)) => {
+            run.remember_after(machine, &stop);
+            done.stop(published, stop);
         }
-        Err(stop) => stop,
-    };
-    let (published, stop) = stop;
-    if !asking.is_dry {
-        run.remember(machine, &stop);
     }
-    done.stop(published, stop);
     done
 }
 
@@ -117,14 +100,6 @@ impl Run<'_> {
             Ended::Moved => (Published::KeptMoving, self.kept_moving()),
             Ended::NotWhole(stop) => (Published::NotTried, stop),
         };
-        if !self.asked.is_dry && self.files.of_other().is_none() {
-            // A person runs this, so what was refused before is tried again.
-            let link = self.files.link(machine);
-            if link.is_ok_and(|link| link.is_none()) {
-                self.forget_error(machine)
-                    .map_err(|stop| ended(Ended::here(stop)))?;
-            }
-        }
         let mut restored = None;
         if wish == Wish::Restore {
             restored = self.restore(machine, done).map_err(ended)?;
@@ -159,7 +134,7 @@ impl Run<'_> {
         Stop::for_now(
             Outcome::Incomplete,
             format!(
-                "others changed it at each of {TRIES} tries, so not everything was sent. Run '{} sync {}' again.",
+                "the ledger of this clone, a sharing setting or the remote changed at each of {TRIES} tries, so not everything was sent. Run '{} sync {}' again.",
                 self.asked.program,
                 self.remote.as_str()
             ),
@@ -329,7 +304,7 @@ impl Run<'_> {
         done.heads_not_here = found.heads_not_here;
         done.is_shallow = found.is_shallow;
 
-        let there = self.look_at_sessions(machine, level, &base)?;
+        let there = self.look_at_sessions(machine, level, &base, &done.released)?;
         let own = self
             .own_sessions(machine, level, &base, &there)
             .map_err(here)?;
@@ -435,7 +410,7 @@ impl Run<'_> {
         }
         done.sent.add(sent);
         done.received.pushed = Some(commit.clone());
-        let taken = self.take_pushed(machine, base.commit.as_ref(), &commit, next.clone());
+        let taken = self.take_pushed(machine, base, &commit, next.clone(), done.signatures.origin);
         taken.map_err(here)?;
         Ok(commit)
     }

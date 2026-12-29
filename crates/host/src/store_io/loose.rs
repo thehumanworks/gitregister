@@ -4,8 +4,8 @@
 //! damaged copy of what a ref needs a `git gc` puts right by itself.
 //!
 //! Git says which files these are: shown the single objects alone, it calls their objects missing. Neither the first bytes of a
-//! file nor what Git says about its own failure decides anything. Such a file goes only when nothing is lost with it. No drain asks
-//! this, and nobody asks it where there are no locks, because such a file has a fixed name.
+//! file nor what Git says about its own failure decides anything. Such a file goes only when nothing is lost with it. A drain asks
+//! this only when it packs with locks. Without locks only repair on the person's word can retire a fixed name.
 
 use std::collections::BTreeSet;
 
@@ -14,6 +14,16 @@ use super::{Store, StoreError, failed};
 use crate::reader::FACTS;
 use crate::store::is_fan;
 use crate::{EntryKind, Host, ObjectFormat, Repo};
+
+/// What follows the two digits of the directory in a loose object's name.
+pub(super) fn is_rest(name: &str, format: ObjectFormat) -> bool {
+    let digits = match format {
+        ObjectFormat::Sha1 => 38,
+        ObjectFormat::Sha256 => 62,
+    };
+    let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    name.len() == digits && name.bytes().all(is_digit)
+}
 
 /// The status of a Git that stops.
 const STOPS: i32 = 128;
@@ -156,12 +166,6 @@ impl<H: Host> Store<'_, H> {
 
     /// Every file that has the place and the name of a single object, whatever is in it.
     fn singles(&mut self) -> Result<Vec<Single>, StoreError> {
-        let digits = match self.object_format {
-            ObjectFormat::Sha1 => 38,
-            ObjectFormat::Sha256 => 62,
-        };
-        let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-        let is_rest = |name: &str| name.len() == digits && name.bytes().all(is_digit);
         let mut singles = Vec::new();
         let directories = self.host.list_dir(&self.path("objects"))?.entries;
         for directory in directories {
@@ -175,7 +179,7 @@ impl<H: Host> Store<'_, H> {
                 Err(error) => return Err(error.into()),
             };
             for file in files {
-                if file.kind == EntryKind::File && is_rest(&file.name) {
+                if file.kind == EntryKind::File && is_rest(&file.name, self.object_format) {
                     singles.push(Single {
                         path: format!("objects/{first}/{}", file.name),
                         id: format!("{first}{}", file.name),

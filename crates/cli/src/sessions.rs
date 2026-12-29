@@ -4,13 +4,16 @@ use std::collections::BTreeSet;
 
 use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::json::Json;
+use register_core::ledger::Ledger;
 use register_core::query::{Filter, SessionFacts, SessionRow, session_list, sort_rows};
+use register_core::record::Record;
 use register_host::{Host, Layout, Limits, Store, StoreError};
 use register_render::terminal::Safe;
 
 use crate::advice;
 use crate::code::Code;
 use crate::content::{Content, contents, has_moved, has_records_of_any_session, touched_sessions};
+use crate::drain::scan_captures::Planned;
 use crate::machine::Machine;
 use crate::named::{ids_below, whole_ledger};
 use crate::output::{Answer, integer};
@@ -102,7 +105,7 @@ fn find(
     if asked.range.is_some() || !asked.paths.is_empty() {
         let range = asked.range.unwrap_or("HEAD");
         let mut code = Code::new(machine, &layout, program)?;
-        let found = code.range(range, asked.paths, MAX_COMMITS)?;
+        let found = code.range(asked.range, asked.paths, MAX_COMMITS)?;
         let found = found.map_err(|count| {
             format!(
                 "'{}' has {} commits, and the sessions of at most {} are looked for. Name a shorter range, such as HEAD~100..HEAD.",
@@ -128,7 +131,7 @@ fn find(
         };
         let listed = match &commits {
             Some(commits) => of_commits(machine, &layout, limits, &head, commits, asked.provider),
-            None => whole(machine, &layout, limits, &head, asked.provider),
+            None => whole(machine, &layout, limits, &head, asked.provider, &[]),
         };
         let listed = listed.map_err(of_store)?;
         let facts: Vec<&SessionFacts> = listed.rows.iter().map(|row| &row.facts).collect();
@@ -200,25 +203,82 @@ fn of_commits<H: Host>(
     })
 }
 
-/// Every session. Of a ledger that is too large to be read whole the links are not read, and so not counted.
+/// The lines and the elements of the document for these sessions, as the whole list has them. `planned` is what a dry run would have
+/// stored: it counts as if it was.
+pub fn rows_of(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    limits: Limits,
+    only: &BTreeSet<SessionKey>,
+    planned: &Planned,
+    program: &str,
+) -> Result<(Vec<Safe>, Json), String> {
+    if only.is_empty() {
+        return Ok((Vec::new(), Json::Array(Vec::new())));
+    }
+    let of_store = |error| advice::of_store(&error, program);
+    let head = Store::new(machine, layout, limits).ledger_head();
+    let records = &planned.records;
+    let mut listed = match head.map_err(of_store)? {
+        Some(head) => whole(machine, layout, limits, &head, None, records).map_err(of_store)?,
+        None => listed_of(&with(Ledger::new(), records), None),
+    };
+    listed.rows.retain(|row| only.contains(&row.facts.key));
+    let facts: Vec<&SessionFacts> = listed.rows.iter().map(|row| &row.facts).collect();
+    let contents = contents(machine, layout, &facts).map_err(of_store)?;
+    let touched = &listed.touched;
+    let rows = listed.rows.into_iter().zip(contents);
+    let rows = rows.map(|(row, content)| {
+        let manifest = planned.manifests.get(&row.facts.key);
+        Row {
+            is_touched: touched.contains(&row.facts.key),
+            content: manifest.map_or(content, |one| Content::Here(Box::new(one.clone()))),
+            row,
+        }
+    });
+    let rows: Vec<Row> = rows.collect();
+    let lines = table(&rows, listed.counted);
+    let lines = lines.iter().map(|line| Safe::escape(line)).collect();
+    Ok((lines, elements(&rows, listed.counted)))
+}
+
+fn with(mut ledger: Ledger, records: &[Record]) -> Ledger {
+    for record in records {
+        ledger.insert(record.clone());
+    }
+    ledger
+}
+
+/// Every session of a ledger that was read whole.
+fn listed_of(ledger: &Ledger, provider: Option<&str>) -> Listed {
+    let filter = Filter {
+        provider,
+        commits: None,
+    };
+    Listed {
+        rows: session_list(ledger, &filter),
+        counted: Counted::All,
+        has_newer: has_records_of_any_session(ledger),
+        touched: touched_sessions(ledger, None),
+    }
+}
+
+/// Every session, with these records as if the ledger had them. Of a ledger that is too large to be read whole the links are not
+/// read, and so not counted.
 fn whole<H: Host>(
     machine: &mut H,
     layout: &Layout,
     limits: Limits,
     head: &CommitId,
     provider: Option<&str>,
+    records: &[Record],
 ) -> Result<Listed, StoreError> {
     let filter = Filter {
         provider,
         commits: None,
     };
     if let Some(ledger) = whole_ledger(&mut Store::new(machine, layout, limits), head)? {
-        return Ok(Listed {
-            rows: session_list(&ledger, &filter),
-            counted: Counted::All,
-            has_newer: has_records_of_any_session(&ledger),
-            touched: touched_sessions(&ledger, None),
-        });
+        return Ok(listed_of(&with(ledger, records), provider));
     }
     let directories = ["sessions/", "tombstones/"].map(str::to_string);
     let ids: Vec<SessionId> = ids_below(machine, head, &directories)?
@@ -246,6 +306,9 @@ fn whole<H: Host>(
             Err(error) => return Err(error),
         }
     }
+    let added = session_list(&with(Ledger::new(), records), &filter);
+    rows.retain(|row| added.iter().all(|one| one.facts.key != row.facts.key));
+    rows.extend(added);
     sort_rows(&mut rows);
     Ok(Listed {
         rows,
@@ -266,25 +329,11 @@ fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
             }
             true => "No session is recorded that fits.".to_string(),
             false => format!(
-                "No session is recorded yet. '{program} import <file>' records one from its transcript."
+                "No session is recorded yet. '{program} scan --since <day>' records those that ran here since that day, and '{program} import <file>' records one from its transcript."
             ),
         });
     }
-    let rows: Vec<Vec<String>> = found.rows.iter().map(|row| cells(row, found)).collect();
-    let columns = rows.first().map_or(0, Vec::len);
-    let width = |column: usize| {
-        let cells = rows.iter().filter_map(|row| row.get(column));
-        cells.map(|cell| cell.chars().count()).max().unwrap_or(0)
-    };
-    let widths: Vec<usize> = (0..columns).map(width).collect();
-    for row in &rows {
-        let cells = row.iter().zip(&widths);
-        let cells: Vec<String> = cells
-            .filter(|(_, width)| **width > 0)
-            .map(|(cell, width)| format!("{cell:width$}"))
-            .collect();
-        lines.push(cells.join("  ").trim_end().to_string());
-    }
+    lines.extend(table(&found.rows, found.counted));
     if found.counted == Counted::Nothing {
         lines.push(format!(
             "The register is too large for its links to be read, so commits are not counted and sessions that only a link names are not listed. How many sessions one started is not counted either. '{program} sessions <range>' answers for the commits of a range."
@@ -302,9 +351,30 @@ fn lines(found: &Found, asked: &Asked<'_>, program: &str) -> Vec<Safe> {
     lines.iter().map(|line| Safe::escape(line)).collect()
 }
 
+/// The rows with their cells below each other.
+fn table(rows: &[Row], counted: Counted) -> Vec<String> {
+    let mut lines = Vec::new();
+    let rows: Vec<Vec<String>> = rows.iter().map(|row| cells(row, counted)).collect();
+    let columns = rows.first().map_or(0, Vec::len);
+    let width = |column: usize| {
+        let cells = rows.iter().filter_map(|row| row.get(column));
+        cells.map(|cell| cell.chars().count()).max().unwrap_or(0)
+    };
+    let widths: Vec<usize> = (0..columns).map(width).collect();
+    for row in &rows {
+        let cells = row.iter().zip(&widths);
+        let cells: Vec<String> = cells
+            .filter(|(_, width)| **width > 0)
+            .map(|(cell, width)| format!("{cell:width$}"))
+            .collect();
+        lines.push(cells.join("  ").trim_end().to_string());
+    }
+    lines
+}
+
 /// The cells of a row, as they are shown: the widths of the columns come from them.
-fn cells(one: &Row, found: &Found) -> Vec<String> {
-    let (row, shown) = (&one.row, one.shown(found.counted));
+fn cells(one: &Row, counted: Counted) -> Vec<String> {
+    let (row, shown) = (&one.row, one.shown(counted));
     let body = shown.body();
     let commits = things(row.commits as u64, "commit");
     let mut state = shown.state().as_str().to_string();
@@ -319,7 +389,7 @@ fn cells(one: &Row, found: &Found) -> Vec<String> {
         body.map(agent).unwrap_or_default(),
         body.map(|body| minute(body.ended())).unwrap_or_default(),
         body.map(steps).unwrap_or_default(),
-        match found.counted {
+        match counted {
             Counted::All => commits,
             Counted::InRange => format!("{commits} in range"),
             Counted::Nothing => String::new(),
@@ -341,19 +411,8 @@ fn start_of(title: &str) -> String {
 }
 
 fn json(found: &Found) -> Vec<(String, Json)> {
-    let sessions = found.rows.iter().map(|one| {
-        let mut members = one.shown(found.counted).json();
-        let commits = integer(one.row.commits as u64);
-        let name = match found.counted {
-            Counted::All => Some("commits"),
-            Counted::InRange => Some("commitsInRange"),
-            Counted::Nothing => None,
-        };
-        members.extend(name.map(|name| (name.to_string(), commits)));
-        Json::Object(members)
-    });
     present([
-        ("sessions", Some(Json::Array(sessions.collect()))),
+        ("sessions", Some(elements(&found.rows, found.counted))),
         ("rangeIsCut", Some(Json::Bool(found.is_cut))),
         ("mayBeIncomplete", Some(Json::Bool(found.may_be_incomplete))),
         (
@@ -361,4 +420,20 @@ fn json(found: &Found) -> Vec<(String, Json)> {
             Some(Json::Bool(found.counted == Counted::Nothing)),
         ),
     ])
+}
+
+/// The elements of the document.
+fn elements(rows: &[Row], counted: Counted) -> Json {
+    let sessions = rows.iter().map(|one| {
+        let mut members = one.shown(counted).json();
+        let commits = integer(one.row.commits as u64);
+        let name = match counted {
+            Counted::All => Some("commits"),
+            Counted::InRange => Some("commitsInRange"),
+            Counted::Nothing => None,
+        };
+        members.extend(name.map(|name| (name.to_string(), commits)));
+        Json::Object(members)
+    });
+    Json::Array(sessions.collect())
 }

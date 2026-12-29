@@ -384,3 +384,134 @@ fn a_rewrite_is_tried_three_times() {
         assert_eq!(fixture.names("events/failed"), [name(3)], "{word}");
     }
 }
+
+/// A temporary commit and its replacement, with a real pick in the reflog. The rebase pair has a
+/// name earlier than the other events, as it can when the clock goes back.
+fn squashed() -> (Fixture, CommitId) {
+    let (fixture, old) = linked("sha1");
+    let code = &fixture.code;
+    git(code, &["checkout", "-q", "--detach", "HEAD~1"]);
+    let tree = git(code, &["rev-parse", "HEAD^{tree}"]);
+    let first = git(
+        code,
+        &["commit-tree", "-p", "HEAD", "-m", "pick", tree.trim()],
+    );
+    let temporary = CommitId::new(first.trim()).unwrap();
+    let new = fixture.commit(20, &["x"]);
+    git(
+        code,
+        &[
+            "update-ref",
+            "-m",
+            "rebase (pick): pick",
+            "HEAD",
+            temporary.as_str(),
+        ],
+    );
+    git(
+        code,
+        &[
+            "update-ref",
+            "-m",
+            "rebase (fixup): end",
+            "HEAD",
+            new.as_str(),
+        ],
+    );
+
+    let markers = [("claude-code", Some(CLAUDE_ID))];
+    fixture.queue(3, made(code, 19, &temporary, &markers));
+    fixture.queue(
+        4,
+        replaced(&fixture, 20, How::Amend, &[(temporary, new.clone())]),
+    );
+    fixture.queue(
+        0,
+        replaced(&fixture, 20, How::Rebase, &[(old, new.clone())]),
+    );
+    (fixture, new)
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-009 (ARCHITECTURE section 5.4): the rebase ends between the look under the
+// lock and the question whether Git is busy. Its temporary commit has the agent's marker too. Deciding its
+// amend on its own leaves the squash with an extra origin that no later round can take away.
+// model: Squash.OnlyRealOrigins, Squash.EveryOriginArrives
+#[test]
+fn a_squash_ends_between_the_listing_and_the_question() {
+    for (backend, reader) in [("rebase-merge", false), ("rebase-apply", true)] {
+        let (fixture, new) = squashed();
+        let code = &fixture.code;
+        let pair = format!("{}/events/{}", fixture.register(), name(0));
+        let staged = format!("{}/pair", fixture.register());
+        fs::rename(&pair, &staged).unwrap();
+
+        let busy = format!("{code}/.git/{backend}");
+        let mut start = Some(busy.clone());
+        let mut machine = at(&fixture, 22);
+        machine.before_lock = Some(Box::new(move || {
+            if let Some(path) = start.take() {
+                fs::create_dir(path).unwrap();
+            }
+        }));
+        let end = busy.clone();
+        machine.after_read = Some(Box::new(move |path| {
+            // news() asks after the look, before the round asks about the commits.
+            if path.contains("/state/sessions/") && std::path::Path::new(&end).exists() {
+                fs::rename(&staged, &pair).unwrap();
+                fs::remove_dir(&end).unwrap();
+            }
+        }));
+        if reader {
+            machine.drains = true;
+            let ran = run_on(&["show", "HEAD"], &mut machine);
+            assert_eq!(ran.status, 0, "{}", ran.err);
+        } else {
+            fixture.drain_with(&mut machine);
+        }
+        assert!(!std::path::Path::new(&busy).exists());
+        // A reader did not take the pair that came later, and neither drain wrote an amend alone.
+        assert_eq!(fixture.queued(), [name(0), name(3), name(4)], "{backend}");
+        fixture.drain_with(&mut at(&fixture, 23));
+        assert_eq!((fixture.queued(), fixture.log()), Default::default());
+        let expected = link(claude(CLAUDE_ID), "rewritten", &["rewrite:rebase"]);
+        assert_eq!(fixture.links(&new), [expected], "{backend}");
+    }
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-009: if the rebase event goes first and the drain dies, the next
+// drain can copy a temporary origin. If removing a prerequisite fails, the rebase stays as well.
+// model: Squash.OnlyRealOrigins, Squash.EveryOriginArrives
+#[test]
+fn the_squash_pairs_outlive_the_amend_even_when_the_clock_went_back() {
+    use crate::disturbed::Fault;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (fixture, new) = squashed();
+    let start = fixture.dir.at("start");
+    copy(&fixture.register(), &start);
+    // Find the first removal without assuming how many other writes there are.
+    let count = Rc::new(Cell::new(0));
+    let calls = Rc::clone(&count);
+    let mut machine = at(&fixture, 22);
+    let paths = [0, 3, 4].map(|n| format!("{}/events/{}", fixture.register(), name(n)));
+    machine.before_each = Some(Box::new(move || {
+        if paths.iter().all(|path| std::path::Path::new(path).exists()) {
+            calls.set(calls.get() + 1);
+        }
+    }));
+    fixture.drain_with(&mut machine);
+    assert!(fixture.queued().is_empty());
+    for fault in [Fault::EndsAfter, Fault::Fails] {
+        copy(&start, &fixture.register());
+        let mut machine = at(&fixture, 22);
+        machine.fault = Some((count.get(), fault));
+        fixture.drain_with(&mut machine);
+        drop(machine);
+        assert!(fixture.queued().contains(&name(0)), "{fault:?}");
+        fixture.drain_with(&mut at(&fixture, 23));
+        assert!(fixture.queued().is_empty());
+        let expected = link(claude(CLAUDE_ID), "rewritten", &["rewrite:rebase"]);
+        assert_eq!(fixture.links(&new), [expected], "{fault:?}");
+    }
+}

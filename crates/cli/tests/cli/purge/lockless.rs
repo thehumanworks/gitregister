@@ -1,5 +1,9 @@
 //! A purge where the file system has no locks: it takes the refs, the state and the events, and no object (DECISIONS D89).
 
+mod crossings;
+mod held;
+mod settling;
+
 use super::left::is_removed;
 use super::*;
 use crate::drain::{CLAUDE, CLAUDE_ID, claude};
@@ -91,15 +95,32 @@ fn without_locks_a_tombstone_that_arrives_takes_no_object() {
     }
 }
 
-// REQ-PRIV-002: where nothing was here there is nothing to remove, and the purge is finished without locks too.
+const ALONE: [&str; 2] = ["repair", "--nothing-running"];
+
+/// The command that finishes a removal. Its own announcement and lock must both be gone.
+#[track_caller]
+fn finish(two: &Two, one: &Fixture) -> Ran {
+    let mut machine = two.without_locks(one);
+    let ran = run_on(&ALONE, &mut machine);
+    assert_eq!(ran.status, 0, "{ran:?}");
+    assert!(!one.is_open_here(), "{ran:?}");
+    assert!(one.names("state/drains").is_empty());
+    assert!(!fs::exists(format!("{}/refs/register/ledger.lock", one.store())).unwrap());
+    ran
+}
+
+// REQ-PRIV-002. D94. A writer that looked before the purge can still bring an object after it.
+// model: Store.APurgeIsFinished
+// model: Announce.ARemovalIsFinished
 #[test]
-fn without_locks_a_purge_of_what_is_not_here_is_finished() {
+fn even_a_purge_of_what_is_not_here_waits_for_repair_without_locks() {
     let two = Two::sharing("all", gits()[0].clone());
-    let mut machine = two.without_locks(&two.a);
-    let done = purge_on(&mut machine, SESSION, 0);
-    drop(machine);
-    assert!(is_removed(&done));
-    assert_eq!(two.a.names("state/purging"), [""; 0]);
+    let one = &two.a;
+    let ran = stays_open(&two, one, &["purge", SESSION, "--json"]);
+    assert!(!is_removed(&of(&ran, SESSION)));
+    assert_eq!(one.status_here(), 1);
+    finish(&two, one);
+    assert_eq!(one.status_here(), 0);
 }
 
 // REQ-PRIV-002, REQ-CAPTURE-008: a drain that lost its turn, which only happens without locks, sets an event of the session

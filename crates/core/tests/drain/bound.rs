@@ -220,3 +220,69 @@ fn a_temporary_commit_changes_no_session() {
         sessions(&world) == sessions(&none) && world.queue.is_empty() == none.queue.is_empty()
     });
 }
+
+// REQ-LINEAGE-001, REQ-CAPTURE-008 (ARCHITECTURE section 5.4, M7-5 item 26): generate the boundary separately,
+// without weakening the comparison above. A rewrite failed in three different drains. While it was aside a
+// squash finished, with a real origin for the session. After repair, the restored pair alone cannot tell that
+// its old commit once had an event. An explicit link to the origin before repair recovers that branch too.
+#[test]
+fn a_pair_put_back_after_a_squash_needs_its_origin() {
+    let generate = |rng: &mut Rng, _| {
+        let middle = *rng.pick(&['T', 'U', 'V']);
+        let tips = *rng.pick(&[('M', 'N'), ('N', 'M')]);
+        let pair = *rng.pick(&[(3, 4), (4, 3)]);
+        (middle, tips, pair, *rng.pick(&[ONE, TWO]))
+    };
+    check(64, 1, generate, |&(middle, (lost, tip), (a, b), one)| {
+        let mut world = World::new(200);
+        let make = |world: &mut World, at| {
+            let records = world
+                .ledger
+                .plan_link(&id(at), &key(one), time(100))
+                .unwrap();
+            for record in records {
+                world.ledger.insert(record);
+            }
+        };
+        let has = |world: &World, at| {
+            let pairs = world.ledger.pairs_of_commit(&id(at));
+            pairs
+                .iter()
+                .any(|pair| pair.session() == &key(one) && !pair.links().is_empty())
+        };
+        world.made(&id(lost), 102, &[]);
+        world.commits.get_mut(&id(lost)).unwrap().standing = Standing::Failed(Fault::Git);
+        add_rewrite(&mut world, 5, How::Amend, 98, &[(middle, lost)]);
+        for _ in 0..3 {
+            world.drain();
+        }
+        assert_eq!(world.failed.len(), 1);
+        world.made(&id(tip), 102, &[]);
+        world.made(&id(middle), 101, &["x.rs"]);
+        world.commits.get_mut(&id(middle)).unwrap().standing = Standing::Unreached;
+        make(&mut world, 'b');
+        world.moves(HERE, &id(middle), "rebase (fixup): one");
+        world.add(1, Body::Session(session(160, one, Phase::End)));
+        world.write(one, &(header(one, None) + &edit(90, "x.rs") + &moment(150)));
+        world.add(2, Body::Commit(commit(101, &id(middle), &[])));
+        add_rewrite(&mut world, a, How::Amend, 98, &[(middle, tip)]);
+        add_rewrite(&mut world, b, How::Rebase, 98, &[('b', tip)]);
+        let mut ordinary = world.clone();
+        ordinary.reflogs.clear();
+        world.drain();
+        ordinary.drain();
+        assert!(has(&world, tip) && has(&ordinary, tip));
+        assert!(has(&ordinary, middle) && !has(&world, middle));
+        let mut recovered = world.clone();
+        make(&mut recovered, middle);
+        for world in [&mut ordinary, &mut world, &mut recovered] {
+            world.commits.get_mut(&id(lost)).unwrap().standing = Standing::Here;
+            let back = std::mem::take(&mut world.failed);
+            world.queue.extend(back);
+            world.now += DAY;
+            world.drain();
+            assert!(world.queue.is_empty() && world.failed.is_empty());
+        }
+        has(&ordinary, lost) && !has(&world, lost) && has(&recovered, lost)
+    });
+}

@@ -239,3 +239,83 @@ fn the_notes_leave_room_for_the_rest() {
     assert_eq!(after.unreached(), both.unreached());
     assert!(after.encode().is_some());
 }
+
+// REQ-CAPTURE-008, REQ-NFR-007, REQ-NFR-008. One observation of a silent session is bound to
+// both the decision it can wake and the exact state that identifies its transcript.
+// model: Watching.TypeOK, Watching.UnknownStays
+#[test]
+fn observations_of_a_decision_have_one_encoding() {
+    let (event, other) = (name(1), name(2));
+    let (state, files) = ("a".repeat(64), "b".repeat(64));
+    let row = |n: u8| format!(r#"["{event}","{n:064x}",["{state}","{files}"]]"#);
+    let text = |rows: Vec<String>| {
+        let rows = rows.join(",");
+        format!(
+            r#"{{"decided":["{event}"],"events":{{"{other}":2}},"t":"tried","v":2,"watch":[{rows}]}}"#
+        )
+    };
+    for n in 1..=64 {
+        let bytes = text((0..n).map(row).collect());
+        let tried = read(&bytes).unwrap();
+        assert_eq!(tried.count(&other), 2);
+        assert_eq!(tried.encode().unwrap(), bytes.as_bytes());
+    }
+    let bytes = text(vec![row(1)]);
+    for bad in [
+        text(vec![]),
+        text(vec![row(2), row(1)]),
+        text(vec![row(1), row(1)]),
+        text(vec![row(1), row(1).replace(&files, &state)]),
+        text((0..65).map(row).collect()),
+        text(vec![row(1).replace(&event.to_string(), &other.to_string())]),
+        bytes.replace(&state, "bad"),
+        bytes.replace(&files, &files.to_uppercase()),
+        bytes.replace(&format!("{:064x}", 1), "codex:1"),
+        text(vec!["true".to_string()]),
+        bytes.replace("\"v\":2", "\"v\":1"),
+        bytes.replace("\"watch\"", "\"other\""),
+        format!(r#"{{"decided":["{event}"],"events":{{}},"t":"tried","v":2}}"#),
+    ] {
+        assert!(Tried::parse(bad.as_bytes()).is_err(), "{bad}");
+    }
+    assert_eq!(
+        Tried::parse(bytes.replace("\"v\":2", "\"v\":3").as_bytes()),
+        Ok(Parsed::Newer)
+    );
+    assert_eq!(
+        Tried::parse(br#"{"t":"session-state","v":2}"#),
+        Ok(Parsed::Newer)
+    );
+}
+
+// REQ-CAPTURE-008, REQ-PRIV-004. No unrelated failure is pardoned by import, removal or a change of filesystem.
+// model: Watching.RetryCountStays, Watching.NoPrivateEvidence
+#[test]
+fn forgetting_a_watch_keeps_unrelated_failures() {
+    use register_core::ids::SessionId;
+    let (event, other) = (name(1), name(2));
+    let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    let bytes = format!(
+        r#"{{"decided":["{event}"],"events":{{"{other}":2}},"t":"tried","v":2,"watch":[["{event}","{a}",["{b}","{c}"]]]}}"#
+    );
+    let tried = read(&bytes).unwrap();
+    assert_eq!(tried.after(&names([]), &names([1, 2])).0, tried);
+    assert_eq!(
+        tried.without_watches(&BTreeSet::from([SessionId::new(&b).unwrap()])),
+        None
+    );
+    let purged = tried
+        .without_watches(&BTreeSet::from([SessionId::new(&a).unwrap()]))
+        .unwrap();
+    for after in [
+        purged,
+        tried.with_news().unwrap(),
+        tried.after(&names([]), &names([2])).0,
+    ] {
+        assert_eq!(after.count(&other), 2);
+        assert_eq!(
+            String::from_utf8(after.encode().unwrap()).unwrap(),
+            format!(r#"{{"decided":[],"events":{{"{other}":2}},"t":"tried","v":1}}"#)
+        );
+    }
+}

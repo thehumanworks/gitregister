@@ -25,7 +25,7 @@ const HOUR: u64 = 3_600_000_000_000;
 const LEFT: u64 = 1_766_430_000_000_000_000;
 
 /// Everything that an interrupted Git leaves, by kind.
-const LEFT_FILES: [(Leftover, &str); 18] = [
+const LEFT_FILES: [(Leftover, &str); 19] = [
     (RefLock, "refs/register/ledger.lock"),
     (RefLock, "refs/register/sessions/ab/codex_1.lock"),
     (RefLock, "refs/register/tmp/5-6-7/ledger.lock"),
@@ -35,6 +35,7 @@ const LEFT_FILES: [(Leftover, &str); 18] = [
     (PackedRefsLock, "packed-refs.new"),
     (GcPid, "gc.pid"),
     (GcLock, "gc.pid.lock"),
+    (ConfigLock, "config.lock"),
     (UnfinishedPack, "objects/pack/.tmp-12-pack-ab.pack"),
     (UnfinishedPack, "objects/pack/tmp_pack_Ab12"),
     (UnfinishedPack, "objects/pack/tmp_idx_Ab12"),
@@ -51,6 +52,10 @@ const LEFT_FILES: [(Leftover, &str); 18] = [
 
 /// What looks like it and is not.
 const OTHER_FILES: [(&str, &str); 15] = [
+    (
+        "objects/pack/pack-6.keep",
+        "fetch-pack 1234 on workstation\n",
+    ),
     ("objects/pack/pack-2.keep", ""),
     ("objects/pack/pack-3.keep", "reason\n"),
     ("objects/pack/pack-4.keep", "fast-import\n"),
@@ -67,7 +72,6 @@ const OTHER_FILES: [(&str, &str); 15] = [
     ("objects/info/tmp_obj_Ab12", ""),
     ("hooks/tmp_pack_Ab12", ""),
     ("refs/other.lock", ""),
-    ("config.lock", ""),
     ("old_fast_import_crash_7", ""),
 ];
 
@@ -96,6 +100,8 @@ fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
         PackedRefsLock,
         GcPid,
         GcLock,
+        ConfigLock,
+        EmptyObject,
         UnfinishedPack,
         PackWithoutIndex,
         UnfinishedObject,
@@ -184,7 +190,7 @@ fn each_kind_is_found_and_removed() {
             };
             let is_fixed = matches!(kind, RefLock | PackedRefsLock);
             if (who == Who::WithoutLocks && is_fixed)
-                || (who != Who::Person && matches!(kind, GcPid | GcLock))
+                || (who != Who::Person && matches!(kind, GcPid | GcLock | ConfigLock))
             {
                 // A name that others take again stays, however old the file is, until a person says so (D35). Those of a `git gc`
                 // stay with locks too, because a person starts one without the lock of the store (D76).
@@ -278,6 +284,7 @@ fn everything_goes_at_once_and_is_counted() {
         (PackedRefsLock, 2),
         (GcPid, 1),
         (GcLock, 1),
+        (ConfigLock, 1),
     ];
     let mut late = at(&fixture, LEFT + HOUR + 1);
     // Without locks the locks of Git stay (D35), and with them the ref that Git cannot delete meanwhile. They are found.
@@ -302,7 +309,7 @@ fn everything_goes_at_once_and_is_counted() {
     assert!(fs::exists(format!("{store}/gc.pid")).unwrap());
 
     // Where no lock of Git is in the way, everything with a name of its own goes without locks too.
-    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcPid | GcLock);
+    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcPid | GcLock | ConfigLock);
     for (kind, path) in LEFT_FILES.into_iter().filter(|(kind, _)| is_own(*kind)) {
         match kind {
             TemporaryRef => plant::point(&store, path, first.ledger.as_ref().unwrap().as_str()),
@@ -923,4 +930,68 @@ fn a_part_of_the_store_is_only_read() {
         !fs::exists(&left).unwrap()
     });
     assert!(fs::exists(format!("{store}/{LEDGER_REF}")).unwrap());
+}
+
+// REQ-STORE-007, D96 point 10. A killed writer left an empty file with the
+// name of the blob, tree or commit that will be written next.
+// model: Store.RefsNameWhatIsThere
+#[test]
+fn a_write_over_an_empty_file_can_be_read() {
+    for program in gits() {
+        for format in FORMATS {
+            let mut wanted = Fixture::new(format);
+            let plan = adding(None, vec![link(1, 1, 0)]);
+            let commit = moves(wanted.apply(&plan)).ledger.unwrap();
+            let objects = wanted.git(&["rev-list", "--objects", "--all"]);
+            for line in objects.lines() {
+                let id = line.split_whitespace().next().unwrap();
+                let noted = Noted::new(format, &program);
+                let path = format!("objects/{}/{}", &id[..2], &id[2..]);
+                put(&noted.store(), &path, "");
+                let mut host = noted.host();
+                let mut store = Store::new(&mut host, &noted.fixture.layout, Limits::default());
+                let written = moves(store.apply(&plan, Locked::Held)).ledger.unwrap();
+                assert_eq!(written, commit, "{program:?}, {id}");
+                assert_eq!(
+                    noted.fixture.git(&["rev-list", "--objects", "--all"]),
+                    objects
+                );
+                assert!(
+                    !noted.fixture.git(&["cat-file", "-p", id]).is_empty(),
+                    "{id}"
+                );
+            }
+        }
+    }
+}
+
+// REQ-STORE-007, D35, D96. Its name is fixed, but is no reason to refuse a write.
+// model: Store.OnlyLeftoversAreRemoved, Store.ACommandFailsForAReason
+#[test]
+fn an_empty_file_waits_for_the_word_without_locks() {
+    for program in gits() {
+        for format in FORMATS {
+            let noted = Noted::new(format, &program);
+            let bytes = if format == "sha1" { 19 } else { 31 };
+            let path = format!("objects/12/{}", "ab".repeat(bytes));
+            let empty = put(&noted.store(), &path, "");
+            let other = put(&noted.store(), &format!("{path}a"), "");
+            let mut host = noted.host();
+            let mut store = Store::new(&mut host, &noted.fixture.layout, Limits::default());
+            assert_eq!(store.leftovers(Locked::Held).unwrap().of(EmptyObject), 1);
+            assert_eq!(
+                store
+                    .tidy(Locked::Unsupported)
+                    .unwrap()
+                    .removed
+                    .of(EmptyObject),
+                0
+            );
+            moves(store.apply(&adding(None, vec![link(1, 1, 0)]), Locked::Unsupported));
+            assert!(fs::exists(&empty).unwrap());
+            assert_eq!(store.tidy_undisturbed().unwrap().removed.of(EmptyObject), 1);
+            assert!(!fs::exists(&empty).unwrap());
+            assert!(fs::exists(other).unwrap());
+        }
+    }
 }

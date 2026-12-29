@@ -20,6 +20,8 @@ use super::tracking::Branch;
 /// How the sending half ended for a remote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Published {
+    /// An automatic sync leaves the work to a run that is waiting for the key of this remote.
+    LeftToAnother,
     /// Everything that was selected is there.
     Done,
     /// The remote lacks nothing that it may have.
@@ -48,6 +50,7 @@ impl Published {
     /// The word for it in every output (FORMATS section 8, `sync`).
     pub fn as_str(self) -> &'static str {
         match self {
+            Published::LeftToAnother => "left to another",
             Published::Done => "done",
             Published::NothingToSend => "nothing to send",
             Published::NotSent => "not sent",
@@ -114,6 +117,7 @@ pub struct Synced {
     /// What the last try stands on in the register, once it has read it.
     pub(super) stands_on: Option<StandsOn>,
     pub(super) signatures: Signatures,
+    pub(super) released: BTreeSet<SessionId>,
 }
 
 /// What a try needs to be in the register until it ends. It holds no lock while it pushes, so another command can change it.
@@ -125,9 +129,19 @@ pub(super) struct StandsOn {
     pub made: BTreeSet<CommitId>,
 }
 
+/// Only a sync can take responsibility for pushes that end while a key is waiting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Origin {
+    #[default]
+    Deletion,
+    Person,
+    Automatic,
+}
+
 /// What the user's key answered so far, for one remote in one command. It is handed from one run at the remote to the next.
 #[derive(Default)]
 pub struct Signatures {
+    pub(super) origin: Origin,
     /// The ledger commit that was signed last. A try that comes to the same one again does not ask the key again.
     pub(super) last: Option<Signed>,
     /// Why there was no signature. Nothing asks the key again then, whatever has moved meanwhile.
@@ -162,11 +176,12 @@ impl Synced {
             waited: Vec::new(),
             stands_on: None,
             signatures: Signatures::default(),
+            released: BTreeSet::new(),
         }
     }
 
     pub fn is_done(&self) -> bool {
-        self.received.is_done()
+        self.published != Published::LeftToAnother && self.received.is_done()
     }
 
     /// Notes commits that the try made.

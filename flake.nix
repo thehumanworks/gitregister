@@ -24,6 +24,11 @@
           }
         );
 
+      # On Darwin man is supplied by the operating system. The shell and
+      # tests need a parser for the generated pages on every platform.
+      manualsFor =
+        pkgs: [ pkgs.mandoc ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.man-db ];
+
       # Everything the scripts, the gate and the agents call. Add a tool here,
       # never to a host profile (REQ-TOOL-001).
       toolsFor =
@@ -40,7 +45,8 @@
           pkgs.glab
           pkgs.jq
           pkgs.shellcheck
-          pkgs.python3 # scripts/dev: the reference vector generator; tests of render: an independent HTML parser
+          (pkgs.python3.withPackages (py: [ py.pyyaml ])) # vectors, HTML and CI template tests
+          pkgs.actionlint
           pkgs.cmark-gfm # tests of render: the Markdown reader of the forges, as a reference
           pkgs.zstd # DECISIONS D36: `scan` and `import` unpack a compressed transcript with it; the tests make such files
           pkgs.hostname # tests of repair: the machine's name as Git writes it into gc.pid
@@ -57,18 +63,22 @@
           pkgs.gnused
           pkgs.gawk
         ]
+        ++ manualsFor pkgs
         # The tests look at processes with `ps` (who is left, who waits for whom). macOS has
         # its own in /bin; a NixOS machine has it only as a part of the system.
-        ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.procps ];
+        ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.procps ];
 
       # The model checker and its own Rust toolchain (nix/kani.nix). Dev shell only:
       # the product never builds with it, and the sandboxed fast gate does not need it.
       kaniFor = pkgs: pkgs.callPackage ./nix/kani.nix { };
 
-      # Git 2.34, the oldest that ARCHITECTURE 7.1 allows (nix/git-old.nix). Dev shell only and
-      # never on PATH: a test asks for it by GITREGISTER_OLD_GIT (crates) or
-      # GITREGISTER_TEST_OLD_GIT (tests/e2e).
+      # The oldest supported Git stays off PATH. Both sets of tests require
+      # its absolute name in the dev shell, package and sandboxed gate.
       gitOldFor = pkgs: pkgs.callPackage ./nix/git-old.nix { };
+      testGit = pkgs: {
+        GITREGISTER_OLD_GIT = "${gitOldFor pkgs}/bin/git";
+        GITREGISTER_TEST_OLD_GIT = "${gitOldFor pkgs}/bin/git";
+      };
 
       # Only what cargo needs, so a change to docs or scripts does not rebuild the product.
       rustSources = lib.fileset.toSource {
@@ -80,6 +90,9 @@
           ./tests
           # Reference vectors: tests read them (docs/spec/FORMATS.md).
           ./docs/spec/vectors
+          # Tests run the examples in both pipelines and the user guides.
+          ./docs/ci
+          ./docs/user
         ];
       };
 
@@ -94,9 +107,66 @@
           ./scripts
           ./verification
           ./docs/spec
+          ./docs/ci
+          ./docs/user
           ./docs/plan/required.txt
         ];
       };
+
+      # A consumer's overlay can supply its own Rust and Git. Keep one recipe
+      # for that package, the default package and the executable application.
+      packageFor =
+        pkgs:
+        pkgs.rustPlatform.buildRustPackage {
+          pname = "gitregister";
+          version = (lib.importTOML ./Cargo.toml).workspace.package.version;
+          src = rustSources;
+          cargoLock.lockFile = ./Cargo.lock;
+          cargoBuildFlags = [
+            "--package"
+            "gitregister"
+          ];
+          # Cargo creates a package cache even for an offline build. A
+          # single-user builder can otherwise create /homeless-shelter
+          # and leave Nix unable to start a second build after a failure.
+          preUnpack = ''
+            export HOME="$TMPDIR/home" CARGO_HOME="$TMPDIR/cargo"
+            mkdir -p "$HOME" "$CARGO_HOME"
+          '';
+          # Plain source archives have no revision. No build script invokes Git.
+          GITREGISTER_REV = self.rev or (self.dirtyRev or "");
+          inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
+          nativeCheckInputs = [
+            pkgs.git
+            pkgs.jq
+            pkgs.cmark-gfm
+            pkgs.python3
+            pkgs.zstd
+            pkgs.hostname
+            pkgs.openssh
+          ]
+          ++ manualsFor pkgs
+          ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.procps ];
+          postInstall = ''
+            "$out/bin/gitregister-man" "$out/share/man/man1"
+            rm "$out/bin/gitregister-man"
+          '';
+          doInstallCheck = true;
+          installCheckPhase = ''
+            runHook preInstallCheck
+            expected="gitregister $version"
+            if [ -n "$GITREGISTER_REV" ]; then
+              expected="$expected ($GITREGISTER_REV)"
+            fi
+            bash ${./scripts/qa/check-install.sh} "$out" "$expected"
+            runHook postInstallCheck
+          '';
+          meta = {
+            mainProgram = "gitregister";
+            description = "Record local coding-agent sessions and follow their Git commits";
+            platforms = supportedSystems;
+          };
+        };
     in
     {
       packages = forEachSupportedSystem (
@@ -104,52 +174,37 @@
         {
           kani = kaniFor pkgs;
           git-old = gitOldFor pkgs;
+          default = packageFor pkgs;
+        }
+      );
 
-          default = pkgs.rustPlatform.buildRustPackage {
-            pname = "gitregister";
-            version = (lib.importTOML ./Cargo.toml).workspace.package.version;
-            src = rustSources;
-            cargoLock.lockFile = ./Cargo.lock;
-            cargoBuildFlags = [
-              "--package"
-              "gitregister"
-            ];
-            # The end-to-end tests drive real git.
-            nativeCheckInputs = [
-              pkgs.git
-              pkgs.cmark-gfm
-              pkgs.python3
-              pkgs.zstd
-              pkgs.hostname
-              pkgs.openssh
-            ]
-            # `ps` and `kill`, as in the dev shell.
-            ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.procps ];
-            # `git register …` finds the tool under this name.
-            postInstall = ''
-              ln -s gitregister "$out/bin/git-register"
-            '';
-            meta.mainProgram = "gitregister";
+      apps = forEachSupportedSystem (
+        { system, ... }:
+        let
+          package = self.packages.${system}.default;
+        in
+        {
+          default = {
+            type = "app";
+            program = "${package}/bin/gitregister";
+            inherit (package) meta;
           };
         }
       );
+
+      overlays.default = final: _prev: { gitregister = packageFor final; };
 
       devShells = forEachSupportedSystem (
         { pkgs, system }:
         {
           default = pkgs.mkShell {
+            inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
             packages = toolsFor pkgs ++ [
               (kaniFor pkgs)
               self.formatter.${system}
             ];
             # scripts/lib/devshell.sh looks for this to know it is inside the shell.
             GITREGISTER_DEVSHELL = "1";
-            # The `git` of nix/git-old.nix; not on PATH.
-            GITREGISTER_OLD_GIT = "${gitOldFor pkgs}/bin/git";
-            # The end-to-end tests read this name (tests/e2e/src/transport.rs). Until
-            # 2026-12-24 only the name above was set, so in the dev shell they ran with
-            # one Git.
-            GITREGISTER_TEST_OLD_GIT = "${gitOldFor pkgs}/bin/git";
             # cargo looks for `cargo-clippy`, `cargo-fmt` and other subcommands in
             # $CARGO_HOME/bin before PATH, so with the user's own ~/.cargo the gate ran
             # the host's clippy and rustfmt, not the pinned ones (REQ-TOOL-001). A cargo
@@ -172,6 +227,7 @@
           gate = pkgs.stdenv.mkDerivation {
             name = "gitregister-gate";
             src = gateSources;
+            inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
             nativeBuildInputs = toolsFor pkgs;
             GITREGISTER_DEVSHELL = "1";
             buildPhase = ''

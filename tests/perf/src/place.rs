@@ -72,7 +72,7 @@ impl Place {
             // No repository above the fixture is found from inside it.
             .env("GIT_CEILING_DIRECTORIES", &self.root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", self.home().join(".gitconfig"))
             .env("GIT_AUTHOR_NAME", "Ada Example")
             .env("GIT_AUTHOR_EMAIL", "ada@example.com")
             .env("GIT_COMMITTER_NAME", "Ada Example")

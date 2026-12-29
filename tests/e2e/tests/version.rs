@@ -11,6 +11,12 @@ fn version_prints_the_name_and_number() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(output.stdout, b"gitregister 0.1.0\n");
+    let release = env!("CARGO_PKG_VERSION");
+    let revision = option_env!("GITREGISTER_REV").filter(|id| !id.is_empty());
+    let extra = revision.map_or_else(String::new, |id| format!(" ({id})"));
+    assert_eq!(
+        output.stdout,
+        format!("gitregister {release}{extra}\n").as_bytes()
+    );
     assert!(output.stderr.is_empty());
 }

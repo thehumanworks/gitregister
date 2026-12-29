@@ -1,5 +1,5 @@
-//! The Git that stays open for questions about objects, with the Git on `PATH` and with the oldest one that is supported if
-//! a test run names it (REQ-NFR-005, REQ-STORE-007).
+//! The Git that stays open for questions about objects, with the Git on `PATH` and with the oldest supported Git
+//! in the dev shell (REQ-NFR-005, REQ-STORE-007).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -27,13 +27,13 @@ const NAME: &str = "GITREGISTER_TEST_NAME";
 pub const FACTS: [&str; 3] = ["cat-file", "--batch-check", "--buffer"];
 pub const CONTENT: [&str; 3] = ["cat-file", "--batch", "--buffer"];
 
-/// The Git on the path, and the old one if there is one to test with.
+/// The Git on the path, and the oldest one that is supported.
 pub fn gits() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap();
     let git = std::env::split_paths(&path).map(|dir| dir.join("git"));
     let git = git.into_iter().find(|git| git.is_file()).unwrap();
-    let old = std::env::var_os(OLD_GIT).map(PathBuf::from);
-    [git].into_iter().chain(old).collect()
+    let old = std::env::var_os(OLD_GIT).expect("GITREGISTER_TEST_OLD_GIT is not set");
+    vec![git, PathBuf::from(old)]
 }
 
 /// A register whose Git writes down the number of its process and its arguments when it starts, and once more when a reader

@@ -1,5 +1,5 @@
-//! Writing a plan (ARCHITECTURE section 5.1): first the objects, under temporary refs, then all refs in one
-//! transaction that names the value of each ref that the plan was computed from.
+//! Writing a plan (ARCHITECTURE section 5.1): first the objects, under temporary refs, then session refs and
+//! the ledger, in transactions that name the value of each ref that the plan was computed from.
 //!
 //! Whatever interrupts this, the store is valid, and the same plan or a new one can be applied again. Nothing here
 //! retries by itself after another writer, and nothing moves a ref without its old value.
@@ -30,7 +30,8 @@ const LOOKUPS: usize = 1000;
 pub enum Applied {
     /// The store is as the plan wants it. These are the refs that this call moved: none when all of it was there.
     Done(Moves),
-    /// The store is not as it was when the plan was computed, and nothing was moved. Read it again and plan again.
+    /// The plan no longer fits. Its first transaction may have succeeded already.
+    /// Read the store again and plan from what is there now.
     Moved,
 }
 
@@ -95,26 +96,47 @@ impl<H: Host> Store<'_, H> {
                 self.check_addition(merged, new, |_| true)?;
             }
         }
-        loop {
-            let (input, moves) = match written.decide(&current) {
-                Decision::Nothing => return Ok(Applied::Done(Moves::default())),
-                Decision::Moved => return Ok(Applied::Moved),
-                Decision::Transaction { input, moves } => (input, moves),
-            };
-            let status = self.update_refs(&input)?;
-            if status == 0 {
-                return Ok(Applied::Done(moves));
+        let (first, input, moves) = match written.decide(&current) {
+            Decision::Nothing => return Ok(Applied::Done(Moves::default())),
+            Decision::Moved => return Ok(Applied::Moved),
+            Decision::Transaction {
+                first,
+                input,
+                moves,
+            } => (first, input, moves),
+        };
+        if let Some(first) = first {
+            let status = self.update_refs(&first)?;
+            if status != 0 {
+                return self.refused(plan, &current, status);
             }
-            // Another writer was faster, or a ref cannot be locked. The refs tell which.
-            let now = refs_of(plan, self.find(&names_of(plan))?);
-            if now == current {
-                let in_the_way = self.lock_of_git(plan, &PACKED_REFS)?;
-                return Err(in_the_way.map_or(failed(UPDATE_REF, status), |path| {
-                    StoreError::LockedByGit { path }
-                }));
-            }
-            current = now;
+            written.after_first(&mut current, &moves);
         }
+        let status = self.update_refs(&input)?;
+        if status != 0 {
+            return self.refused(plan, &current, status);
+        }
+        Ok(Applied::Done(moves))
+    }
+
+    /// A faster writer calls for a new plan, even if this writer has
+    /// already moved a session. A lock in the way is reported by name.
+    fn refused(
+        &mut self,
+        plan: &StorePlan<'_>,
+        current: &Refs,
+        status: i32,
+    ) -> Result<Applied, StoreError> {
+        let now = refs_of(plan, self.find(&names_of(plan))?);
+        if &now != current {
+            return Ok(Applied::Moved);
+        }
+        let in_the_way = self.lock_of_git(plan, &PACKED_REFS)?;
+        Err(
+            in_the_way.map_or(failed(UPDATE_REF, status), |path| StoreError::LockedByGit {
+                path,
+            }),
+        )
     }
 
     /// The file with which some Git locks a ref of the plan, or else the first one of `of_all`, if there is one.

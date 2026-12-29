@@ -209,22 +209,33 @@ pub fn with_sub_agent() -> (Fixture, String) {
     (fixture, transcript)
 }
 
-/// The agent writes one more line in each round, and its hook tells of it once, in the second one.
+/// The transcript of the sub-agent of [`with_sub_agent`].
+pub fn of_sub_agent(fixture: &Fixture) -> String {
+    fixture.of_agent(&format!("p/{}/subagents/agent-one.jsonl", id('a')))
+}
+
+/// The agent and its sub-agent write one more line in each round, and a hook tells of it once, in the third one.
 fn writes_on(machine: &mut Disturbed, fixture: &Rc<Fixture>, transcript: &str) {
-    let (path, of) = (transcript.to_string(), Rc::clone(fixture));
+    let (paths, of) = (
+        [transcript.to_string(), of_sub_agent(fixture)],
+        Rc::clone(fixture),
+    );
     let mut rounds = 0;
     machine.meanwhile = Some(Box::new(move || {
-        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-        let line = line('a', &of.code, 3, "more");
-        file.write_all(line.as_bytes()).unwrap();
+        for path in &paths {
+            let mut file = OpenOptions::new().append(true).open(path).unwrap();
+            let line = line('a', &of.code, 3, "more");
+            file.write_all(line.as_bytes()).unwrap();
+        }
         rounds += 1;
-        if rounds == 2 {
+        if rounds == 3 {
             of.says(2, 4, Phase::Stop, 'a', &of.code);
         }
     }));
 }
 
-// REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-QUERY-006 (ARCHITECTURE section 5.1): an agent writes in every round. The drain ends
+// REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-QUERY-006 (ARCHITECTURE section 5.1): an agent and its sub-agent write in every round, and no
+// round has room for both. The first one stores the agent's transcript and the second one that of the sub-agent. The drain ends
 // after the one that stored the session a second time. The log and `status` say so, a command that reads says that events
 // wait, and the event is there, with no try counted. So is one that came in the last round, which has a drain of its own.
 // When the agent is quiet the next drain does it.
@@ -237,7 +248,7 @@ fn a_transcript_that_grows_in_every_round_does_not_keep_the_drain_going() {
     machine.drains = true;
     writes_on(&mut machine, &fixture, &transcript);
     let done = drain_on(&mut machine, &fixture, (2, 2));
-    assert_eq!((done.rounds, done.is_unread), (2, true));
+    assert_eq!((done.rounds, done.is_unread), (3, true));
     let logged = fixture.logged();
     assert_eq!(logged.len(), 1, "{logged:?}");
     assert!(

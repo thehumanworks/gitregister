@@ -748,3 +748,57 @@ fn a_program_of_a_forge_gets_the_environment_of_the_user() {
     ];
     assert_eq!(names, expected);
 }
+
+// REQ-NFR-008. Neither the caller nor a sibling may be killed. Run this test in its own process group.
+#[test]
+fn a_forge_client_cannot_leave_a_child_holding_both_pipes() {
+    use crate::running::{Running, not_reaped, signal};
+    use std::process::Command;
+
+    const TEST: &str = "GITREGISTER_TEST_FORGE_GROUP";
+    if std::env::var_os(TEST).is_none() {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "forge::a_forge_client_cannot_leave_a_child_holding_both_pipes",
+            ])
+            .env(TEST, "yes")
+            .envs([crate::support::ceiling()]);
+        assert!(Running::start(&mut command).wait().unwrap().success());
+        return;
+    }
+
+    let dir = TempDir::new();
+    let mut host = host(dir.path());
+    let mut sibling = Command::new("sleep").arg("60").spawn().unwrap();
+    // This one keeps both pipes even after its parent has exited. Its input is larger than the pipe.
+    let script = "exec 3<&0; sleep 60 <&3 & echo $! > pid";
+    let end = Duration::from_millis(1_500);
+    let answer = host.run_within(
+        "/bin/sh",
+        &["-c", script],
+        &vec![0; 1_000_000],
+        bounds(10, end),
+    );
+    assert!(sibling.try_wait().unwrap().is_none());
+    sibling.kill().unwrap();
+    sibling.wait().unwrap();
+    assert!(matches!(
+        answer,
+        Err(HostError::Io {
+            kind: std::io::ErrorKind::TimedOut,
+            ..
+        })
+    ));
+    let pid = fs::read_to_string(dir.at("pid")).unwrap();
+    let pid = pid.trim_end();
+    let start = Instant::now();
+    while signal("0", pid) && not_reaped(&[pid]).is_empty() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "still running: {pid}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

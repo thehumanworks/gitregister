@@ -1,5 +1,11 @@
 //! Running a program to its end.
 
+mod fetch;
+#[cfg(test)]
+mod fetch_tests;
+mod reflog;
+mod summaries;
+
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
@@ -40,11 +46,25 @@ pub(crate) struct Late<'a> {
     pub(crate) tell: &'a mut dyn FnMut(),
 }
 
+/// A bound only on fetching into the store. Never take the terminal away from an interactive Git.
+pub(crate) struct Fetch {
+    pub(crate) time: Duration,
+    pub(crate) foreground: bool,
+}
+
 /// Runs `command` with `stdin` as its input and gives what it wrote. When there is no answer the program
 /// is ended before this returns.
 pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
     let mut stdout = Vec::new();
-    let ended = capture_into(command, program, stdin, Lent::Nothing, None, &mut stdout)?;
+    let ended = capture_into(
+        command,
+        program,
+        stdin,
+        Lent::Nothing,
+        None,
+        (Capture::All, &mut stdout),
+        None,
+    )?;
     Ok(ended.with(stdout))
 }
 
@@ -69,10 +89,22 @@ pub(crate) enum Lent {
     Nothing,
     /// As its standard input. The file is empty, and the program gets no other input.
     Input(File),
+    /// A complete stream on standard input, with the store lock, when held, on standard error (D31).
+    Import {
+        input: File,
+        lock: Option<File>,
+    },
     /// As its standard error. What the program writes there is lost.
     Errors(File),
     /// As its standard output. What the program writes there is in the file, and nobody waits for others that have it too.
     Output(File),
+}
+
+/// Only these two Git outputs contain repeated first lines of commit messages that we can discard as we read.
+pub(crate) enum Capture {
+    All,
+    Blame,
+    Actions,
 }
 
 /// The same for a program that is lent a file or can wait for a person, and what it writes takes the place of what is in
@@ -83,7 +115,8 @@ pub(crate) fn capture_into(
     stdin: &[u8],
     lent: Lent,
     late: Option<Late<'_>>,
-    stdout: &mut Vec<u8>,
+    (capture, stdout): (Capture, &mut Vec<u8>),
+    fetch: Option<Fetch>,
 ) -> Result<Ended, HostError> {
     stdout.clear();
     let given = if stdin.is_empty() {
@@ -94,16 +127,20 @@ pub(crate) fn capture_into(
     let (input, output, errors) = match lent {
         Lent::Nothing => (given, Stdio::piped(), Stdio::piped()),
         Lent::Input(file) => (Stdio::from(file), Stdio::piped(), Stdio::piped()),
+        Lent::Import { input, lock } => (
+            Stdio::from(input),
+            Stdio::piped(),
+            lock.map_or_else(Stdio::piped, Stdio::from),
+        ),
         Lent::Errors(file) => (given, Stdio::piped(), Stdio::from(file)),
         Lent::Output(file) => (given, Stdio::from(file), Stdio::piped()),
     };
-    let mut child = command
-        .stdin(input)
-        .stdout(output)
-        .stderr(errors)
-        .spawn()
-        .map_err(HostError::io("start", program))?;
-    let ended = converse(&mut child, program, stdin, late, stdout);
+    command.stdin(input).stdout(output).stderr(errors);
+    if let Some(bound) = fetch {
+        return fetch::run(command, stdin, stdout, bound);
+    }
+    let mut child = command.spawn().map_err(HostError::io("start", program))?;
+    let ended = converse(&mut child, program, stdin, late, capture, stdout);
     if ended.is_err() {
         // It may have ended already; then there is nothing to do.
         let _ = child.kill();
@@ -119,6 +156,7 @@ fn converse(
     program: &str,
     stdin: &[u8],
     late: Option<Late<'_>>,
+    capture: Capture,
     stdout: &mut Vec<u8>,
 ) -> Result<Ended, HostError> {
     let failed = |operation| HostError::io(operation, program);
@@ -138,12 +176,17 @@ fn converse(
     if let Some(late) = late {
         tell_when_late(child, late).map_err(failed("wait for"))?;
     }
+    let mut count = 0;
     if let Some(pipe) = child.stdout.take() {
-        pipe.take(MAX_OUTPUT_BYTES.saturating_add(1))
-            .read_to_end(stdout)
-            .map_err(failed("read the output of"))?;
+        let mut input = pipe.take(MAX_OUTPUT_BYTES.saturating_add(1));
+        count = match capture {
+            Capture::All => input.read_to_end(stdout),
+            Capture::Blame => summaries::skip(input, stdout),
+            Capture::Actions => reflog::actions(input, stdout),
+        }
+        .map_err(failed("read the output of"))?;
     }
-    if stdout.len() as u64 > MAX_OUTPUT_BYTES {
+    if count as u64 > MAX_OUTPUT_BYTES {
         return Err(HostError::OutputTooLarge {
             program: program.to_string(),
             limit: MAX_OUTPUT_BYTES,
@@ -279,6 +322,38 @@ impl Timed {
             }
         }
     }
+}
+
+/// Ends a program started with `process_group(0)` whose status has not been taken, and anything still in
+/// its group. Until that status is taken nobody else can get its number. The shell first has to join that
+/// group (or it fails to start), then signals only its own group, even if it has meanwhile been delayed.
+/// If the shell cannot start or does not answer we can still end the leader.
+pub(crate) fn end_group(leader: Child) {
+    use std::os::unix::process::CommandExt;
+
+    let join = |group| {
+        Command::new("/bin/sh")
+            .process_group(group)
+            .env_clear()
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .args(["-c", "kill -s KILL 0"])
+            .spawn()
+            .ok()
+    };
+    let mut shell = i32::try_from(leader.id())
+        .ok()
+        .filter(|&id| id > 1)
+        .and_then(join);
+    if let Some(child) = &mut shell {
+        let end = Instant::now() + TIME_TO_END;
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
+            sleep(Duration::from_millis(1));
+        }
+    }
+    kill_all(std::iter::once(leader).chain(shell));
 }
 
 /// Kills those of the programs that are still at work, and takes their status. One that cannot end is left to the system,

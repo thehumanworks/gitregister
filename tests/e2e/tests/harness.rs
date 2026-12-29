@@ -158,6 +158,41 @@ fn nothing_of_the_callers_git_reaches_a_repository() {
     assert_eq!(repo.head(), again.head());
 }
 
+#[cfg(unix)]
+#[test]
+fn only_the_installed_local_transport_is_available_in_its_fixture() {
+    use e2e::scene::{login_transport, ssh_stand_in};
+    use std::os::unix::fs::PermissionsExt;
+
+    let allowed = |env: &e2e::Env| {
+        env.command("git", &env.home())
+            .get_envs()
+            .find(|(key, _)| *key == "GIT_ALLOW_PROTOCOL")
+            .and_then(|(_, value)| value)
+            .unwrap()
+            .to_owned()
+    };
+    let ssh = Sandbox::new();
+    let login = Sandbox::new();
+    let other = Sandbox::new();
+    let env = ssh.env.clone();
+    assert_eq!(allowed(&env), "file");
+    ssh_stand_in(&ssh);
+    login_transport(&login);
+    assert_eq!(allowed(&env), "file:ssh");
+    assert_eq!(allowed(&login.env), "file:login");
+    let helper = env.bin().join("ssh");
+    std::fs::copy(&helper, other.env.bin().join("ssh")).unwrap();
+    assert_eq!(allowed(&other.env), "file");
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(allowed(&env), "file");
+    std::fs::remove_file(&helper).unwrap();
+    std::os::unix::fs::symlink(other.env.bin().join("ssh"), &helper).unwrap();
+    assert_eq!(allowed(&env), "file");
+    std::fs::remove_file(login.env.bin().join("git-remote-login")).unwrap();
+    assert_eq!(allowed(&login.env), "file");
+}
+
 // Remotes of the tests have the names of real hosts, because the forge is told by its name. Whatever a test or a helper
 // runs there, nothing is asked. The hosts of this test do not exist, so it asks nobody without the guard either.
 #[test]
@@ -372,4 +407,36 @@ fn only_a_writer_that_found_the_lock_busy_is_run_again() {
         repo.finish_all(vec![missing]);
     }));
     assert!(result.is_err(), "a failed writer was taken for a busy one");
+}
+
+#[test]
+fn git_configuration_writes_stay_in_one_sandbox() {
+    let first = Sandbox::plain(None);
+    let other = Sandbox::plain(None);
+    let mut command = first.env.command("git", &first.env.home());
+    // Check the paths before attempting a write, including when running as root.
+    for (variable, file) in [
+        ("GIT_CONFIG_GLOBAL", "global.config"),
+        ("GIT_CONFIG_SYSTEM", "system.config"),
+    ] {
+        let path = command
+            .get_envs()
+            .find(|(key, _)| *key == variable)
+            .and_then(|(_, value)| value)
+            .expect("an isolated configuration file");
+        assert_eq!(path, first.path(file).as_os_str());
+        assert!(std::fs::symlink_metadata(path).unwrap().is_file());
+        assert_eq!(std::fs::read(path).unwrap(), b"");
+    }
+    assert!(
+        command
+            .args(["config", "--global", "example.scope", "first"])
+            .status()
+            .expect("git config")
+            .success()
+    );
+    let written = std::fs::read_to_string(first.path("global.config")).unwrap();
+    assert!(written.contains("first"));
+    assert_eq!(std::fs::read(first.path("system.config")).unwrap(), b"");
+    assert_eq!(std::fs::read(other.path("global.config")).unwrap(), b"");
 }

@@ -218,7 +218,8 @@ impl<M: Machine> Hook<'_, M> {
         self.queue(vec![event_of(body)?])
     }
 
-    /// Puts events into the queue. No drain is to see some of them and not the others, so they get their names together.
+    /// Puts events into the queue. Each file can become visible on its own. Workspaces that
+    /// must be considered together belong in one event (D107).
     fn queue(&mut self, mut waiting: Vec<Event>) -> Result<(), Problem> {
         let events = format!("{}/events", self.place.layout.register());
         for _ in 0..MAX_NAMES {

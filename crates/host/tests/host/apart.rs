@@ -20,9 +20,9 @@ fn inner() {
     if !outer::is_inner() {
         return;
     }
-    let old = std::env::var("GITREGISTER_OLD_GIT").ok();
+    let old = std::env::var("GITREGISTER_OLD_GIT").expect("GITREGISTER_OLD_GIT is not set");
     let mut found = Vec::new();
-    for program in [real_git()].into_iter().chain(old) {
+    for program in [real_git(), old] {
         let dir = TempDir::new();
         let below = dir.at("below");
         fs::create_dir(&below).unwrap();
