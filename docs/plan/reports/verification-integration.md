@@ -1,0 +1,64 @@
+# Verification on the integration branch
+
+This record accompanies the [completion checklist](../COMPLETION.md).
+The reference is [the verification layer](../../spec/PRODUCT.md)
+and the exit conditions in the [roadmap](../ROADMAP.md).
+
+## Mutation results (REQ-VER-004)
+
+Before `6c7da97`, the wrapper could succeed when the runner timed out
+with an empty list of survivors. It also compared exceptions by
+substring. An exception for a mutation in `step` would excuse a
+different mutation in `step_elsewhere`. Both cases returned success
+in controlled trials. A runner reporting survivors with an empty list
+also returned success.
+
+The wrapper now requires the pinned runner's completed report. The
+exit status, list of survivors and counts must agree. It rejects an
+empty run, any timeout and every survivor lacking an exact entry with
+a reason. The [seven documented exceptions](../../../verification/mutants-accepted.txt)
+are unchanged.
+
+The [control script](../../../scripts/qa/mutation-results.sh) exercised
+twelve synthetic reports. All twelve gave the expected verdict at
+`6c7da97`. With the previous wrapper the first mismatch was the similar
+name. The controls are also a step in the fast and full gates.
+
+The following commands run in the pinned shell. Run the last one in a
+clean, disposable checkout because `--in-place` temporarily changes
+the file under test.
+
+```sh
+scripts/qa/mutation-results.sh
+cargo mutants --package register-kernel --package register-core \
+  --package register-adapters --package register-render --no-shuffle --list
+CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
+  scripts/qa/mutants.sh --in-place --file crates/kernel/src/hex.rs \
+  --re 'hex.rs:23:40:' --cargo-arg=--test=hex
+```
+
+The last command tested two real mutations with cargo-mutants 27.1.0.
+The tests caught the replacement with `&`. The replacement with `^`
+survived and matched the existing entry for non-overlapping nibbles.
+The wrapper passed and Git showed a clean tree afterwards.
+
+The inventory at `d060bfb` contained 7,219 mutations across the four
+crates. All seven exceptions matched. Listing them does not establish
+which tests catch them. The [D109 report](M3-25-real-source.md) covers
+the changed drain. A complete run over all four crates is still due.
+
+## Protocol checks (REQ-VER-007)
+
+The [catalogue](../../../verification/models.txt) contains 48 fast and
+33 additional full configurations across 19 models. A consistency
+check accounted for every configuration, found each named property
+in the configuration and found no disabled deadlock check. The
+minimum distinct-state counts sum to 6,707,972 and 74,350,300
+respectively. These thresholds are inputs to TLC.
+
+The first full gate started before the last small configuration
+landed. Eleven of its 47 small configurations passed. The other 36
+ran out of time at 180 seconds. A timeout provides no verdict about
+the properties. The [D109 model runs](MODEL-real-source.md) include
+the later configuration and negative controls. They cover only
+those models.

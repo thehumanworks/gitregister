@@ -54,7 +54,12 @@ identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
   pipeline examples, repository isolation, README checks, both Rust
   format checks and `nixfmt --check flake.nix` passed on `d060bfb`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
-  passed at `216aeef`, before the reader cleanup in `f7673f2`.
+  passed at `b26d14d`, including the reader cleanup and two late-rebase cases.
+- [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
+  Both Gits displayed the right pages in the temporary dev prefix.
+- [x] [Mutation result checks](reports/verification-integration.md) at
+  `6c7da97`. Twelve controlled cases and two real kernel mutations passed
+  the result checks. The full inventory is still due.
 - [x] [D109](reports/MODEL-real-source.md) checked 378 and 4,286 distinct
   states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
   lists 14 focused core checks and two CLI checks. They use a focused

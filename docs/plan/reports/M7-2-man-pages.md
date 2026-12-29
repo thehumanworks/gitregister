@@ -23,9 +23,24 @@ REQS: REQ-INST-005
 - `mandoc -T lint` passed without diagnostics for all 35 pages then generated. An initial run caught long input lines. Git 2.56.1 with `MANPAGER=cat` displayed GIT-REGISTER(1) for `git register --help` and `git help register`, and GIT-REGISTER-SHOW(1) for `git register show --help`.
 - mutation check: in the smoke copy, emitting a hyphen without its backslash failed `roff_cannot_turn_an_argument_into_a_macro`. Restoring the escape passed.
 
+### Integrated manual trial
+
+At `216aeef`, the dev build of `gitregister-man` generated 36 pages.
+`mandoc -T lint` read all 36 with no diagnostics. In a temporary prefix
+with a clean home, `scripts/qa/check-install.sh` passed with Git 2.56.1
+and 2.34.8. It checks both version commands, `git help register`,
+`git register --help` and `git register show --help`.
+
+With no index in the new directory, mandoc 1.14.6 also printed a notice
+about `mandoc.db` for the two overview calls. Running
+`makewhatis "$prefix/share/man"` on a writable copy of the pages cleared
+the notice on both Gits. All three help calls displayed the right page
+in both trials.
+
 ## Not done / known gaps
 
-The complete Cargo tests, older Git and the integrated page count with later commands are pending.
+The [integration checklist](../COMPLETION.md) tracks Cargo, the release
+installation and the packaged build separately from this dev build.
 
 ## Needs a decision
 
