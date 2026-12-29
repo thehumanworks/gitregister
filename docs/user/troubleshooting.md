@@ -35,6 +35,19 @@ leftovers
 
 Read the full output for anything that remains. Repair removes abandoned temporary files and retries failed events. It cannot reconstruct missing transcripts. Use `--nothing-running` only after checking that no Git or gitregister process is using this repository or its worktrees. Without working file locks, move the repository to a file system with reliable locks before relying on concurrent operations.
 
+### Keep maintenance separate
+
+Let Gitregister maintain its private store. Avoid running `git gc`,
+`git repack` or `git prune` in that store while Gitregister is active.
+The code repository can use its normal Git maintenance.
+
+In particular, Git can treat `gc.pid` as stale after twelve hours.
+If a machine slept during maintenance, check that the original process
+really ended before running another repair. A lock file’s age alone
+cannot tell you that. If Git reports a pack without its index, check
+available disk space and run `git register repair` before removing
+anything. Keep a backup of any remaining damaged files.
+
 ## The agent finished but nothing appeared
 
 Check `git register status` for a pause, waiting events or the last failure. A Codex sandbox can allow edits in the worktree while restricting `.git`. Run the checks from a shell with access to the common Git directory. Review `git register scan --dry-run` before recovering missed sessions. You can also import a known transcript and make a manual link.
