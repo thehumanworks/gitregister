@@ -191,7 +191,8 @@ fn doctor_names_an_event_without_its_command() {
         // The rest of the way back is `init`.
         let ran = world.run(&["doctor"]);
         let found = format!("{name} is not installed");
-        expect(&ran, "git hooks", "fail", &found, Some("gitregister init"));
+        let fix = Some("gitregister init --hooks config");
+        expect(&ran, "git hooks", "fail", &found, fix);
     }
 }
 
