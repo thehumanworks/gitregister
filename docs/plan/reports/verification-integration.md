@@ -59,6 +59,35 @@ The [two-process trial](M3-22-drains-without-locks.md) used these dev
 libraries, with a separate driver to control the clock and the order
 of Git calls. The ordinary-lock control used the stock binary.
 
+## Timing-sensitive tests
+
+At `6c7da97` the unoptimised kernel run passed 85 of 86 tests. The
+failure in `cost::k4_replacement_takes_one_pass_after_sorting` compares
+the best of ten replacements at 1 KiB and 128 KiB. The larger case
+must take less than 1,536 times as long. The default optimised test
+profile also missed this bound while compilations were active.
+
+| Profile | 1 KiB | 128 KiB | Result |
+|---|---:|---:|---|
+| Unoptimised | 277.366 µs | 4.664 s | Failed |
+| Unoptimised, one test | 399.863 µs | 1.402 s | Failed |
+| Standard test profile | 51.015 µs | 163.460 ms | Failed |
+| Same test binary with five compilers paused | 54.137 µs | 73.287 ms | Passed |
+
+The last run passed all 16 tests in that target. The kernel, test
+inputs, sample count and threshold are unchanged from the base.
+Run the standard profile without competing builds.
+
+```sh
+RUST_TEST_THREADS=1 cargo test -p register-kernel --offline --locked --test prop -- --nocapture
+```
+
+The [34 MiB worktree case](../../../tests/e2e/tests/drain_ends.rs)
+exceeded its two-minute wait for an empty queue on the unoptimised
+build. With the same test and an optimisation-level-one CLI it passed
+in 210.18 s overall. The limit applies to each wait. The latter build
+overlapped edits, so that diagnostic run cannot certify a revision.
+
 ## Mutation results (REQ-VER-004)
 
 Before `6c7da97`, the wrapper could succeed when the runner timed out
