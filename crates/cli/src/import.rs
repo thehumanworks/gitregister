@@ -8,13 +8,14 @@ mod show;
 mod store;
 pub mod tree;
 
-use register_adapters::{Format, Known};
+use register_adapters::{Format, Known, is_compressed};
 use register_core::capture::{Captured, Now, Prepared, Settings, Source, prepare, settled};
 use register_core::drain::{Parsed, SessionState};
 use register_core::event::AbsolutePath;
 use register_core::ids::{SessionKey, SnapshotId};
 use register_core::record::Scope;
-use register_host::{HostError, Layout};
+use register_host::unpack::{Unpacked, unpack};
+use register_host::{Host, HostError, Layout, Locked};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use crate::config;
@@ -113,6 +114,12 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
     // redaction and the hashing.
     let file = source::read_with_time(machine, asked.file, config.max_bytes)?;
     let (path, file) = whole(machine, asked, path, file, config.max_bytes)?;
+    // By the size on the disk the next import knows the file again, also when it is compressed.
+    let bytes = u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
+    let file = File {
+        bytes: unpacked(machine, asked.file, file.bytes, config.max_bytes)?,
+        ..file
+    };
     // Antigravity's files do not name their session. The path does.
     let known = Known {
         path: Some(&path),
@@ -141,11 +148,7 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
         layout.register(),
         session.id().as_str()
     );
-    let captured = match captured(machine, &state) {
-        Some(Parsed::Known(captured)) => Some(captured),
-        Some(Parsed::Newer) | None => None,
-    };
-    let bytes = u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
+    let captured = known_capture(machine, &state);
     let now = Now {
         path: &path,
         bytes,
@@ -203,14 +206,7 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
             // Only now, when there is something to write (ARCHITECTURE section 4.1).
             machine.ensure_store().map_err(of_host)?;
         }
-        locked(
-            machine,
-            &layout,
-            &prepared,
-            captured.as_ref(),
-            &state,
-            program,
-        )?
+        locked(machine, &layout, &prepared, &state, program)?
     };
     report.skipped_env = config.skipped_env;
     Ok(report)
@@ -238,6 +234,29 @@ fn whole(
     match read::format(&full.bytes, None)? {
         Format::AntigravityJsonl if !full.is_link => Ok((beside, full)),
         _ => Ok((path, file)),
+    }
+}
+
+/// What is in a file that `zstd` has compressed, and any other file as it is (DECISIONS D36). Without that program a compressed
+/// file stays what it is, and the adapter says what to do with it.
+fn unpacked(
+    host: &mut impl Host,
+    path: &str,
+    bytes: Vec<u8>,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    if !is_compressed(&bytes) {
+        return Ok(bytes);
+    }
+    match unpack(host, &bytes, u64::try_from(limit).unwrap_or(u64::MAX)) {
+        Unpacked::Bytes(unpacked) => Ok(unpacked),
+        Unpacked::NoProgram => Ok(bytes),
+        Unpacked::TooLarge => Err(format!(
+            "{path:?} is compressed, and what is in it has more bytes than the limit of {limit}. A transcript is stored whole or not at all. Raise the limit with 'git config register.maxTranscriptBytes <bytes>'."
+        )),
+        Unpacked::Failed => Err(format!(
+            "{path:?} is compressed, and 'zstd' could not unpack it. Check it with 'zstd -t <file>'."
+        )),
     }
 }
 
@@ -276,22 +295,32 @@ pub fn captured(machine: &mut impl Machine, path: &str) -> Option<Parsed<Capture
     Captured::parse(&bytes)
 }
 
+/// The same for whoever can only use one of this version.
+fn known_capture(machine: &mut impl Machine, path: &str) -> Option<Captured> {
+    match captured(machine, path) {
+        Some(Parsed::Known(captured)) => Some(captured),
+        Some(Parsed::Newer) | None => None,
+    }
+}
+
 /// Stores a capture and updates the state file, under the lock of the store.
 fn locked(
     machine: &mut impl Machine,
     layout: &Layout,
     prepared: &Prepared<'_>,
-    captured: Option<&Captured>,
     state: &str,
     program: &str,
 ) -> Result<Report, String> {
     let lock = take_lock(machine, layout, program)?;
-    let stored = store::store(machine, layout, prepared, captured, lock, program);
+    // A drain can have captured the session since the first look at this file.
+    let captured = known_capture(machine, state);
+    let stored = store::store(machine, layout, prepared, captured.as_ref(), lock, program);
     let written = match &stored {
+        // Without locks a purge that is at work would leave this file behind (DECISIONS D89).
         Ok(Stored {
             captured: Some(captured),
             ..
-        }) => write_state(machine, state, captured),
+        }) if lock == Locked::Held => write_state(machine, state, captured),
         _ => Ok(()),
     };
     // The system releases it when this program ends, if this fails.

@@ -37,6 +37,7 @@ pub mod query;
 pub mod record;
 pub mod redaction;
 pub mod resolve;
+pub mod scan;
 pub mod session_tree;
 pub mod stats;
 pub mod sync;

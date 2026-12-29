@@ -10,12 +10,14 @@ use register_core::json::Json;
 use register_core::ledger::{Ledger, SessionState};
 use register_core::record::{Body, Record, SessionBody, SessionEntry, SessionParts, Tombstone};
 use register_core::session_tree::MAX_SNAPSHOTS;
-use register_host::{Host, Limits, Locked, SessionManifests, Store};
+use register_host::{Host, Limits, Locked, Mode, RealHost, SessionManifests, Store};
 use register_kernel::names::{LEDGER_REF, session_ref};
 
 use crate::disturbed::Disturbed;
+use crate::drain::{CODEX, CODEX_ID, codex};
 use crate::make::{self, adding};
 use crate::plant::{self, file, session_format};
+use crate::support::{plain_env, put_program};
 use crate::{Fixture, Footprint, Ran, git, in_the_end, real, run_on, take, write};
 
 /// The example of FORMATS section 5.1, whose directory is that of the repository.
@@ -940,6 +942,141 @@ fn several_first_imports_make_one_store() {
     assert_eq!(sessions.and_then(Json::as_u64), Some(4));
 }
 
+/// A machine whose `PATH` has Git alone, so without `zstd`, or with a program in its place.
+pub fn without_zstd(fixture: &Fixture, instead: Option<&str>) -> Disturbed {
+    let bin = fixture.dir.at("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let mut gits = std::env::split_paths(&path).map(|dir| dir.join("git"));
+    let git = gits.find(|git| git.is_file()).unwrap();
+    // A link would not do: Git looks for its other programs beside itself.
+    put_program(
+        format!("{bin}/git"),
+        format!("#!/bin/sh\nexec '{}' \"$@\"\n", git.display()),
+        0o755,
+    );
+    if let Some(body) = instead {
+        put_program(format!("{bin}/zstd"), body, 0o755);
+    }
+    let mut env = plain_env(&crate::home_of(&fixture.code));
+    env.push(("PATH".into(), bin.into()));
+    let mode = Mode::Foreground;
+    Disturbed::on(RealHost::new(
+        (&fixture.code).into(),
+        env,
+        "/bin/sh".into(),
+        mode,
+    ))
+}
+
+/// What `zstd` makes of a text.
+pub fn packed(fixture: &Fixture, content: &str) -> Vec<u8> {
+    let file = fixture.dir.at("to-pack");
+    fs::write(&file, content).unwrap();
+    let output = real("/").run("zstd", &["-qc", &file], b"").unwrap();
+    assert_eq!(output.status, 0);
+    output.stdout
+}
+
+// REQ-CAPTURE-007, REQ-CAPTURE-003 (DECISIONS D36): a file that Codex has compressed is imported as the plain one would be, whatever
+// its name is. The next import knows it again by its size on the disk.
+#[test]
+fn a_compressed_file_is_unpacked() {
+    for (format, content, session) in [("sha1", CODEX, codex(CODEX_ID)), ("sha256", EXAMPLE, key())]
+    {
+        let plain = Fixture::with_store(format);
+        plain.imported(content);
+        let fixture = Fixture::with_store(format);
+        let bytes = packed(&fixture, content);
+        assert!(bytes.len() < content.len());
+        fixture.put(&bytes);
+        let ran = fixture.import();
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+        assert_eq!(word(&ran.out), "captured");
+        let captured = |fixture: &Fixture| {
+            let name = session_ref(session.id().as_str()).unwrap();
+            git(fixture.store(), &["ls-tree", "-r", &name])
+        };
+        let transcripts = |tree: String| {
+            let lines = tree.lines().filter(|line| line.contains("transcript"));
+            lines.map(str::to_string).collect::<Vec<_>>()
+        };
+        let found = transcripts(captured(&fixture));
+        assert!(!found.is_empty());
+        assert_eq!(found, transcripts(captured(&plain)));
+
+        let after = fixture.everything();
+        assert_eq!(word(&fixture.import().out), "unchanged");
+        assert_eq!(fixture.everything(), after);
+        // The plain file is the same session with the same content.
+        fixture.put(content);
+        assert_eq!(word(&fixture.import().out), "unchanged");
+    }
+}
+
+// REQ-CAPTURE-007, REQ-STORE-005, REQ-INST-005: each reason why it is not, in words that say what to do, and no change.
+#[test]
+fn a_compressed_file_that_cannot_be_unpacked_is_refused() {
+    let fixture = Fixture::with_store("sha1");
+    let path = fixture.transcript();
+    let bytes = packed(&fixture, EXAMPLE);
+    let refused = |content: &[u8], arguments: &[&str], machine: &mut Disturbed, expected: &str| {
+        fixture.put(content);
+        let before = fixture.everything();
+        let ran = run_on(&[&["import", &path], arguments].concat(), machine);
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{expected}");
+        assert_eq!(ran.err, format!("gitregister: {expected}\n"));
+        assert_eq!(fixture.everything(), before);
+    };
+    // As Codex leaves its older files (REQ-CAPTURE-002).
+    let of_the_adapter = "the file cannot be imported: the file is compressed with zstd, as Codex does with its older files; unpack a copy with `zstd -dc <file> > <another place>.jsonl` and take that.";
+    for arguments in [&[][..], &["--format", "codex-jsonl"]] {
+        for content in [&bytes[..], b"\x28\xb5\x2f\xfd\x04\x00"] {
+            let machine = &mut without_zstd(&fixture, None);
+            refused(content, arguments, machine, of_the_adapter);
+        }
+    }
+    let damaged = format!(
+        "{path:?} is compressed, and 'zstd' could not unpack it. Check it with 'zstd -t <file>'."
+    );
+    let machine = || Disturbed::new(&fixture.code);
+    refused(b"\x28\xb5\x2f\xfd\x04\x00", &[], &mut machine(), &damaged);
+    refused(&bytes[..bytes.len() - 1], &[], &mut machine(), &damaged);
+    // What a program says as it fails is not passed on.
+    let body = "#!/bin/sh\necho a secret >&2\necho a secret\nexit 1\n";
+    refused(
+        &bytes,
+        &[],
+        &mut without_zstd(&fixture, Some(body)),
+        &damaged,
+    );
+    // Something else that was compressed.
+    let other = packed(&fixture, "not json");
+    let of_other = fixture.dir.at("other");
+    fs::write(&of_other, "not json").unwrap();
+    let words = fixture.run(&["import", &of_other]).err;
+    let words = words.strip_prefix("gitregister: ").unwrap().trim_end();
+    refused(&other, &[], &mut machine(), words);
+
+    // The limit is for what is in it: one byte more is too much.
+    let limit = |bytes: usize| {
+        let bytes = bytes.to_string();
+        git(
+            &fixture.code,
+            &["config", "register.maxTranscriptBytes", &bytes],
+        );
+    };
+    limit(EXAMPLE.len() - 1);
+    let too_large = format!(
+        "{path:?} is compressed, and what is in it has more bytes than the limit of {}. A transcript is stored whole or not at all. Raise the limit with 'git config register.maxTranscriptBytes <bytes>'.",
+        EXAMPLE.len() - 1
+    );
+    refused(&bytes, &[], &mut machine(), &too_large);
+    limit(EXAMPLE.len());
+    fixture.put(&bytes);
+    assert_eq!(word(&fixture.import().out), "captured");
+}
+
 // REQ-INST-005, REQ-CAPTURE-003: what cannot be imported, in words that say what to do, with status 2 and no change.
 #[test]
 fn what_cannot_be_imported_is_refused_with_advice() {
@@ -958,14 +1095,6 @@ fn what_cannot_be_imported_is_refused_with_advice() {
         refused_bytes(content.as_bytes(), arguments, expected);
     };
     refused("", &[], "the transcript is empty");
-    // As Codex leaves its older files (REQ-CAPTURE-002).
-    for arguments in [&[][..], &["--format", "codex-jsonl"]] {
-        refused_bytes(
-            b"\x28\xb5\x2f\xfd\x04\x00",
-            arguments,
-            "`zstd -dc <file> > <another place>.jsonl`",
-        );
-    }
     refused("{\"type\":\"user\"}\n", &[], "line 1 must be the header");
     refused("not json", &[], "line 1 must be the header");
     refused(

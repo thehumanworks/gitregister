@@ -53,6 +53,7 @@ mod repair;
 mod resolve;
 #[path = "../../../host/tests/support/running.rs"]
 mod running;
+mod scan;
 mod scope;
 mod secrets;
 mod serve;

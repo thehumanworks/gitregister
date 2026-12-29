@@ -18,6 +18,7 @@ mod reflog;
 mod rewrites;
 pub mod round;
 mod sessions;
+mod since;
 mod state;
 mod tried;
 
@@ -33,6 +34,7 @@ pub use queue::{Batch, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Qu
 pub use reflog::Reflog;
 pub use rewrites::{Copied, Replaced, Sessions, copy_links};
 pub use sessions::SessionState;
+pub use since::Since;
 pub(crate) use state::envelope;
 pub use state::{Parsed, StateError};
 pub use tried::Tried;

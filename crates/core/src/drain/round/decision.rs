@@ -108,7 +108,14 @@ impl Weighed<'_> {
                 }
             };
             let members = round.members(&case.candidates);
-            let decided = decide(&case.event, history, &round.worktrees, &members, round.now);
+            let decided = decide(
+                &case.event,
+                &(&case.event).into(),
+                history,
+                &round.worktrees,
+                &members,
+                round.now,
+            );
             let Ok(Decided {
                 mut links,
                 is_early,

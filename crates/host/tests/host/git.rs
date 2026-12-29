@@ -522,8 +522,8 @@ fn the_configuration_takes_the_hooks_of_gitregister_and_nothing_else() {
     assert_eq!(fs::read(&config).unwrap(), before);
 }
 
-// REQ-STORE-004 (ARCHITECTURE section 7.1): `log` reads the messages of the reflog of a `HEAD`, in one form. Whatever else is asked
-// of it is refused.
+// REQ-STORE-004 (ARCHITECTURE section 7.1): `log` reads the messages of the reflog of a `HEAD`, in two forms. Whatever else is
+// asked of it is refused.
 #[test]
 fn log_runs_only_to_read_the_reflog_of_a_head() {
     let (dir, code) = with_repository();
@@ -536,8 +536,8 @@ fn log_runs_only_to_read_the_reflog_of_a_head() {
     let mut host = host(&code);
     let mut fake = FakeHost::new();
 
-    let form = |count: &'static str, head: &'static str| {
-        let format = "--format=%H %gs";
+    let formats = ["--format=%H %gs", "--format=%H %ct %gs"];
+    let form = |format: &'static str, count: &'static str, head: &'static str| {
         [
             "log",
             "-g",
@@ -557,32 +557,40 @@ fn log_runs_only_to_read_the_reflog_of_a_head() {
         (&code, "main-worktree/HEAD"),
         (&linked, of_linked),
     ] {
-        let expected = git(at, &["log", "-g", "--format=%H %gs", "HEAD"]);
-        assert!(!expected.is_empty());
-        assert_eq!(
-            ask(&mut host, Repo::Code, &form(count, head), b""),
-            expected
-        );
-        let one = ask(&mut host, Repo::Code, &form("--max-count=1", head), b"");
-        assert_eq!(one.lines().next(), expected.lines().next());
-        assert_eq!(one.lines().count(), 1);
+        for format in formats {
+            let expected = git(at, &["log", "-g", format, "HEAD"]);
+            assert!(!expected.is_empty());
+            let printed = ask(&mut host, Repo::Code, &form(format, count, head), b"");
+            assert_eq!(printed, expected);
+            let first = form(format, "--max-count=1", head);
+            let one = ask(&mut host, Repo::Code, &first, b"");
+            assert_eq!(one.lines().next(), expected.lines().next());
+            assert_eq!(one.lines().count(), 1);
+        }
     }
     // A bare repository keeps no reflog, which is no failure.
     let bare = dir.at("bare");
     git(&code, &["clone", "-q", "--bare", ".", &bare]);
     for head in ["HEAD", "main-worktree/HEAD"] {
         let mut host = crate::host(&bare);
-        assert_eq!(ask(&mut host, Repo::Code, &form(count, head), b""), "");
+        assert_eq!(
+            ask(&mut host, Repo::Code, &form(formats[1], count, head), b""),
+            ""
+        );
     }
     // The answer for a worktree that is not there is a status.
     assert_eq!(
-        status(&mut host, Repo::Code, &form(count, "worktrees/none/HEAD")),
+        status(
+            &mut host,
+            Repo::Code,
+            &form(formats[1], count, "worktrees/none/HEAD")
+        ),
         128
     );
 
     let before = Footprint::of(&code);
     let mut refused: Vec<Vec<&str>> = Vec::new();
-    let good = form(count, "HEAD");
+    let good = form(formats[0], count, "HEAD");
     // Each word left out, twice, or in another place.
     for at in 0..good.len() {
         let mut without = good.to_vec();
@@ -621,6 +629,11 @@ fn log_runs_only_to_read_the_reflog_of_a_head() {
             5,
             &[
                 "--format=%H",
+                "--format=%H %ct",
+                "--format=%H %at %gs",
+                "--format=%H  %ct %gs",
+                "--format=%H %ct %gs ",
+                "--format=%H %ct %gs%n%G?",
                 "--format=%H %gs%n%G?",
                 "--format=%H %gs ",
                 "--pretty=%H %gs",
@@ -696,7 +709,8 @@ fn log_runs_only_to_read_the_reflog_of_a_head() {
 fn no_configuration_changes_what_log_does() {
     let (dir, code) = with_repository();
     git(&code, &["commit", "-q", "--allow-empty", "-m", "one"]);
-    let expected = git(&code, &["log", "-g", "--format=%H %gs", "HEAD"]);
+    let formats = ["--format=%H %gs", "--format=%H %ct %gs"];
+    let expected = formats.map(|format| git(&code, &["log", "-g", format, "HEAD"]));
     // A signature, which only `gpg.program` could say something about.
     git(&code, &["update-ref", "HEAD", &signed(&code)]);
     fs::write(format!("{code}/.git/info/attributes"), "* diff=x\n").unwrap();
@@ -750,33 +764,37 @@ fn no_configuration_changes_what_log_does() {
     let (sender, printed) = mpsc::channel();
     let place = code.clone();
     let asked = std::thread::spawn(move || {
-        let form = [
-            "log",
-            "-g",
-            "--no-show-signature",
-            "--no-mailmap",
-            "-s",
-            "--format=%H %gs",
-            "--max-count=10000",
-            "HEAD",
-            "--",
-        ];
-        let printed = ask(&mut host(&place), Repo::Code, &form, b"");
+        let printed = formats.map(|format| {
+            let form = [
+                "log",
+                "-g",
+                "--no-show-signature",
+                "--no-mailmap",
+                "-s",
+                format,
+                "--max-count=10000",
+                "HEAD",
+                "--",
+            ];
+            ask(&mut host(&place), Repo::Code, &form, b"")
+        });
         sender.send(printed).unwrap();
     });
     let printed = printed.recv_timeout(Duration::from_secs(60));
     if printed == Err(RecvTimeoutError::Timeout) {
-        // Whoever reads the pipe comes to its end then, so that no Git is left behind.
-        drop(fs::OpenOptions::new().write(true).open(&pipe));
+        // Whoever reads the pipe comes to its end then, so that no Git is left behind. Each of the two opens it.
+        while !asked.is_finished() {
+            drop(fs::OpenOptions::new().write(true).open(&pipe));
+        }
     }
     asked.join().unwrap();
     let printed = printed.expect("git waited for the pipe");
-    let (first, rest) = printed.split_once('\n').unwrap();
-    assert_eq!(
-        first,
-        format!("{} ", git(&code, &["rev-parse", "HEAD"]).trim_end())
-    );
-    assert_eq!(rest, expected);
+    let head = git(&code, &["rev-parse", "HEAD"]);
+    let head = head.trim_end();
+    let first = [format!("{head} "), format!("{head} 1700000000 ")];
+    for ((printed, first), expected) in printed.iter().zip(first).zip(expected) {
+        assert_eq!(printed.split_once('\n'), Some((&first[..], &expected[..])));
+    }
     assert!(!fs::exists(&ran).unwrap(), "{:?}", fs::read_to_string(&ran));
     // Without the option the same configuration does run a program, so this would show it.
     git(

@@ -187,7 +187,7 @@ fn what_names_no_commit_is_refused() {
 #[test]
 fn an_empty_register_says_what_to_do() {
     let fixture = Fixture::with_store("sha1");
-    let says = "No session is recorded yet. 'gitregister import <file>' records one from its transcript.\n";
+    let says = "No session is recorded yet. 'gitregister scan --since <day>' records those that ran here since that day, and 'gitregister import <file>' records one from its transcript.\n";
     assert_eq!(fixture.ok(&["sessions"]), says);
     let json = fixture.run(&["sessions", "--json"]).json();
     assert_eq!(json.get("sessions").unwrap().as_array(), Some(&[][..]));

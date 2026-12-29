@@ -1,6 +1,7 @@
 //! What a transcript says, by its adapter.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use register_adapters::{
     AdapterError, Format, Known, Limits, detect, entries_known, facts_known, tried_files,
@@ -104,9 +105,21 @@ pub fn is_excluded_known(
     if exclude.is_empty() {
         return false;
     }
-    let Ok(files) = tried_files(format, bytes, Limits::TRANSCRIPT, known) else {
-        return false;
-    };
+    match tried_files(format, bytes, Limits::TRANSCRIPT, known) {
+        Ok(files) => are_excluded(host, files, directories, exclude, worktrees, paths),
+        Err(_) => false,
+    }
+}
+
+/// The same for the names of files, each with the directory that it is told from when that is known.
+pub fn are_excluded(
+    host: &mut impl Host,
+    files: impl Iterator<Item = (String, Option<Arc<str>>)>,
+    directories: &[&str],
+    exclude: &Exclude,
+    worktrees: &[String],
+    paths: &mut RealPaths,
+) -> bool {
     let roots: Vec<String> = exclude
         .roots()
         .iter()

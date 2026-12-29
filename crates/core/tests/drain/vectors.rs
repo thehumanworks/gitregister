@@ -129,7 +129,7 @@ fn a_newer_state_is_told_from_damage() {
         assert_eq!(with("\"v\":1}", "\"v\":0}"), Err(StateError::BadField("v")));
         // A type of version 1 in the place of another one is damage.
         let others = [
-            "captured", "commit", "consent", "pushed", "rewrite", "session", "sharing",
+            "captured", "commit", "consent", "pushed", "rewrite", "session", "sharing", "since",
         ];
         for other in others {
             let other = format!("\"t\":\"{other}\"");

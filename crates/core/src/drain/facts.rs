@@ -168,6 +168,11 @@ impl SessionFacts {
         &self.snapshot
     }
 
+    /// The first time in the transcript.
+    pub fn first(&self) -> Option<Time> {
+        self.times.map(|(first, _)| first)
+    }
+
     /// The last time in the transcript.
     pub fn last(&self) -> Option<Time> {
         self.times.map(|(_, last)| last)
@@ -202,6 +207,11 @@ impl SessionFacts {
             calls: calls.collect(),
             last: self.last(),
         }
+    }
+
+    /// The session that started it, if its transcript names one.
+    pub fn parent(&self) -> Option<&SessionKey> {
+        self.parent.as_ref()
     }
 
     /// The bytes of the file, or none when the facts are too large to keep. Then the transcript is read again when they

@@ -2,6 +2,7 @@
 
 mod begun;
 mod facts;
+mod withheld;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,7 +18,7 @@ use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Ledger, SessionState};
 use register_host::SnapshotFiles;
 
-use begun::is_only_begun;
+pub use begun::is_only_begun;
 
 use super::arena::Arena;
 use super::files::{Seen, now, parts, read_parts, seen, there};
@@ -74,6 +75,8 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub read: BTreeMap<SessionKey, (BTreeSet<Seen>, bool)>,
     /// How many bytes it holds.
     pub held: usize,
+    /// Whether `register.exclude` covers what the store has of a session, as far as it was asked for.
+    withheld: BTreeMap<SessionKey, bool>,
 }
 
 /// What an earlier round of the drain found out about a session from these files.
@@ -107,6 +110,7 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             newer: BTreeSet::new(),
             read: BTreeMap::new(),
             held: 0,
+            withheld: BTreeMap::new(),
         }
     }
 
@@ -253,7 +257,8 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         }
         // The clock comes first, so that every change after the reading is later than that.
         let read_at = self.machine.now();
-        let Some((bytes, found)) = read_parts(self.machine, session, found, limit)? else {
+        let unpacks = self.places.unpacks;
+        let Some((bytes, found)) = read_parts(self.machine, session, found, limit, unpacks)? else {
             return Ok(Looked::Refused(Refused::TooLarge));
         };
         self.read

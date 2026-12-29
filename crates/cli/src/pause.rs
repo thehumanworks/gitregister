@@ -80,7 +80,7 @@ pub fn resume(machine: &mut impl Machine, program: &str) -> Answer {
             Err(_) => "anything that waited is processed at the next commit or turn of an agent",
         };
         Ok(format!(
-            "Capture is on again, and {waited}. What happened while it was paused was not noted; '{program} import <file>' records a session of that time."
+            "Capture is on again, and {waited}. What happened while it was paused was not noted; '{program} scan' finds the sessions and commits of that time."
         ))
     })
 }

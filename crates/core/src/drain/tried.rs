@@ -102,6 +102,16 @@ impl Tried {
         (after.with_unreached(unreached), set_aside)
     }
 
+    /// The same after something was captured that is news for the commits that wait: none of them counts as decided, so the next
+    /// drain looks at each again. How often an event failed and what nothing reaches stays as it is. None when nothing changes.
+    pub fn with_news(&self) -> Option<Tried> {
+        let decided = BTreeSet::new();
+        (!self.decided.is_empty()).then(|| Tried {
+            decided,
+            ..self.clone()
+        })
+    }
+
     /// The same with these notes about commits that nothing reaches. The file has room for all of them unless it says much else.
     /// Then the oldest events have one first. The drain keeps an event without a note as well, and the next one looks at it.
     pub fn with_unreached(self, unreached: BTreeMap<EventName, Time>) -> Tried {

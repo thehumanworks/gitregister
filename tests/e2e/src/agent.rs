@@ -38,6 +38,9 @@ impl Program {
     }
 }
 
+/// The options with which Git runs no hook: a commit of which the register hears nothing.
+pub const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
+
 /// A shell call that runs: it has a start, and no end yet.
 #[must_use]
 pub struct Call {
@@ -60,6 +63,8 @@ pub struct Agent {
     /// The ID of the sub-agent, and the session that started it.
     sub: Option<(String, String)>,
     count: u32,
+    /// The time that this session takes for now, or none for the time of the clock.
+    clock: Option<u64>,
 }
 
 /// Milliseconds since 1970.
@@ -158,13 +163,48 @@ impl Agent {
             env: sandbox.env.clone(),
             sub: None,
             count: 0,
+            clock: None,
         }
     }
 
     /// A session of Codex. Its thread ID is a UUID of version 7, which states the time, and its file lies in the
     /// directory of that day.
     pub fn codex(sandbox: &Sandbox, cwd: &Path, n: u32) -> Agent {
-        let at = now_ms();
+        Agent::codex_from(sandbox, cwd, n, now_ms())
+    }
+
+    /// A session of `program` that began at `seconds`, for one that is older than the register. Its clock stands there
+    /// until [`Agent::at`] sets it to a later time.
+    pub fn past(sandbox: &Sandbox, program: Program, cwd: &Path, n: u32, seconds: u64) -> Agent {
+        let mut agent = match program {
+            Program::ClaudeCode => Agent::claude(sandbox, cwd, n),
+            Program::Codex => Agent::codex_from(sandbox, cwd, n, seconds * 1000),
+        };
+        agent.at(seconds);
+        agent
+    }
+
+    /// Sets the clock of this session: what it does next happens at `seconds`.
+    pub fn at(&mut self, seconds: u64) {
+        self.clock = Some(seconds * 1000);
+    }
+
+    /// The time for this session in milliseconds.
+    fn now(&self) -> u64 {
+        self.clock.unwrap_or_else(now_ms)
+    }
+
+    /// Sets when the session's file was last changed: by the last entry of a session that is over.
+    pub fn set_modified(&self, seconds: u64) {
+        let time = UNIX_EPOCH + Duration::from_secs(seconds);
+        let file = std::fs::File::options()
+            .append(true)
+            .open(&self.transcript)
+            .expect("the session's file");
+        file.set_modified(time).expect("a time can be set");
+    }
+
+    fn codex_from(sandbox: &Sandbox, cwd: &Path, n: u32, at: u64) -> Agent {
         let native = format!("{:08x}-{:04x}-7a3b-8c1d-{n:012}", at >> 16, at & 0xffff);
         let (year, month, date) = day(at / 1000);
         let time = rfc3339(at)[..19].replace(':', "-");
@@ -179,6 +219,7 @@ impl Agent {
             env: sandbox.env.clone(),
             sub: None,
             count: 0,
+            clock: None,
         };
         agent.line(&format!(
             r#"{{"timestamp":"{0}","type":"session_meta","payload":{{"id":"{native}","timestamp":"{0}","cwd":{1},"originator":"codex_cli_rs","cli_version":"0.160.0","source":"cli"}}}}"#,
@@ -216,6 +257,7 @@ impl Agent {
             env: self.env.clone(),
             sub: Some((id.to_string(), self.native.clone())),
             count: 0,
+            clock: self.clock,
         }
     }
 
@@ -297,7 +339,7 @@ impl Agent {
     }
 
     fn said(&mut self, who: &str, text: &str) {
-        let (now, cwd, id) = (now_ms(), self.cwd.clone(), self.next_id("said"));
+        let (now, cwd, id) = (self.now(), self.cwd.clone(), self.next_id("said"));
         match (self.program, who) {
             (Program::ClaudeCode, "user") => self.claude_line(
                 who,
@@ -337,7 +379,7 @@ impl Agent {
 
     /// Writes `content` to a file of a working tree with the edit tool, so that the file and the transcript agree.
     pub fn edit(&mut self, path: &Path, content: &str) {
-        let (start, id, cwd) = (now_ms(), self.next_id("edit"), self.cwd.clone());
+        let (start, id, cwd) = (self.now(), self.next_id("edit"), self.cwd.clone());
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
         let name = quote(crate::text(path));
         match self.program {
@@ -354,7 +396,7 @@ impl Agent {
                 std::fs::write(path, content).expect("a file can be written");
                 self.claude_line(
                     "user",
-                    now_ms(),
+                    self.now(),
                     &cwd,
                     &format!(
                         r#""message":{{"role":"user","content":[{{"tool_use_id":"{id}","type":"tool_result","content":"File written."}}]}},"toolUseResult":{{"type":"update","filePath":{name}}}"#
@@ -365,7 +407,7 @@ impl Agent {
                 std::fs::write(path, content).expect("a file can be written");
                 self.codex_item(
                     start,
-                    now_ms(),
+                    self.now(),
                     &format!(
                         r#"{{"type":"FileChange","id":"{id}","status":"completed","changes":{{{name}:{{"type":"update","unified_diff":"","move_path":null}}}},"stdout":"Done.","stderr":""}}"#
                     ),
@@ -380,7 +422,7 @@ impl Agent {
             id: self.next_id("call"),
             command: command.to_string(),
             cwd: cwd.to_path_buf(),
-            start: now_ms(),
+            start: self.now(),
         };
         if self.program == Program::ClaudeCode {
             self.claude_line(
@@ -399,7 +441,7 @@ impl Agent {
 
     /// Ends a shell call with what it printed.
     pub fn close_call(&mut self, call: Call, output: &str) {
-        let end = now_ms();
+        let end = self.now();
         match self.program {
             Program::ClaudeCode => self.claude_line(
                 "user",
@@ -429,11 +471,43 @@ impl Agent {
     /// and whose output is what Git printed. Returns the commit's ID.
     #[track_caller]
     pub fn commit(&mut self, repo: &Repo, message: &str) -> String {
-        let call = self.open_call(&repo.dir, &format!("git commit -m '{message}'"));
-        let run = repo.git_as(&self.variables(), &["commit", "-m", message]);
+        self.git(repo, &["commit", "-m", message]);
+        repo.head()
+    }
+
+    /// Runs Git in `repo` with the session's shell tool. Git must succeed.
+    #[track_caller]
+    pub fn git(&mut self, repo: &Repo, args: &[&str]) {
+        self.git_with(repo, &[], args);
+    }
+
+    /// [`Agent::git`] where no hook of Git runs, so that nobody tells the register.
+    #[track_caller]
+    pub fn git_unseen(&mut self, repo: &Repo, args: &[&str]) {
+        self.git_with(repo, &NO_HOOKS, args);
+    }
+
+    #[track_caller]
+    fn git_with(&mut self, repo: &Repo, options: &[&str], args: &[&str]) {
+        let words: Vec<String> = args
+            .iter()
+            .map(|word| match word.contains(' ') {
+                true => format!("'{word}'"),
+                false => word.to_string(),
+            })
+            .collect();
+        let call = self.open_call(&repo.dir, &format!("git {}", words.join(" ")));
+        let mut variables = self.variables();
+        // With a clock of its own, the call takes two seconds and a commit is made in the middle.
+        if let Some(start) = self.clock.map(|clock| clock / 1000) {
+            for name in ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"] {
+                variables.push((name, format!("{} +0000", start + 1)));
+            }
+            self.at(start + 2);
+        }
+        let run = repo.git_as(&variables, &[options, args].concat());
         run.ok();
         self.close_call(call, &run.out());
-        repo.head()
     }
 
     // ---- the hooks ----

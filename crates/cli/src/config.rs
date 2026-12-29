@@ -21,6 +21,8 @@ const MAX_BYTES: &str = "register.maxTranscriptBytes";
 const LITERAL: &str = "register.redact.literal";
 const ENV: &str = "register.redact.env";
 const EXCLUDE: &str = "register.exclude";
+/// Whether a command that a pipeline runs fails on what a person is only told of.
+const STRICT: &str = "register.strict";
 /// Which forge the one host is that is not public. For one remote it is [`forge_of`].
 pub const FORGE: &str = "register.forge";
 
@@ -105,6 +107,24 @@ fn setting_of(key: &str, printed: &[u8]) -> Result<Option<Setting>, ConfigError>
         };
     }
     found
+}
+
+/// What `register.strict` says, as Git reads a boolean. It is asked for by itself, so a wrong value stops only the commands that
+/// go by it, and never a drain or an import.
+pub fn strict(host: &mut impl Host) -> Result<bool, ConfigError> {
+    let args = ["config", "--get", "--type=bool", STRICT];
+    let output = host
+        .git(Repo::Code, &args, b"")
+        .map_err(ConfigError::Host)?;
+    match (output.status, output.stdout.trim_ascii_end()) {
+        (0, b"true") => Ok(true),
+        // 1 is for no such key.
+        (0, b"false") | (1, _) => Ok(false),
+        _ => {
+            let problem = format!("{STRICT} is neither true nor false");
+            Err(ConfigError::unusable(STRICT, problem))
+        }
+    }
 }
 
 /// The values of a key in what Git prints with `--show-scope`, and whether each is of the repository's own configuration. One

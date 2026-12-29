@@ -23,6 +23,7 @@ mod real;
 mod store;
 mod store_io;
 pub mod transport;
+pub mod unpack;
 
 pub use code_commands::{CODE_COMMANDS, CONFIG_READS, HOOK_PROBE, STORE_WRITERS};
 pub use discover::{GitVersion, HookPlace, Layout, OLDEST_GIT, ObjectFormat};

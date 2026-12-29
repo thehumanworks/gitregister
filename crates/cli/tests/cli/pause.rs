@@ -33,8 +33,20 @@ fn nothing_is_recorded_while_it_is_paused() {
     assert_eq!(kinds(), [""; 0]);
     let out = world.ok(&["resume"]);
     assert!(out.starts_with("Capture is on again, "), "{out}");
+    let end = "What happened while it was paused was not noted; 'gitregister scan' finds the sessions and commits of that time.\n";
+    assert!(out.ends_with(end), "{out}");
     assert!(world.ok(&["status"]).contains("capture       on; "));
     assert_eq!(kinds(), ["commit"]);
+}
+
+// REQ-CAPTURE-007: whoever reads the help first learns too how to get the time of the pause back.
+#[test]
+fn the_help_of_resume_names_what_finds_the_time_of_the_pause() {
+    let world = World::new();
+    let help = world.ok(&["help", "resume"]);
+    let words: Vec<&str> = help.split_whitespace().collect();
+    let end = "was not noted; 'gitregister scan' finds the sessions and commits of that time.";
+    assert!(words.join(" ").contains(end), "{help}");
 }
 
 // REQ-PRIV-004: events that wait keep waiting, and without a register there is nothing to pause.

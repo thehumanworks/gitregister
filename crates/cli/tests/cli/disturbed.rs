@@ -572,9 +572,13 @@ impl Host for &mut Disturbed {
         &mut self,
         program: &str,
         args: &[&str],
-        _: &[u8],
-        _: Bounds,
+        stdin: &[u8],
+        bounds: Bounds,
     ) -> Result<Output, HostError> {
+        // A compressed transcript is unpacked by the real program.
+        if program == "zstd" {
+            return self.whole(|host| host.run_within(program, args, stdin, bounds));
+        }
         let forge = self.forge.as_mut();
         let forge = forge.unwrap_or_else(|| panic!("asked a forge with {program}"));
         Ok(forge(args.last().unwrap()))
@@ -657,7 +661,9 @@ impl Host for &mut Disturbed {
         new: &[u8],
         mode: u32,
     ) -> Result<bool, HostError> {
-        assert!(self.installs, "exchanged {path}");
+        // The one file that is made this way and is no hook.
+        let is_since = path.ends_with("/register/state/since");
+        assert!(self.installs || is_since, "exchanged {path}");
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
@@ -669,6 +675,7 @@ impl Host for &mut Disturbed {
                 code: Some(28),
             });
         }
+        self.begin_write(path);
         let mode = self.mode_of(mode);
         self.whole(|host| host.exchange(path, old, new, mode))
     }

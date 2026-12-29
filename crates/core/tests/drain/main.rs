@@ -15,9 +15,11 @@ mod queue;
 mod reflog;
 mod rewrites;
 mod round;
+mod scans;
 mod scenarios;
 mod scope;
 mod sessions;
+mod since;
 #[path = "../support/mod.rs"]
 mod support;
 mod tried;

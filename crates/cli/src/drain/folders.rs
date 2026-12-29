@@ -66,12 +66,30 @@ impl Folders {
 
     /// Whether a file lies below one of them when every link is followed, or would if it was there.
     pub fn have(&mut self, host: &mut impl Host, format: Format, path: &str) -> bool {
+        self.any(host, format, path, |rest| rest.starts_with('/'))
+    }
+
+    /// The same for a directory, which can be one of the folders itself.
+    pub fn have_directory(&mut self, host: &mut impl Host, format: Format, path: &str) -> bool {
+        self.any(host, format, path, |rest| {
+            rest.is_empty() || rest.starts_with('/')
+        })
+    }
+
+    /// Whether what follows a folder in the path that this one leads to is as asked.
+    fn any(
+        &mut self,
+        host: &mut impl Host,
+        format: Format,
+        path: &str,
+        is_asked: impl Fn(&str) -> bool,
+    ) -> bool {
         let real = resolved(host, path);
-        let is_below = |folder: &Folder| {
+        let mut folders = self.of(host, format).iter();
+        folders.any(|folder| {
             let rest = real.strip_prefix(folder.real.trim_end_matches('/'));
-            rest.is_some_and(|rest| rest.starts_with('/'))
-        };
-        self.of(host, format).iter().any(is_below)
+            rest.is_some_and(&is_asked)
+        })
     }
 }
 
@@ -139,6 +157,10 @@ mod tests {
             ("/me/.codex/sessions/2026/01/01/a.jsonl", false),
         ] {
             assert_eq!(folders.have(&mut host, claude, path), is_inside, "{path}");
+            // The folder itself is one of its directories, and no file in it.
+            let is_directory = is_inside || path == "/me/.claude/projects";
+            let found = folders.have_directory(&mut host, claude, path);
+            assert_eq!(found, is_directory, "{path}");
         }
         let codex = "/me/.codex/sessions/2026/01/01/a.jsonl";
         assert!(folders.have(&mut host, Format::CodexJsonl, codex));
