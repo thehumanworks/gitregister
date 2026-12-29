@@ -28,6 +28,7 @@ impl Run<'_> {
         machine: &mut impl Machine,
         session: &SessionKey,
         base: &Base,
+        may: May,
     ) -> Result<bool, Ended> {
         if !purge::selection(session, &base.merged, &base.theirs)
             .records
@@ -45,13 +46,16 @@ impl Run<'_> {
         let kept = refs
             .get(self.remote.as_str())
             .and_then(|one| one.sessions.get(id));
-        if kept != Some(commit) {
-            return Ok(false);
-        }
-        let tree = store.read_session_at(session, commit).map_err(of_store)?;
         let Some(state) = base.merged.session(session) else {
             return Ok(false);
         };
+        if kept != Some(commit) {
+            return match may {
+                May::Look => Ok(false),
+                _ => self.check_scrubbed(machine, base, &state, commit),
+            };
+        }
+        let tree = store.read_session_at(session, commit).map_err(of_store)?;
         Ok(!tree
             .snapshots()
             .iter()
@@ -128,7 +132,7 @@ impl Run<'_> {
                 Own::default(),
             ),
             (None, None) => {
-                return Ok(if self.scrub_over(machine, session, base)? {
+                return Ok(if self.scrub_over(machine, session, base, may)? {
                     Came::Over(Ending::Done, base.commit.clone())
                 } else {
                     Came::Held
