@@ -6,8 +6,8 @@
 \* brings this session. Losing W changes the origin from T to a. These
 \* background edges are fixed as in RealSource. C follows the first event
 \* (X -> Y for W, N -> Y for M). U is unrelated. W or M sorts first, the
-\* other in any later position. A slot stands for
-\* enough pairs to fill one or half a batch, including any padding files.
+\* other in any later position. A slot stands for enough pairs to fill one
+\* or half a batch, including any padding files.
 \* In particular with one slot even the two partners never fit at once
 \* unless held events give up their places. This is not a new file limit.
 \*
@@ -19,6 +19,15 @@
 \* lose a place or interrupt moves. Only one crash and one last failure:
 \* RealSource checks repeated writes, file errors and retry after repair.
 \* We check the bounded design, not Git, byte sizes or the Rust code.
+\*
+\* TLC, one worker, 6,680 generated, 4,286 distinct states, depth 25.
+\* Mutation                                   Violation             Trace states
+\* Leave three attempts on a last failure       TypeOK                          3
+\* Ignore an overflow rebase                    OnlyJointAttempts               2
+\* Rest one file without its chain              OnlyJointAttempts               2
+\* Clear the count on a held event              KeepTheCount                    3
+\* No hold on W and force the third failure     OnlyRealOrigin                  7
+\* Charge waiting files against the limit       EveryBatchDrains        3, back to 1
 
 EXTENDS Naturals, FiniteSets
 Pair == {"W", "M"}
@@ -61,6 +70,8 @@ Look == /\ step = "look" /\ queue # {}
 
 \* 5.1: an idle chain costs no attempt, including when its neighbor has
 \* already failed twice. Other admitted events take their normal turn.
+\* Counted tracks the attempts until the last failure. Its value after
+\* a successful retirement has no effect on later scheduling.
 Active == Batch \ idle
 Plan == /\ step = "plan"
         /\ \E bad \in BOOLEAN :
