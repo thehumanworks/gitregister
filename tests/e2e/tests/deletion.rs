@@ -626,9 +626,18 @@ fn a_dry_run_of_a_deletion_changes_nothing_and_asks_nobody() {
         // The purge does what was announced.
         let announced = look(a, "purge");
         let done = document(a, &["purge", &session.key], 0);
-        for key in ["session", "wasKnown", "here", "sourceFile"] {
+        for key in ["session", "wasKnown", "sourceFile"] {
             assert_eq!(done.at(key), announced.at(key), "{key}");
         }
+        // FORMATS §8. Only an actual removal can report that it finished.
+        assert!(announced.at("here").get("isRemoved").is_none());
+        assert_eq!(done.at("isDryRun"), &Json::Bool(false));
+        assert_eq!(done.at("here.isRemoved"), &Json::Bool(true));
+        let Json::Object(mut here) = done.at("here").clone() else {
+            panic!("expected local removal details");
+        };
+        here.retain(|(key, _)| key != "isRemoved");
+        assert_eq!(&Json::Object(here), announced.at("here"));
         let urls = |document: &Json| about(document, "origin").at("urls").clone();
         assert_eq!(urls(&done), urls(&announced));
     });
