@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::sandbox::LocalTransport;
+
 use crate::json::quote;
 use crate::transport::{LEDGER, script, url};
 use crate::{
@@ -602,6 +604,7 @@ command="git ${*#git-}"
             as_a_server(&sandbox.env)
         ),
     );
+    sandbox.env.installed(LocalTransport::Ssh);
 }
 
 /// The ssh URL of a repository on this machine, for the stand-in.
@@ -635,6 +638,7 @@ while [ $n -lt 50 ] && read -r line; do
             as_a_server(&sandbox.env)
         ),
     );
+    sandbox.env.installed(LocalTransport::Login);
 }
 
 /// Sets a credential helper in the configuration of `repo` alone. It knows the login and adds a line to the file that is

@@ -158,6 +158,41 @@ fn nothing_of_the_callers_git_reaches_a_repository() {
     assert_eq!(repo.head(), again.head());
 }
 
+#[cfg(unix)]
+#[test]
+fn only_the_installed_local_transport_is_available_in_its_fixture() {
+    use e2e::scene::{login_transport, ssh_stand_in};
+    use std::os::unix::fs::PermissionsExt;
+
+    let allowed = |env: &e2e::Env| {
+        env.command("git", &env.home())
+            .get_envs()
+            .find(|(key, _)| *key == "GIT_ALLOW_PROTOCOL")
+            .and_then(|(_, value)| value)
+            .unwrap()
+            .to_owned()
+    };
+    let ssh = Sandbox::new();
+    let login = Sandbox::new();
+    let other = Sandbox::new();
+    let env = ssh.env.clone();
+    assert_eq!(allowed(&env), "file");
+    ssh_stand_in(&ssh);
+    login_transport(&login);
+    assert_eq!(allowed(&env), "file:ssh");
+    assert_eq!(allowed(&login.env), "file:login");
+    let helper = env.bin().join("ssh");
+    std::fs::copy(&helper, other.env.bin().join("ssh")).unwrap();
+    assert_eq!(allowed(&other.env), "file");
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(allowed(&env), "file");
+    std::fs::remove_file(&helper).unwrap();
+    std::os::unix::fs::symlink(other.env.bin().join("ssh"), &helper).unwrap();
+    assert_eq!(allowed(&env), "file");
+    std::fs::remove_file(login.env.bin().join("git-remote-login")).unwrap();
+    assert_eq!(allowed(&login.env), "file");
+}
+
 // Remotes of the tests have the names of real hosts, because the forge is told by its name. Whatever a test or a helper
 // runs there, nothing is asked. The hosts of this test do not exist, so it asks nobody without the guard either.
 #[test]

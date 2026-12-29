@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use crate::repo::FIRST_COMMIT;
 use crate::{Format, Repo, Run, Started};
@@ -31,9 +32,39 @@ pub fn ceiling() -> (&'static str, PathBuf) {
 #[derive(Clone, Debug)]
 pub struct Env {
     root: PathBuf,
+    transport: Arc<OnceLock<LocalTransport>>,
+}
+
+/// Only transport fixtures that install their own server may use these protocols.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LocalTransport {
+    Ssh,
+    Login,
 }
 
 impl Env {
+    /// The scene may already have cloned this environment into several repositories.
+    pub(crate) fn installed(&self, transport: LocalTransport) {
+        assert_eq!(*self.transport.get_or_init(|| transport), transport);
+    }
+
+    fn protocols(&self) -> &'static str {
+        let (helper, protocols) = match self.transport.get() {
+            Some(LocalTransport::Ssh) => ("ssh", "file:ssh"),
+            Some(LocalTransport::Login) => ("git-remote-login", "file:login"),
+            None => return "file",
+        };
+        // Never fall through to the caller's program if the fixture is missing.
+        #[cfg(unix)]
+        if let Ok(file) = self.bin().join(helper).symlink_metadata() {
+            use std::os::unix::fs::PermissionsExt;
+            if file.is_file() && file.permissions().mode() & 0o100 != 0 {
+                return protocols;
+            }
+        }
+        "file"
+    }
+
     /// `program` in `dir` with an environment that holds only what is set here.
     pub fn command(&self, program: impl AsRef<std::ffi::OsStr>, dir: &Path) -> Command {
         let mut command = Command::new(program);
@@ -49,9 +80,8 @@ impl Env {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.root.join("global.config"))
             .env("GIT_CONFIG_SYSTEM", self.root.join("system.config"))
-            // Remotes of the tests have the names of real hosts. Git refuses every other way to a remote before it looks for
-            // the host, whatever a command or the configuration of a repository says.
-            .env("GIT_ALLOW_PROTOCOL", "file");
+            // Ordinary tests, including ones with real forge names, can use only local files.
+            .env("GIT_ALLOW_PROTOCOL", self.protocols());
         command
     }
 
@@ -173,7 +203,12 @@ impl Sandbox {
         for file in ["global.config", "system.config"] {
             std::fs::File::create_new(root.join(file)).expect("a private Git configuration");
         }
-        Sandbox { env: Env { root } }
+        Sandbox {
+            env: Env {
+                root,
+                transport: Arc::default(),
+            },
+        }
     }
 
     /// A path in the sandbox.
