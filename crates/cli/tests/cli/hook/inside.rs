@@ -354,6 +354,7 @@ fn the_drain_works_on_the_repository_of_the_hook() {
             without_locks: false,
             meanwhile: None,
             before_write: None,
+            before_call: None,
             instead: Vec::new(),
             buffers: Vec::new(),
             most_messages: usize::MAX,
