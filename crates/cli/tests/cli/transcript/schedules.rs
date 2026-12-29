@@ -527,3 +527,58 @@ fn a_fetch_without_locks_says_that_unreachable_objects_stay() {
         assert!(left > 0);
     }
 }
+
+// REQ-SYNC-007. Reader one has just seen the old state. It stays reachable under the clone's
+// own ref. Another reader sees the new state and actually fetches and publishes it. The first
+// reader must take a new look even though it could keep the old state without fetching anything.
+// model: OnDemand.NoReaderIsUndone
+#[test]
+fn a_reader_that_finishes_late_does_not_undo_a_second_reader() {
+    use crate::{disturbed::Disturbed, run_on};
+    for program in gits() {
+        let served = Served::new(program);
+        served.remote.has(Some(OLD), &[Add::Entry]);
+        served.fetches();
+        Start::Own.makes(&served);
+        let before = served.saves("before-either-reader");
+        for without_locks in [false, true] {
+            for also_kept in [false, true] {
+                served.restores(&before);
+                served.remote.has(Some(OLD), &[Add::Entry]);
+                if also_kept {
+                    Start::Kept.makes(&served);
+                }
+                assert_eq!(served.kept(), also_kept.then_some(OLD));
+                let mut first = served.two.machine(&served.two.b);
+                first.without_locks = without_locks;
+                let remote = served.remote.clone();
+                let code = served.two.b.code.clone();
+                let mut moved = false;
+                first.after_look = Some(Box::new(move || {
+                    if !moved {
+                        moved = true;
+                        remote.has(Some(NEW), &[Add::Entry]);
+                        let mut second = Disturbed::new(&code);
+                        second.without_locks = without_locks;
+                        let ran = run_on(&FETCH, &mut second);
+                        assert_eq!(ran.status, 0, "second reader: {ran:?}");
+                    }
+                }));
+                let ran = run_on(&FETCH, &mut first);
+                assert_eq!(served.kept(), Some(NEW), "first reader: {ran:?}");
+                assert_eq!(ran.status, 0, "first reader: {ran:?}");
+                assert_eq!(
+                    first
+                        .git
+                        .iter()
+                        .filter(|git| git.contains("ls-remote"))
+                        .count(),
+                    2,
+                    "{:#?}",
+                    first.git
+                );
+                assert!(!first.git.iter().any(|git| git.contains(" fetch ")));
+            }
+        }
+    }
+}

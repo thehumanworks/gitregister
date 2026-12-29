@@ -20,6 +20,9 @@ pub struct Barred {
     /// How many of its records a newer version wrote. This version cannot know whom such a record is about, so what it names
     /// is not looked at. They are counted only while there is a session of which nothing may be sent: it can be that one.
     pub unknown: usize,
+    /// Which sessions those records could concern. The name is from a readable record here,
+    /// or the ID from a private setting when no record here names the session.
+    pub possible: Vec<String>,
 }
 
 impl Barred {
@@ -42,16 +45,32 @@ pub fn barred(lost: &Ledger, local: &Ledger, states: &States) -> Barred {
         }
     }
     let is_held = |session: &SessionKey| sharings.of(session).is_held();
-    // The user can have set it for a session that the ledger has nothing of.
-    let has_held = states.values().any(|state| *state == State::Never)
-        || local.sessions().iter().any(|one| is_held(one.session()));
+    let mut possible = BTreeMap::new();
+    if unknown > 0 {
+        // A private setting can be all that is known about a session. Never infer a name
+        // from a newer record. The local ledger gives names to the IDs it does know.
+        for (id, state) in states {
+            if *state == State::Never {
+                possible.insert(id.clone(), id.as_str().to_string());
+            }
+        }
+        for local in local.sessions() {
+            let one = local.session();
+            if is_held(one) {
+                possible.insert(one.id().clone(), one.as_str().to_string());
+            }
+        }
+    }
+    let mut possible: Vec<_> = possible.into_values().collect();
+    possible.sort();
     Barred {
         sessions: sessions
             .into_iter()
             .filter(|one| is_held(one))
             .cloned()
             .collect(),
-        unknown: if has_held { unknown } else { 0 },
+        unknown: if possible.is_empty() { 0 } else { unknown },
+        possible,
     }
 }
 

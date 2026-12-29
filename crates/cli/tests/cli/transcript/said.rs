@@ -297,3 +297,36 @@ fn a_name_that_the_remote_chose_is_in_no_message() {
         assert!(refs_of(&two.b, SESSION).is_empty());
     }
 }
+
+// REQ-SYNC-007, REQ-NFR-009. A diagnostic about one failing remote must not be
+// mistaken for a failure of another. The words of both stay out of the document.
+#[test]
+fn git_names_each_remote_whose_words_it_passes_on() {
+    let two = plain();
+    let code = &two.b.code;
+    git(
+        code,
+        &["remote", "set-url", "origin", "file:///nowhere/from-first"],
+    );
+    git(
+        code,
+        &["remote", "add", "zulu", "file:///nowhere/from-second"],
+    );
+    git(code, &["config", "register.zulu.fetch", "true"]);
+    let (lines, error) = told(&two);
+    for (name, word) in [("origin", "from-first"), ("zulu", "from-second")] {
+        let named = format!("  Git: {name}: ");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with(&named) && line.contains(word)),
+            "{lines:?}"
+        );
+        assert!(!error.contains(word));
+    }
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.starts_with("  Git: origin: ") || line.starts_with("  Git: zulu: "))
+    );
+}

@@ -83,13 +83,14 @@ pub(super) fn fetch(
 fn finish(
     machine: &mut impl Machine,
     layout: &Layout,
-    told: Told,
+    mut told: Told,
     answer: Result<Answer, String>,
     program: &str,
 ) -> Result<Answer, String> {
     // Nothing more is said of a register that went meanwhile.
     still_there(machine, program)?;
     let mut answer = answer.unwrap_or_else(Answer::failed);
+    answer.git = told.git_lines();
     // What the command could not do beside that. It is said whatever came of the transcript, and the command did not end well.
     let mut undone: Vec<String> = answer.problem.take().into_iter().chain(told.left).collect();
     if told.has_tombstones {
@@ -104,7 +105,6 @@ fn finish(
         answer.problem = Some(undone.join(" "));
     }
     answer.notes = [told.said, told.notes, answer.notes].concat();
-    answer.git = told.git;
     Ok(answer)
 }
 

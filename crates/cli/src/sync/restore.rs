@@ -391,8 +391,9 @@ impl Run<'_> {
         }
         if barred.unknown > 0 {
             problem += &format!(
-                " It has {} of a newer format, which can be about a session that is not shared: a newer gitregister can tell.",
-                things(barred.unknown as u64, "record")
+                " It has {} of a newer format. Only a newer gitregister can tell whether they concern any of these sessions that are not shared here: {}.",
+                things(barred.unknown as u64, "record"),
+                barred.possible.join(", ")
             );
         }
         format!(

@@ -270,9 +270,21 @@ fn a_record_that_cannot_be_read_waits_while_a_session_is_not_shared() {
     two.sync(&two.a, &[], 0);
     mirror(&two);
     did_elsewhere_too(&two.a, "codex:1");
-    is_refused_for(&two, &two.a, &[], &["1 record", "newer gitregister"]);
+    is_refused_for(
+        &two,
+        &two.a,
+        &[],
+        &["1 record", "newer gitregister", "codex:1"],
+    );
+    for key in ["codex:2", "codex:3"] {
+        two.a.did(key, "kept here", 1, "HEAD");
+        two.a.ok(&["private", key]);
+    }
+    is_refused_for(&two, &two.a, &[], &["codex:1", "codex:2", "codex:3"]);
     assert!(two.refs().is_empty());
-    two.a.ok(&["allow", "codex:1"]);
+    for key in ["codex:1", "codex:2", "codex:3"] {
+        two.a.ok(&["allow", key]);
+    }
     let mut machine = two.machine(&two.a);
     two.sync_on(&mut machine, &["--restore"], 0);
     // The plain run after it names that commit as the one that it expects.

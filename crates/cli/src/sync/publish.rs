@@ -134,7 +134,7 @@ impl Run<'_> {
         Stop::for_now(
             Outcome::Incomplete,
             format!(
-                "others changed it at each of {TRIES} tries, so not everything was sent. Run '{} sync {}' again.",
+                "the ledger of this clone, a sharing setting or the remote changed at each of {TRIES} tries, so not everything was sent. Run '{} sync {}' again.",
                 self.asked.program,
                 self.remote.as_str()
             ),

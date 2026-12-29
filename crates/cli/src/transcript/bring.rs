@@ -109,7 +109,7 @@ impl Bringing<'_> {
         };
         let steps = match Steps::begin(machine, self.layout, self.remote, &asked) {
             Ok(steps) => steps,
-            Err(stop) => return Ok(Reply::Failed(told.failed(of_stop(stop)))),
+            Err(stop) => return Ok(Reply::Failed(told.failed(self.remote, of_stop(stop)))),
         };
         let Some(name) = RemoteRef::session(self.session.id()) else {
             return Ok(Reply::NoRef);
@@ -122,7 +122,7 @@ impl Bringing<'_> {
             told.ended(self.remote, left, self.program);
             let first = match looked {
                 Ok(looked) => looked,
-                Err(stop) => return Ok(Reply::Failed(told.failed(of_stop(stop)))),
+                Err(stop) => return Ok(Reply::Failed(told.failed(self.remote, of_stop(stop)))),
             };
             let lock = take_lock(machine, self.layout, self.program)?;
             let holding = Holding {
@@ -141,7 +141,9 @@ impl Bringing<'_> {
                 Held::Moved => {}
                 Held::NotDescribed(look, why) => undescribed = Some((look, why)),
                 Held::Refused(why) => return Ok(Reply::Refused(why)),
-                Held::Failed(failure) => return Ok(Reply::Failed(told.failed(failure))),
+                Held::Failed(failure) => {
+                    return Ok(Reply::Failed(told.failed(self.remote, failure)));
+                }
             }
         }
         Ok(Reply::Failed(format!(

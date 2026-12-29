@@ -101,7 +101,7 @@ impl Run<'_> {
         if !sessions.is_empty() {
             let head = open(machine, self.layout).ledger_head().map_err(of_store)?;
             let purged = self.purged_since(machine, known, head.as_ref(), sessions);
-            if !purged.map_err(Ended::here)?.is_empty() || known!=head.as_ref() {
+            if !purged.map_err(Ended::here)?.is_empty() || known != head.as_ref() {
                 return Err(Ended::Moved);
             }
         }
@@ -126,6 +126,23 @@ impl Run<'_> {
         done: &mut Synced,
     ) -> Result<T, Ended> {
         let stands_on = done.stands_on.take();
+        // Between checking a draft and pushing it a removal can take its last copy. That can
+        // give no answer from Git at all. Say what changed here, without assuming anything
+        // about the remote or repeating a push whose result is unknown.
+        if matches!(ended, Err(Ended::Stop(Published::Unreachable, _)))
+            && let Some(base) = &stands_on
+            && !base.made.is_empty()
+            && open(machine, self.layout)
+                .still_here(&base.made)
+                .is_ok_and(|here| here != base.made)
+        {
+            let problem = format!(
+                "the store changed during the push. A commit made for it is gone from this clone. Run '{} sync {}' again.",
+                self.asked.program,
+                self.remote.as_str()
+            );
+            return Err(Ended::here(Stop::for_now(Outcome::Incomplete, problem)));
+        }
         let is_here = matches!(
             &ended,
             Err(Ended::Stop(Published::NotTried, stop)) if stop.outcome != Outcome::Busy
@@ -319,6 +336,21 @@ impl Run<'_> {
         let why = ends.last.no_answer.unwrap_or(NoAnswer::Other);
         let words = ends.last.words;
         let stop = self.of_transport(TransportError::Unreachable { why, words });
+        // A failure to sign the push certificate precedes sending changes. Only advice
+        // depends on Git's words, including for an URL for which those words are hidden.
+        if !stop.is_held
+            && stop.words.as_ref().is_some_and(|text| {
+                text.lines()
+                    .any(|line| line == "fatal: failed to sign the push certificate")
+            })
+        {
+            let problem = format!(
+                "Git did not start the push because it could not sign the push certificate. Check your signing key, then run '{} sync {}' again.",
+                self.asked.program,
+                self.remote.as_str()
+            );
+            return Ended::Stop(Published::Unreachable, Stop { problem, ..stop });
+        }
         let problem = format!(
             "a push got no answer, so what it was to bring may not be there. {} Then run '{} sync {}' again.",
             stop.problem,
@@ -424,7 +456,8 @@ impl Run<'_> {
             let kept = kept.get(self.remote.as_str());
             let head = store.ledger_head().map_err(of_store)?;
             let purged = self.purged_since(machine, known, head.as_ref(), &with_content)?;
-            let scrubbed=self.scrubbed_since(machine,known,head.as_ref(),&with_content,sent)?;
+            let scrubbed =
+                self.scrubbed_since(machine, known, head.as_ref(), &with_content, sent)?;
             let mut late = Vec::new();
             let mut notes = Vec::new();
             for (id, session) in &purged {
@@ -437,7 +470,10 @@ impl Run<'_> {
                 }
             }
             let mut plan = StorePlan::records(head, at, Word::Records, []);
-            for (session, new) in now.iter().filter(|(id, _)| !purged.contains_key(*id) && !scrubbed.contains(*id)) {
+            for (session, new) in now
+                .iter()
+                .filter(|(id, _)| !purged.contains_key(*id) && !scrubbed.contains(*id))
+            {
                 let old = kept.and_then(|kept| kept.sessions.get(session));
                 if old == new.as_ref() {
                     continue;

@@ -363,3 +363,20 @@ fn there_is_nothing_to_do_for_a_session_that_is_not_visited() {
         })
     });
 }
+
+// REQ-SYNC-003, REQ-NFR-008. With no local content to replace an invalid remote
+// tree, the person needs both facts, also when there is nothing to remove.
+#[test]
+fn a_missing_snapshot_does_not_hide_an_invalid_remote_tree() {
+    World::new()
+        .both([&link('a', ROOT), &entry(ROOT, 1)])
+        .tree(ROOT, Tree::Invalid)
+        .answer('a', Published)
+        .gives(Expected {
+            held: vec![
+                (What::Snapshot(ROOT, 1), Why::NoContentHere),
+                (What::Ref(ROOT), Why::InvalidTree),
+            ],
+            ..Expected::default()
+        });
+}

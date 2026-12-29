@@ -327,6 +327,7 @@ impl Found {
         }
         let here = input.here.get(session.id());
         let mut candidates: BTreeMap<&SnapshotId, &SessionEntry> = BTreeMap::new();
+        let mut missing_here = false;
         for id in missing {
             let is_here = here.is_some_and(|here| here.contains(id));
             let why = match state.entries(id) {
@@ -335,7 +336,10 @@ impl Found {
                     candidates.insert(id, entry);
                     continue;
                 }
-                [_] => Why::NoContentHere,
+                [_] => {
+                    missing_here = true;
+                    Why::NoContentHere
+                }
                 _ => Why::Conflict,
             };
             self.hold(Item::Snapshot(session.clone(), id.clone()), why);
@@ -356,6 +360,11 @@ impl Found {
                 bytes: entry.body().transcript().bytes(),
                 redactions: entry.body().stats().redactions(),
             });
+        }
+        // There can be no replacement and no old snapshot to remove. The fault in the
+        // remote tree still matters, independently of what the local store lacks.
+        if missing_here && !is_sent && tree == Some(&Tree::Invalid) {
+            self.hold(Item::Ref(session.clone()), Why::InvalidTree);
         }
         is_sent
     }
