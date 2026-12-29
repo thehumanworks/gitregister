@@ -184,6 +184,30 @@ fn a_state_that_cannot_be_written_hides_no_other_failure() {
     }
 }
 
+// REQ-CAPTURE-008, REQ-LINK-008 (D104, M7-5 item 128): a later round of the same turn gets a markerless commit.
+// Neither the state nor the transcript became usable in between. Its only evidence is still the session event.
+// model: Drain.NoEventLeavesUnfolded (Unwritten)
+#[test]
+fn an_unwritten_session_that_could_not_be_read_still_counts_for_a_later_commit() {
+    let mut world = a_session();
+    world.unreadable.insert(transcript_of(ONE));
+    world.fail_states(&[ONE], true);
+    let first = world.round(Carried::default());
+    assert!(world.has_event(1) && world.state(&key(ONE)).is_none());
+    assert_eq!(world.tries(&name(1)), 0);
+    world.made(&id(), 101, &["src/a.rs"]);
+    world.add(5, Body::Commit(commit(101, &id(), &[])));
+    world.round(first.carried);
+    assert!(world.has_event(1) && world.has_event(5));
+    assert!(world.links().is_empty());
+    assert_eq!(world.tries(&name(1)), 0);
+    world.fail_states(&[ONE], false);
+    world.unreadable.clear();
+    world.drain();
+    assert!(world.queue.is_empty());
+    assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+}
+
 // REQ-CAPTURE-008 (DECISIONS D104): the log has one line for the session in a drain, however many rounds and turns that has and
 // however many events of the session come meanwhile. The next drain says it again.
 #[test]

@@ -465,8 +465,8 @@ impl Queue {
         if self.has_unnamed || has_sessions || !batch.damaged.is_empty() || batch.more {
             return true;
         }
-        // Without an event of a session a commit that waits has no other news. One that nothing reached is looked at
-        // when its time is over, or beside a new event.
+        // This cheap look does not ask which sessions are open. Assume each decided commit still waits for one.
+        // News or the end of its day takes the lock. The round then has the session states to ask (D88).
         let is_due = |queued: &&Queued<Commit>| {
             // Those that it names, and of the others with news those that can have made it. The other worktrees are not known here,
             // and a round that comes for nothing does no harm.
