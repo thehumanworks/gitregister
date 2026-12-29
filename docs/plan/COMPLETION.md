@@ -16,7 +16,7 @@ release. The [product requirements](../spec/PRODUCT.md) and
 | [x] | M2, local product and repair. Recover a cut capture, keep the only copy through maintenance | [M2-9](reports/M2-9-store-beside-git.md) `19f424f`, [M2-10](reports/M2-10-session-refs-first.md) `932573c`, [doctor and repair](reports/M7-5g-doctor-repair.md) `dec2f34`. See D90, D96, D101 and D102. |
 | [x] | M3, CAPTURE, LINK, INST, LINEAGE. Hooks, scan and drain termination | Existing `2ca5b33` and `e697efc`, scan `4c6f1b4` and `5b46a8f`. [Real session history](../research/agent-hooks.md) is prior evidence for Claude Code and Codex. |
 | [x] | M3-21 through M3-25, queue order, durable news, crashes, packing and silent growth | `d8a49c0`, `4a43c21`, `82f86f5`, `74a9c5a`, `be38001`, `98cf851` and `d41f80e`. [Drain models](../../verification/models/drain/), [D104–D109](../spec/DECISIONS.md), [inference tests](reports/M7-5-106-107.md). [Real sources across turns](reports/M3-25-real-source.md) and [models](reports/MODEL-real-source.md), `90a8cae`, `2d1ddc2` and `3089180`. |
-| [x] | M4, SYNC, PRIV, LEDGER. Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2` and [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6`. |
+| [x] | M4, SYNC, PRIV, LEDGER. Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2`, [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6` and [reader cleanup](reviews/integration-2026-12-29.md) `f7673f2`. |
 | [x] | M5, QUERY, LINEAGE, FORGE. Reading, attribution, export, policy and collaboration | [History](../user/reading-history.md), `0266c92`, `5ec41d6`, `83137c0`, M5-8 and M5-10a on main. [Check](reports/M5-5-check.md) and [acceptance](../../tests/e2e/tests/check.rs) `f76bbcd`. [CI templates](reports/M5-10b-forge-ci.md) `a88d49b`. |
 | [x] | M6, SERVE and additional agent | [Local viewer tests](../../tests/e2e/tests/viewer.rs), [agent setup](../user/agents.md), Antigravity grouped dispatch `6d67bf7` and [import after source removal](../../tests/e2e/tests/capture.rs) `a4d2e3c`. There is no live Antigravity run. |
 | [x] | M7-2, M7-3, M7-6, INST and TOOL. Manual pages, user guides, version and offline install paths | `aeb7961`, [install guide](../user/getting-started.md), [changelog](../../CHANGELOG.md), [release decisions](reports/M7-6-release.md). |
@@ -35,6 +35,13 @@ already-landed portions of the pause branches were left alone. The two
 parked acceptance patches now have live counterparts in the check and
 deletion suites. No other branch was changed.
 
+The commit IDs in these notes identify the original local sequence. Git
+transport lost authentication. The GitHub connection saved 108 commits
+through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
+identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
+`598248f`, has the tree of `f7673f2`. The pull request targets GitHub
+`main`. No GitLab branch was pushed.
+
 ## Verification and release boundaries
 
 - [x] The 93 due IDs are traceable with `scripts/qa/req-trace.sh --required docs/plan/required.txt`.
@@ -45,19 +52,28 @@ deletion suites. No other branch was changed.
   two definitions. No hosted pipeline was started.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `3089180`.
+  format checks and `nixfmt --check flake.nix` passed on `d060bfb`.
+- [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
+  passed at `216aeef`, before the reader cleanup in `f7673f2`.
 - [x] [D109](reports/MODEL-real-source.md) checked 378 and 4,286 distinct
   states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
   lists 14 focused core checks and two CLI checks. They use a focused
   harness and do not replace the workspace run.
 - [ ] Integrated build, checks, suites and install.
-- [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `dd33fbf`
+- [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `3089180`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
   preview, purge and all three `git fsck` checks passed. This run predates
-  the additional M3-25 rewrite fixes.
+  the fixes for the first review.
+- [x] [First independent review](reviews/integration-2026-12-29.md).
+  All three findings have changes in the tree. Seven new regressions
+  reproduced the faults on the earlier product.
+- [ ] Verification of the fixes and the second independent pass.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
-- [ ] Independent review and disposition of any findings.
+  In the first full run 36 of the 47 small model configurations exceeded
+  the 180-second limit. The catalogue has since grown. Strict Nix
+  sandboxing could not start on this host. [Linux checks](reports/M7-4-linux.md)
+  distinguish evaluation from a build in the sandbox.
 - [ ] External checks. The [compatibility table](../user/compatibility.md)
   separates local evidence from host trials. This environment has no
   authenticated GitLab scratch project, fresh macOS run or approved live

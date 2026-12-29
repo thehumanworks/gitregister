@@ -1734,6 +1734,55 @@ fn a_rebase_that_left_a_commit_unchanged_stays_with_its_amendment() {
     }
 }
 
+// REQ-LINEAGE-001, REQ-CAPTURE-008 (D109). A rebase reported after the amend
+// failed still has to wait for it. Another amend of the same input can finish.
+// model: RealSource.AmendHasWitness, Drain.OnlyFailuresCount
+#[test]
+fn a_late_rebase_waits_for_an_amend_that_already_failed() {
+    let mut w = world(&["T one agent"], "UN");
+    w.add(1, rewrite(110, AMEND, &[('T', 'U')]));
+    stands(&mut w, 'U', Standing::Failed(Fault::Git));
+    let first = w.round(Carried::default());
+    assert_eq!(w.tries(&name(1)), 1);
+
+    stands(&mut w, 'U', Standing::Here);
+    w.add(2, rewrite(100, REBASE, &[('T', 'T')]));
+    w.add(3, rewrite(120, AMEND, &[('T', 'N')]));
+    let next = w.round(first.carried);
+    assert!(w.has_event(1) && w.has_event(2) && !w.has_event(3));
+    assert!(next.carried.is_waiting(&name(2)));
+    assert_eq!((w.tries(&name(1)), w.tries(&name(2))), (1, 0));
+    assert!(links(&w, 'U').is_empty());
+    assert_eq!(links(&w, 'N'), ["one rewritten T"]);
+
+    w.drain();
+    assert_eq!(links(&w, 'U'), ["one rewritten T"]);
+    assert!(w.queue.is_empty() && w.failed.is_empty());
+}
+
+// REQ-LINEAGE-001 (D109). An amend passed its links through a missing commit.
+// As soon as the next amend takes them, the rebase that named the input can
+// leave with both amends, even if it arrived a round after the first.
+// model: RealSource.EveryAmendDecided
+#[test]
+fn the_rebase_leaves_with_an_amend_that_passed_its_links_on() {
+    for late in [false, true] {
+        let mut w = world(&["T one agent"], "N");
+        w.add(1, rewrite(190, AMEND, &[('T', 'U')]));
+        let mut carried = Carried::default();
+        if late {
+            carried = w.round(carried).carried;
+            assert!(w.has_event(1));
+        }
+        w.add(2, rewrite(180, REBASE, &[('T', 'T')]));
+        w.add(3, rewrite(191, AMEND, &[('U', 'N')]));
+        let last = w.round(carried);
+        assert_eq!(links(&w, 'N'), ["one rewritten U"]);
+        assert_eq!(last.settled.len(), 3, "late={late}");
+        assert!(w.queue.is_empty() && w.failed.is_empty());
+    }
+}
+
 // REQ-CAPTURE-008, REQ-LINEAGE-001 (§5.1 and §5.4). The evidence must be there
 // when a completed repair returns the failed chain. The witness itself never failed.
 // model: RealSource.EveryAmendDecided
