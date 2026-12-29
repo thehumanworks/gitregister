@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{About, Captured, Fate, Found, LookAt, Round, States, Unlisted};
 use crate::drain::commits::{CANDIDATE_FOR, MAX_CANDIDATES};
 use crate::drain::{Family, Kind, Operation, Parsed, SessionFacts, SessionState};
-use crate::event::{AbsolutePath, Phase};
+use crate::event::{AbsolutePath, EventName, Phase};
 use crate::ids::{SessionId, SessionKey};
 use crate::link::Place;
 
@@ -16,6 +16,12 @@ pub struct Begun {
 }
 
 impl Begun {
+    /// Only a reason to reconsider these waiting commits. The ordinary rules still choose all sessions and links.
+    pub fn changed_files(mut self, events: BTreeSet<EventName>) -> Self {
+        self.round.changed_files = events;
+        self
+    }
+
     /// The state files that the shell reads.
     pub fn states(&self) -> States {
         let batch = &self.round.batch;

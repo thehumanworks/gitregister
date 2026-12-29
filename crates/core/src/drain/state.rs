@@ -69,6 +69,11 @@ pub(super) trait State: Sized {
     /// The most bytes of the file.
     const MAX_BYTES: usize;
 
+    /// The earliest version that can represent this state.
+    fn version(&self) -> u64 {
+        1
+    }
+
     /// The keys and their values, without `t` and `v`.
     fn fields(&self) -> Vec<(&'static str, Value)>;
 
@@ -85,7 +90,7 @@ fn limits<S: State>() -> Limits {
 
 /// The bytes of the file, or none when they would be more than it may have.
 pub(super) fn encode<S: State>(state: &S) -> Option<Vec<u8>> {
-    let envelope = [("t", text(S::TYPE)), ("v", Value::Int(1))];
+    let envelope = [("t", text(S::TYPE)), ("v", Value::Int(state.version()))];
     let value = object(envelope.into_iter().chain(state.fields()));
     canonical::encode_with(&value, limits::<S>()).ok()
 }
@@ -104,11 +109,12 @@ pub(super) fn parse<S: State>(bytes: &[u8]) -> Result<Parsed<S>, StateError> {
     }
 }
 
-/// Whether a value is of this type and of version 1, or one that this version does not know.
+/// Whether a value is of this type and of a known version, or one that this version does not know.
 pub(crate) fn envelope(value: &Value, is: &str) -> Result<Parsed<()>, StateError> {
     let t = field(value, "t", |t| t.as_str().filter(|t| is_local_type(t)))?;
     let v = field(value, "v", |v| v.as_u64().filter(|v| *v > 0))?;
-    if v > 1 || !TYPES.contains(&t) {
+    let watches = v == 2 && t == "tried" && is == t;
+    if (v > 1 && !watches) || !TYPES.contains(&t) {
         return Ok(Parsed::Newer);
     }
     if t != is {

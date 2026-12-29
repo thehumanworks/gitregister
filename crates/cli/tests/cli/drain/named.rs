@@ -342,3 +342,104 @@ fn a_named_session_outside_the_folders_is_not_read() {
     assert_eq!((machine.git.len(), machine.locked), (0, 0));
     assert_eq!(fixture.logged(), [line]);
 }
+
+// REQ-CAPTURE-009, REQ-LINK-008, REQ-NFR-004. A shorter file can still be the latest news,
+// even though it did not replace the capture. A change of filesystem retains the ordinary marker.
+// model: Watching.NoRepeat, Watching.NoLostMarker, Watching.OnlyConsidered
+#[test]
+fn a_decision_remembers_even_an_empty_file() {
+    for with_locks in [true, false] {
+        let fixture = Fixture::with_store("sha1");
+        let commit = fixture.commit(11, &["x"]);
+        let text = fixture.told(CODEX, &commit);
+        let session = codex(CODEX_ID);
+        let place = format!("c/2026/11/03/rollout-2026-11-03T08-00-00-{CODEX_ID}.jsonl");
+        let transcript = fixture.place(&place, beginning(&text));
+        let markers = [("codex", Some(CODEX_ID))];
+        fixture.queue(1, made(&fixture.code, 11, &commit, &markers));
+        fixture.drain_with(&mut at(&fixture, 12));
+        assert_eq!(fixture.queued(), [name(1)]);
+        let first = fixture.tried();
+        assert!(first.contains(session.id().as_str()), "{first}");
+        assert!(!first.contains(CODEX_ID) && !first.contains("rollout"));
+        fixture.place(&place, "");
+        let mut machine = at(&fixture, 13);
+        fixture.drain_with(&mut machine);
+        assert_eq!(machine.reads_of(&transcript), 1);
+        assert_eq!(fixture.queued(), [name(1)]);
+        let empty = fixture.tried();
+        assert_ne!(empty, first);
+        for second in [14, 15, 16, 17] {
+            let mut machine = at(&fixture, second);
+            fixture.drain_with(&mut machine);
+            assert_eq!(
+                (
+                    machine.git.len(),
+                    machine.locked,
+                    machine.reads_of(&transcript)
+                ),
+                (0, 0, 0)
+            );
+            assert_eq!(fixture.tried(), empty);
+        }
+        fixture.place(&place, &text);
+        let mut machine = at(&fixture, 100);
+        machine.without_locks = !with_locks;
+        fixture.drain_with(&mut machine);
+        assert_eq!(machine.reads_of(&transcript), 1);
+        assert!(fixture.queued().is_empty(), "{with_locks}");
+        assert!(!fixture.tried().contains("\"watch\""));
+        assert_eq!(fixture.stored(&session), [text]);
+    }
+}
+
+// REQ-LINK-005, REQ-CAPTURE-009. An earlier marker was the only thing to name
+// the session. A later commit has a provider and no id, and nobody runs another hook.
+// model: Watching.GrowthIsHeard
+#[test]
+fn a_silent_session_can_wake_a_commit_that_did_not_name_it() {
+    let fixture = Fixture::with_store("sha1");
+    let first = fixture.commit(0, &["before"]);
+    let commit = fixture.commit(11, &["x"]);
+    let text = fixture.told(CODEX, &commit);
+    let place = format!("c/2026/11/03/rollout-2026-11-03T08-00-00-{CODEX_ID}.jsonl");
+    let transcript = fixture.place(&place, beginning(&text));
+    fixture.queue(
+        1,
+        made(&fixture.code, 0, &first, &[("codex", Some(CODEX_ID))]),
+    );
+    fixture.drain_with(&mut at(&fixture, 12));
+    assert!(fixture.queued().is_empty());
+    fixture.queue(2, made(&fixture.code, 11, &commit, &[("codex", None)]));
+    fixture.drain_with(&mut at(&fixture, 13));
+    assert_eq!(fixture.queued(), [name(2)]);
+    let session = codex(CODEX_ID);
+    assert!(
+        fixture.tried().contains(session.id().as_str()),
+        "{}",
+        fixture.tried()
+    );
+    let mut machine = at(&fixture, 14);
+    fixture.drain_with(&mut machine);
+    assert_eq!(
+        (
+            machine.git.len(),
+            machine.locked,
+            machine.reads_of(&transcript)
+        ),
+        (0, 0, 0)
+    );
+    fixture.place(&place, &text);
+    let mut machine = at(&fixture, 100);
+    fixture.drain_with(&mut machine);
+    assert_eq!(machine.reads_of(&transcript), 1);
+    assert!(fixture.queued().is_empty());
+    let links = fixture.links(&commit);
+    assert!(
+        links
+            .iter()
+            .any(|(linked, _, tags)| *linked == session
+                && tags.iter().any(|tag| tag == "tool-commit")),
+        "{links:?}"
+    );
+}

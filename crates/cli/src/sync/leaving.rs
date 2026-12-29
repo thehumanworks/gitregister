@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use register_core::drain::Parsed;
 use register_core::event::RemoteName;
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::plan::{StorePlan, Word};
@@ -193,12 +194,27 @@ pub(super) fn remove_state(
     machine: &mut impl Machine,
     layout: &Layout,
     sessions: &BTreeSet<SessionKey>,
+    lock: Locked,
     program: &str,
 ) -> Vec<String> {
     if sessions.is_empty() {
         return Vec::new();
     }
     let mut problems = Vec::new();
+    // A removal without locks can run beside a drain. It must never replace the drain's failure counts.
+    // Its next ordinary write of tried drops all old watches. Missing session state invalidates them meanwhile.
+    if lock == Locked::Held
+        && let Ok(Parsed::Known(tried)) = crate::drain::tried(machine, layout)
+    {
+        let ids = sessions
+            .iter()
+            .map(|session| session.id().clone())
+            .collect();
+        if let Some(bytes) = tried.without_watches(&ids).and_then(|after| after.encode()) {
+            let path = format!("{}/state/tried", layout.register());
+            problems.extend(machine.write_unsynced(&path, &bytes).err());
+        }
+    }
     for directory in STATE {
         // What a killed writer left there can be of one of them, and no listing shows it.
         let unfinished = format!("{}/state/{directory}/{TEMPORARY}", layout.register());
@@ -241,7 +257,7 @@ pub fn remove(
     let forgotten = forget(machine, layout, all, lock, program);
     let mut problems: Vec<String> = forgotten.err().into_iter().collect();
     let sessions = all.iter().map(|one| one.session.clone()).collect();
-    problems.extend(remove_state(machine, layout, &sessions, program));
+    problems.extend(remove_state(machine, layout, &sessions, lock, program));
     if lock == Locked::Unsupported {
         return Removed {
             problems,
@@ -488,7 +504,7 @@ pub fn for_repair(
     }
     forget(machine, layout, &all, lock, program)?;
     let sessions = all.into_iter().map(|one| one.session).collect();
-    let problems = remove_state(machine, layout, &sessions, program);
+    let problems = remove_state(machine, layout, &sessions, lock, program);
     if !problems.is_empty() {
         return Err(problems.join(" "));
     }

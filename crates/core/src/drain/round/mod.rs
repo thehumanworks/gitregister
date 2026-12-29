@@ -171,6 +171,7 @@ pub fn begin(opening: Opening) -> Begun {
         barred: BTreeSet::new(),
         damaged: BTreeSet::new(),
         news: opening.news,
+        changed_files: BTreeSet::new(),
         found: BTreeSet::new(),
         unlisted: None,
         families: BTreeMap::new(),
@@ -250,6 +251,8 @@ struct Round {
     damaged: BTreeSet<SessionId>,
     /// As in [`Opening::news`].
     news: BTreeSet<SessionKey>,
+    /// The decisions that watched files which have changed since.
+    changed_files: BTreeSet<EventName>,
     /// The sessions whose first state this round obtained from a marker search.
     found: BTreeSet<SessionKey>,
     /// Why nobody knows all sessions that can have made a commit.

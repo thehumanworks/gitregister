@@ -508,7 +508,7 @@ fn the_events_that_wait_are_told_apart() {
 
     // What a newer version remembers of the events is not known, and is not told as nothing.
     let tried = format!("{}/state/tried", fixture.register());
-    write(&tried, b"{\"t\":\"tried\",\"v\":2}");
+    write(&tried, b"{\"t\":\"tried\",\"v\":3}");
     let ran = fixture.run(&["status"]);
     let rows = waiting_rows(&ran.out);
     assert_eq!(

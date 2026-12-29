@@ -12,7 +12,7 @@ use register_core::capture::{
     is_to_be_mixed, prepare, to_compare,
 };
 use register_core::drain::round::{Directory, LookAt, Stock};
-use register_core::drain::{Fault, Looked, Parsed, Refused, Remembered, SessionFacts};
+use register_core::drain::{Fault, FileStamp, Looked, Parsed, Refused, Remembered, SessionFacts};
 use register_core::event::AbsolutePath;
 use register_core::ids::{CommitId, SessionId, SessionKey};
 use register_core::ledger::{Ledger, SessionState};
@@ -74,6 +74,8 @@ pub struct Looker<'l, 'r, 'p, 's: 'p, M> {
     pub newer: BTreeSet<(Directory, SessionId)>,
     /// The files that were read, as they were then, and whether it was known that the session was outside.
     pub read: BTreeMap<SessionKey, (BTreeSet<Seen>, bool)>,
+    /// Metadata at the time of the answer, including cache hits. No further stat after deciding.
+    observed: BTreeMap<SessionKey, FileStamp>,
     /// How many bytes it holds.
     pub held: usize,
     /// Whether `register.exclude` covers what the store has of a session, as far as it was asked for.
@@ -116,6 +118,7 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             stock: BTreeMap::new(),
             newer: BTreeSet::new(),
             read: BTreeMap::new(),
+            observed: BTreeMap::new(),
             held: 0,
             withheld: BTreeMap::new(),
             had_room: BTreeSet::new(),
@@ -217,6 +220,19 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         looked.unwrap_or_else(Looked::Failed)
     }
 
+    /// A purge, exclusion, pause or failure cannot authorize a watch.
+    pub fn observations(&mut self) -> BTreeMap<SessionKey, FileStamp> {
+        let mut observed = std::mem::take(&mut self.observed);
+        observed.retain(|session, _| match self.seen.get(session) {
+            Some(
+                Looked::AsCaptured(_) | Looked::Remembered(_) | Looked::Refused(Refused::Begun),
+            ) => true,
+            Some(Looked::Read { decision, .. }) => !matches!(decision, Decision::Purged),
+            _ => false,
+        });
+        observed
+    }
+
     fn try_look(
         &mut self,
         ask: &LookAt<'_>,
@@ -233,6 +249,15 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         let mut found = Vec::new();
         for path in files {
             found.push((path.clone(), there(self.machine, path)?));
+        }
+        let watch = self.has_commits
+            && matches!(session.provider(), "codex" | "claude-code")
+            && found.iter().all(|(_, file)| !file.is_link);
+        if watch {
+            self.observed
+                .insert(session.clone(), FileStamp::of(&seen(&found)));
+        } else {
+            self.observed.remove(session);
         }
         let captured = self.captured.get(session).cloned().flatten();
         let rules = &self.around.config.rules;
@@ -295,8 +320,13 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
         let Some((bytes, found)) = read_parts(self.machine, session, found, limit, unpacks)? else {
             return Ok(Looked::Refused(Refused::TooLarge));
         };
-        self.read
-            .insert(session.clone(), (seen(&found), ask.is_outside));
+        let files = seen(&found);
+        if watch && found.iter().all(|(_, file)| !file.is_link) {
+            self.observed.insert(session.clone(), FileStamp::of(&files));
+        } else {
+            self.observed.remove(session);
+        }
+        self.read.insert(session.clone(), (files, ask.is_outside));
         let format = format_of(session);
         let given = Given {
             session,

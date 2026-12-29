@@ -167,7 +167,8 @@ impl Round {
         let is_waiting = is_decided && self.carried.has_waited(&name);
         Before {
             is_decided,
-            has_news: candidates.sessions.iter().any(has_news)
+            has_news: (!has_waited && self.changed_files.contains(&name))
+                || candidates.sessions.iter().any(has_news)
                 || candidates.search.iter().any(has_news),
             // Also when the states that say so could not be written: without news a drain decides once.
             is_awaited: is_waiting

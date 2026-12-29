@@ -8,8 +8,8 @@ use crate::capture::{Captured, Decision, Prepared, Writing};
 use crate::drain::chains::Ways;
 use crate::drain::queue::Carried;
 use crate::drain::{
-    About, Family, Fault, Kind, LogLine, Looked, Operation, Refused, SessionFacts, SessionState,
-    Tried,
+    About, Family, Fault, FileStamp, Kind, LogLine, Looked, Operation, Refused, SessionFacts,
+    SessionState, Tried,
 };
 use crate::event::{EventName, Phase};
 use crate::ids::{CommitId, SessionId, SessionKey};
@@ -272,6 +272,16 @@ impl Applied {
 
     /// Takes the sessions whose file in `sessions/` could not be written, and says what becomes of the events.
     pub fn answer(self, unwritten: &BTreeSet<SessionId>) -> Ended {
+        self.answer_with_observations(unwritten, None)
+    }
+
+    /// As for [`Applied::answer`], with the metadata seen when looking at silent sessions. Without a lock no observation
+    /// is kept. In particular, no turn guesses what other writers or a concurrent purge considered.
+    pub fn answer_with_observations(
+        self,
+        unwritten: &BTreeSet<SessionId>,
+        observed: Option<&BTreeMap<SessionKey, FileStamp>>,
+    ) -> Ended {
         let mut round = self.round.clone();
         self.note_captures(&mut round);
         self.note_states(&mut round, unwritten);
@@ -324,7 +334,8 @@ impl Applied {
         // Before the news, for which a commit is judged once more.
         self.note_settled(&mut round);
         self.tell_commits(&mut round);
-        round.end()
+        let observed = observed.filter(|_| !round.is_paused && self.written == Written::Whole);
+        round.end(observed)
     }
 
     /// Keeps for the next rounds what the state files lack, and says it in the log, once in a drain. While capture is paused every
@@ -507,7 +518,7 @@ impl Round {
     }
 
     /// Counts the failures and sorts the events.
-    fn end(mut self) -> Ended {
+    fn end(mut self, observed: Option<&BTreeMap<SessionKey, FileStamp>>) -> Ended {
         self.note_chains();
         let failed: BTreeSet<EventName> = self.failures.keys().copied().collect();
         let gone = self.fates.iter();
@@ -612,6 +623,7 @@ impl Round {
             // The news about an event that had no room, was in a rebase or was not taken is gone in the next round. So only
             // those are named that this round knows to wait.
             let after = after.without(&aside).waiting_for(waiting, unreached);
+            let after = after.observing(&self.known, &self.states, observed);
             ended.tried = (after != *tried).then_some(after);
         }
         ended

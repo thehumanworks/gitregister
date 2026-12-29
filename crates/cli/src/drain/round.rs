@@ -68,6 +68,7 @@ pub struct Given {
     pub others: BTreeSet<EventName>,
     pub replaced: Replacements,
     pub news: BTreeSet<SessionKey>,
+    pub changed_files: BTreeSet<EventName>,
     pub carried: Carried,
     pub tried: Result<Parsed<Tried>, StateError>,
     pub is_paused: bool,
@@ -110,7 +111,8 @@ pub fn run(
         others: given.others,
         replaced: given.replaced,
         news: given.news,
-    });
+    })
+    .changed_files(given.changed_files);
     let (begun, ids) = match begun.states() {
         States::Of(ids) => (begun, ids),
         States::All => match all_states(machine, layout) {
@@ -216,6 +218,7 @@ pub fn run(
 
     let written_captures = drafted.captures().into_keys().cloned();
     let written_captures: BTreeSet<SessionKey> = written_captures.collect();
+    let mut observed = looker.observations();
     let Looker {
         stock,
         newer,
@@ -268,7 +271,14 @@ pub fn run(
             unwritten.insert(file.session);
         }
     }
-    let ended = applied.answer(&unwritten);
+    observed.retain(|session, _| {
+        !unwritten.contains(session.id())
+            && !newer.contains(&(Directory::Sessions, session.id().clone()))
+    });
+    let ended = applied.answer_with_observations(
+        &unwritten,
+        (given.lock == Locked::Held).then_some(&observed),
+    );
     let told = around.damaged.len();
     around.damaged.extend(damaged);
     let did = Did {

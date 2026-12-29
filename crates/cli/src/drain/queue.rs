@@ -10,7 +10,7 @@ use register_core::drain::{
     Tried, batch, candidates, is_due, resting,
 };
 use register_core::event::{self, AbsolutePath, Body, Commit, EventName, Parsed, Rewrite};
-use register_core::ids::{SessionKey, Time};
+use register_core::ids::{SessionId, SessionKey, Time};
 use register_core::record::Rewrite as How;
 use register_host::{Host, HostError, Layout, MAX_DIR_ENTRIES};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -412,16 +412,23 @@ impl Queue {
         moved
     }
 
-    /// The sessions named by commit markers and those of the session events beside the commits.
-    pub fn named_sessions(&self) -> (BTreeSet<SessionKey>, BTreeSet<SessionKey>) {
+    /// The sessions named by commit markers without a working watch, and those of the session events beside the commits.
+    pub fn named_sessions(
+        &self,
+        watched: &BTreeSet<(EventName, SessionId)>,
+    ) -> (BTreeSet<SessionKey>, BTreeSet<SessionKey>) {
         let batch = batch(self.files(), &Carried::default());
         if batch.commits.is_empty() {
             return Default::default();
         }
-        let named = batch
-            .commits
-            .iter()
-            .flat_map(|queued| queued.event.markers.sessions());
+        let named = batch.commits.iter().flat_map(|queued| {
+            queued
+                .event
+                .markers
+                .sessions()
+                .into_iter()
+                .filter(move |session| !watched.contains(&(queued.name, session.id().clone())))
+        });
         let told = batch
             .sessions
             .into_iter()
@@ -467,7 +474,8 @@ impl Queue {
             let mut known = known.sessions.iter().chain(&known.search);
             let before = Before {
                 is_decided: tried.is_decided(&queued.name),
-                has_news: known.any(|session| news.sessions.contains(session)),
+                has_news: news.changed.contains(&queued.name)
+                    || known.any(|session| news.sessions.contains(session)),
                 is_awaited: true,
             };
             let is_due =

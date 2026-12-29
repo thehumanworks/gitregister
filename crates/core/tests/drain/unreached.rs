@@ -313,7 +313,7 @@ fn a_note_of_a_time_to_come_counts_as_now() {
 #[test]
 fn a_commit_that_cannot_be_noted_stays() {
     let mut world = lost();
-    world.tried = br#"{"t":"tried","v":2}"#.to_vec();
+    world.tried = br#"{"t":"tried","v":3}"#.to_vec();
     let before = world.tried.clone();
     for now in [100, 200, 9000] {
         drain_at(&mut world, now);

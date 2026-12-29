@@ -311,7 +311,9 @@ fn known(tried: Result<Parsed<Tried>, StateError>) -> Tried {
 fn has_work(machine: &mut impl Machine, layout: &Layout, queue: &Queue) -> Result<bool, HostError> {
     let tried = known(tried(machine, layout));
     let is_paused = is_paused(machine, layout)?;
-    let news = news(machine, layout, queue)?;
+    // We don't know if this filesystem has locks until we try. This check can only cause a round,
+    // which checks for itself before taking the decision.
+    let news = news(machine, layout, queue, Some(&tried), is_paused)?;
     let now = Time::new(machine.now() / 1_000_000_000);
     // Of a worktree that cannot be looked at, a round says so.
     let is_busy = |worktree: &str| is_busy(machine, layout, worktree).unwrap_or(false);
@@ -401,16 +403,22 @@ fn rounds(
     let carried = &before.carried;
     let mut carried = carried.for_next_turn(|event| queue.has(event));
     loop {
-        let news = news(machine, layout, queue).map_err(of_queue)?.sessions;
+        let is_paused = is_paused(machine, layout).map_err(of_queue)?;
+        let watches = match (lock, &tried) {
+            (Locked::Held, Ok(Parsed::Known(tried))) => Some(tried),
+            _ => None,
+        };
+        let news = news(machine, layout, queue, watches, is_paused).map_err(of_queue)?;
         let (files, others, replaced) = queue.give();
         let given = Given {
             files,
             others,
             replaced,
-            news,
+            news: news.sessions,
+            changed_files: news.changed,
             carried,
             tried: tried.clone(),
-            is_paused: is_paused(machine, layout).map_err(of_queue)?,
+            is_paused,
             head: ledger_head(machine, layout)?,
             lock,
         };

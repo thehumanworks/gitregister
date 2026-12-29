@@ -712,7 +712,7 @@ fn every_event_is_decided_by_some_drain() {
 }
 
 /// What a later version of the program can write into `tried`.
-const NEWER: &[u8] = br#"{"t":"tried","v":2}"#;
+const NEWER: &[u8] = br#"{"t":"tried","v":3}"#;
 
 /// A session with one that it started, and perhaps one that this one started. It works in the first worktree and those below it in the
 /// second one, where a commit has named them (the scenarios `NewsElsewhere` and `NewsMeanwhile` of the model).

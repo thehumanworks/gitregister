@@ -390,7 +390,7 @@ fn a_rewrite_does_not_wait_for_a_commit_that_a_killed_drain_decided() {
 #[test]
 fn what_waited_waits_on_when_tried_cannot_be_read() {
     let (mut world, first) = a_commit_that_waits(&[ONE], &[]);
-    world.tried = br#"{"t":"tried","v":2}"#.to_vec();
+    world.tried = br#"{"t":"tried","v":3}"#.to_vec();
     let mut quiet = world.clone();
     quiet.reads.clear();
     quiet.git = 0;

@@ -291,7 +291,7 @@ fn a_lost_file_costs_one_decision() {
     assert_eq!(world.tried, tried);
     world.tried = String::from_utf8(tried)
         .unwrap()
-        .replace(":1}", ":2}")
+        .replace(":1}", ":3}")
         .into_bytes();
     let newer = world.tried.clone();
     for _ in 0..2 {

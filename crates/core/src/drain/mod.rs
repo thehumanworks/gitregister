@@ -39,4 +39,4 @@ pub use sessions::SessionState;
 pub use since::Since;
 pub(crate) use state::envelope;
 pub use state::{Parsed, StateError};
-pub use tried::Tried;
+pub use tried::{FileStamp, Tried};

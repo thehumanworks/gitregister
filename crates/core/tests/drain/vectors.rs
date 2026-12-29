@@ -125,19 +125,30 @@ fn a_newer_state_is_told_from_damage() {
             read_again(&t, text.replace(from, to).as_bytes())
         };
         let typed = format!("\"t\":\"{t}\"");
-        assert_eq!(with("\"v\":1}", "\"v\":2}"), Ok(Parsed::Newer));
+        let version = if text.contains("\"v\":2,") {
+            "\"v\":2"
+        } else {
+            "\"v\":1"
+        };
+        let newer = if t == "tried" { "\"v\":3" } else { "\"v\":2" };
+        assert_eq!(with(version, newer), Ok(Parsed::Newer));
         assert_eq!(with(&typed, "\"t\":\"not-known-yet\""), Ok(Parsed::Newer));
-        assert_eq!(with("\"v\":1}", "\"v\":0}"), Err(StateError::BadField("v")));
+        assert_eq!(with(version, "\"v\":0"), Err(StateError::BadField("v")));
         // A type of version 1 in the place of another one is damage.
         let others = [
             "captured", "commit", "consent", "pushed", "rewrite", "session", "sharing", "since",
         ];
         for other in others {
             let other = format!("\"t\":\"{other}\"");
-            assert_eq!(with(&typed, &other), Err(StateError::BadField("t")));
+            let other_type = if version == "\"v\":2" {
+                Ok(Parsed::Newer)
+            } else {
+                Err(StateError::BadField("t"))
+            };
+            assert_eq!(with(&typed, &other), other_type);
         }
         assert_eq!(with(&typed, "\"t\":\"-\""), Err(StateError::BadField("t")));
-        let more = with("\"v\":1}", "\"v\":1,\"w\":1}");
+        let more = with(version, &format!("{version},\"w\":1"));
         assert_eq!(more, Err(StateError::NotExact));
         assert!(matches!(
             read_again(&t, format!("{text} ").as_bytes()),

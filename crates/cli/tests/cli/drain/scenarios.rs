@@ -775,7 +775,7 @@ fn appears() {
 fn newer() {
     let (fixture, side) = batch_that_waits();
     let tried = format!("{}/state/tried", fixture.register());
-    fs::write(&tried, "{\"t\":\"tried\",\"v\":2}").unwrap();
+    fs::write(&tried, "{\"t\":\"tried\",\"v\":3}").unwrap();
     let behind = commit_in(&side, 62, &["y"]);
     fixture.queue(100_000, made(&side, 62, &behind, &[]));
     let mut command = real(&fixture.code);

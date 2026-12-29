@@ -238,7 +238,7 @@ impl Run<'_> {
     ) -> Result<BTreeSet<SessionId>, Stop> {
         let (layout, program) = (self.layout, self.asked.program);
         let all = &mut arriving.all;
-        let mut problems = leaving::remove_state(machine, layout, &arriving.unseen, program);
+        let mut problems = leaving::remove_state(machine, layout, &arriving.unseen, lock, program);
         if !all.is_empty() {
             // What keeps something is said at the end of the command, for every file with a removal that is not finished. That
             // nothing was deleted for want of locks is said here, where it is known.

@@ -562,3 +562,70 @@ fn a_commit_waits_while_capture_is_paused() {
         assert_eq!(fixture.links(&commit), [expected]);
     }
 }
+
+// REQ-CAPTURE-009, REQ-PRIV-004. A decision can see that its files grew. It cannot authorize
+// capture after a pause or in the absence of the state it had when those files were considered.
+// model: Watching.NoPrivateEvidence, Watching.UnknownStays
+#[test]
+fn a_watch_cannot_open_a_session_or_override_a_pause() {
+    let (fixture, commit, transcript, text) = behind();
+    let session = codex(CODEX_ID);
+    fixture.drain_with(&mut at(&fixture, 12));
+    let tried = fixture.tried();
+    assert!(tried.contains(session.id().as_str()), "{tried}");
+    let paused = format!("{}/state/paused", fixture.register());
+    let state = format!(
+        "{}/state/sessions/{}",
+        fixture.register(),
+        session.id().as_str()
+    );
+    let before = fs::read(&state).unwrap();
+    let quiet = |seconds| {
+        let mut machine = at(&fixture, seconds);
+        fixture.drain_with(&mut machine);
+        assert_eq!(
+            (
+                machine.reads_of(&transcript),
+                machine.locked,
+                machine.git.len()
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(fixture.queued(), [name(2)]);
+        assert_eq!(fixture.tried(), tried);
+    };
+    crate::write(&paused, b"");
+    fixture.place("c/s.jsonl", &text);
+    quiet(15);
+    fs::remove_file(&paused).unwrap();
+    fs::remove_file(&state).unwrap();
+    quiet(16);
+    let other = String::from_utf8(before.clone())
+        .unwrap()
+        .replace("s.jsonl", "other.jsonl");
+    fixture.place("c/other.jsonl", &text);
+    fs::write(&state, other).unwrap();
+    quiet(17);
+    fs::write(&state, before).unwrap();
+    fixture.drain_with(&mut at(&fixture, 18));
+    assert!(fixture.queued().is_empty());
+    assert!(
+        fixture
+            .links(&commit)
+            .iter()
+            .any(|(linked, _, _)| *linked == session)
+    );
+}
+
+// REQ-PRIV-004. The lock protects this replacement of the shared state just as it protects an import.
+// model: Watching.NoPrivateEvidence
+#[test]
+fn a_purge_removes_the_observations_of_its_session() {
+    let (fixture, _, _, _) = behind();
+    let session = codex(CODEX_ID);
+    fixture.drain_with(&mut at(&fixture, 12));
+    assert!(fixture.tried().contains(session.id().as_str()));
+    let purged = run_on(&["purge", session.as_str()], &mut at(&fixture, 13));
+    assert_eq!((purged.status, purged.err.as_str()), (0, ""));
+    assert!(!fixture.tried().contains(session.id().as_str()));
+}

@@ -1319,7 +1319,7 @@ fn a_damaged_state_is_made_again() {
 fn the_file_of_the_counts_can_be_damaged_or_newer() {
     for (bytes, is_written) in [
         (&b"?"[..], true),
-        (br#"{"events":{},"t":"tried","v":2}"#, false),
+        (br#"{"events":{},"t":"tried","v":3}"#, false),
     ] {
         let mut world = a_session();
         world.transcripts.clear();

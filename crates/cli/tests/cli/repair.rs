@@ -1817,7 +1817,7 @@ fn an_event_that_is_put_back_begins_at_no_tries() {
     );
 
     // A file of a newer version is not written over.
-    let newer = br#"{"decided":[],"events":{},"t":"tried","v":2}"#;
+    let newer = br#"{"decided":[],"events":{},"t":"tried","v":3}"#;
     write(&tried, newer);
     fs::rename(format!("{register}/events/{}", name(1)), &aside).unwrap();
     let ran = fixture.run(&["repair"]);

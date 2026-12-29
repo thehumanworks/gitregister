@@ -71,7 +71,7 @@ fn damaged_files_are_told_from_those_that_are_left() {
     let newer = a_session();
     let newer = String::from_utf8(newer)
         .unwrap()
-        .replace("\"v\":1", "\"v\":2");
+        .replace("\"v\":1", "\"v\":3");
     let unreadable = File {
         name: name(4).to_string(),
         content: Content::Unreadable,

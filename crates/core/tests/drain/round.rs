@@ -587,7 +587,7 @@ fn little_room_ends_also_when_nothing_is_captured() {
         world.add(n, Body::Commit(commit(at, &commit_id(digit, 1), &[])));
     }
     let mut newer = world.clone();
-    newer.tried = br#"{"decided":[],"events":{},"t":"tried","v":2}"#.to_vec();
+    newer.tried = br#"{"decided":[],"events":{},"t":"tried","v":3}"#.to_vec();
     // The first commit is decided and waits, and is not decided in each round again, also when no file can say so.
     for mut world in [world, newer] {
         world.room = Some(1);
