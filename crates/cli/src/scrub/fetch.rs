@@ -47,7 +47,7 @@ impl Read<'_> {
             };
             let ledger = done.merge.as_ref().map_or(self.ledger, |m| &m.merged);
             if ledger.session(session).is_some_and(|state| state.purged()) {
-                return Err(super::purged(session));
+                return Err(super::purged(session, self.program));
             }
 
             let mut transport = Transport::new(machine, self.layout);
@@ -79,7 +79,7 @@ impl Read<'_> {
                     store.read_content(tree.clone(), None).map_err(of_store)?;
                     return Ok(Some(tree));
                 }
-                Judgment::Purged => return Err(super::purged(session)),
+                Judgment::Purged => return Err(super::purged(session, self.program)),
                 Judgment::NotDescribed(why) | Judgment::Refused(why) => {
                     return Err(why.as_str().to_string());
                 }
