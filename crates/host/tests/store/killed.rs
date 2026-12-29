@@ -146,14 +146,23 @@ impl StandIn {
                 format!("{{ sed 's/^commit$/prepare/'; hold; }} | '{git}' \"$@\"")
             }
         };
+        let command = if word == "fast-import" {
+            word
+        } else {
+            "update-ref"
+        };
         let script = format!(
             "#!/bin/sh
             hold() {{
                 echo > '{at}/waits'; n=0
                 while [ -d '{at}' ] && [ ! -e '{at}/go' ]; do n=$((n + 1)); [ $n -gt 12000 ] && exit 99; sleep 0.01; done
             }}
-            for arg; do [ \"$arg\" = {word} ] && stop=yes; done
+            for arg; do [ \"$arg\" = {command} ] && stop=yes; done
             [ -z \"$stop\" ] && exec '{git}' \"$@\"
+            if [ {word} = ledger ] && [ ! -e '{at}/first' ]; then
+                echo > '{at}/first'
+                exec '{git}' \"$@\"
+            fi
             {stop}
             "
         );
@@ -196,7 +205,7 @@ fn check_rounds(fixture: &mut Fixture, rounds: u64) {
 fn a_git_that_lost_its_writer_keeps_the_lock_until_it_ends() {
     let mut fixture = Fixture::new("sha1");
     let mut round = 0;
-    for word in ["fast-import", "update-ref"] {
+    for word in ["fast-import", "sessions", "ledger"] {
         for when in [When::Before, When::Within, When::After] {
             for with_git in [true, false] {
                 round += 1;
@@ -213,7 +222,15 @@ fn a_git_that_lost_its_writer_keeps_the_lock_until_it_ends() {
                         names.any(|name| name.to_str().unwrap().starts_with("tmp_pack_"))
                     }),
                     (When::Within, _) => wait_until("locks", || {
-                        let names = ["refs/register/ledger", "packed-refs"];
+                        // The first one checks the ledger but deletes no temporary refs yet.
+                        let of =
+                            register_kernel::names::session_ref(session(1).id().as_str()).unwrap();
+                        let other = if word == "sessions" {
+                            of.as_str()
+                        } else {
+                            "packed-refs"
+                        };
+                        let names = ["refs/register/ledger", other];
                         let is_locked = |name| fs::exists(format!("{store}/{name}.lock"));
                         names.into_iter().all(|name| is_locked(name).unwrap())
                     }),
@@ -221,7 +238,7 @@ fn a_git_that_lost_its_writer_keeps_the_lock_until_it_ends() {
                 }
                 let killed = kill(writer, with_git);
                 if with_git {
-                    let is_done = (word, when) == ("update-ref", When::After);
+                    let is_done = (word, when) == ("ledger", When::After);
                     assert_eq!(is_written(&mut fixture, round), is_done, "{name}");
                     let is_clean = is_done || (word, when) == ("fast-import", When::Before);
                     assert_eq!(leftovers(&fixture).is_empty(), is_clean, "{name}");

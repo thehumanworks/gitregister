@@ -167,6 +167,7 @@ pub fn steps(
     let has_refs = found.heads.is_some();
     let mut done = match found.completed {
         0 if !has_refs => NO_REFS.to_string(),
+        0 if !found.captures.is_empty() => "could not check or complete all captures".to_string(),
         0 => "none was half done".to_string(),
         completed => format!(
             "completed {}, which had no entry in the ledger",

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::event::RemoteName;
 use register_core::hashed::Hashed;
-use register_core::ids::{CommitId, SessionId, SessionKey, Time};
+use register_core::ids::{CommitId, SessionId, SessionKey, SnapshotId, Time};
 use register_core::json::{self, Json, Limits};
 use register_core::ledger::{Content, Leaf, Ledger, MODE_FILE};
 use register_core::plan::{
@@ -65,6 +65,10 @@ fn void(commit: char) -> Record {
 }
 
 fn manifest(session: &str, ended: u64, transcript: &str) -> Manifest {
+    replacing(session, ended, transcript, vec![])
+}
+
+fn replacing(session: &str, ended: u64, transcript: &str, replaces: Vec<SnapshotId>) -> Manifest {
     let session = key(session);
     let counts = StatsParts {
         prompts: 1,
@@ -83,7 +87,7 @@ fn manifest(session: &str, ended: u64, transcript: &str) -> Manifest {
         ended: at(ended),
         stats: Stats::new(counts).unwrap(),
         transcript: info.unwrap(),
-        replaces: vec![],
+        replaces,
         scope: Scope::Repo,
     });
     Manifest::new(body.unwrap(), None).unwrap()
@@ -125,8 +129,29 @@ fn refs(ledger: Option<CommitId>, sessions: &[(&str, CommitId)]) -> Refs {
 /// The parts of a transaction.
 fn transaction(decision: Decision) -> (String, Moves) {
     match decision {
-        Decision::Transaction { input, moves } => (String::from_utf8(input).unwrap(), moves),
+        Decision::Transaction {
+            first: None,
+            input,
+            moves,
+        } => (String::from_utf8(input).unwrap(), moves),
         other => panic!("no transaction but {other:?}"),
+    }
+}
+
+/// Each input goes to its own Git. Concatenating them would rely on one Git
+/// continuing to read its input after a failed transaction.
+fn pair(decision: Decision) -> (String, String, Moves) {
+    match decision {
+        Decision::Transaction {
+            first: Some(first),
+            input,
+            moves,
+        } => (
+            String::from_utf8(first).unwrap(),
+            String::from_utf8(input).unwrap(),
+            moves,
+        ),
+        other => panic!("no pair of transactions but {other:?}"),
     }
 }
 
@@ -447,7 +472,8 @@ fn a_session_that_is_not_valid_is_not_planned() {
     }
 }
 
-// REQ-STORE-007: every ref moves from the value that the plan was computed from, in one transaction.
+// REQ-STORE-007: every ref moves from the value that the plan was computed from.
+// The ledger cannot move until the session refs that deliver its snapshots have moved (D72).
 #[test]
 fn the_transaction_names_every_old_value_and_the_temporary_refs() {
     let transcript = redacted("x");
@@ -479,6 +505,7 @@ fn the_transaction_names_every_old_value_and_the_temporary_refs() {
     assert_eq!(written.ledger_commit(), Some(&id('6')));
 
     let line = |digit: char| id(digit).as_str().to_string();
+    let mut first = format!("start\nverify refs/register/ledger {}\n", line('1'));
     let mut expected = format!(
         "start\nupdate refs/register/ledger {} {}\n",
         line('6'),
@@ -486,11 +513,16 @@ fn the_transaction_names_every_old_value_and_the_temporary_refs() {
     );
     for (_, session) in &of_sessions {
         let name = session_name(session);
-        expected += &match *session {
-            "codex:a" => format!("update {name} {} {}\n", line('7'), line('3')),
-            "codex:b" => format!("create {name} {}\n", line('8')),
-            _ => format!("option no-deref\ndelete {name} {}\n", line('5')),
+        if *session == "codex:c" {
+            expected += &format!("option no-deref\ndelete {name} {}\n", line('5'));
+            continue;
+        }
+        first += &if *session == "codex:a" {
+            format!("update {name} {} {}\n", line('7'), line('3'))
+        } else {
+            format!("create {name} {}\n", line('8'))
         };
+        expected += &format!("verify {name} {}\n", new_id(session).as_str());
     }
     let mut deletions = format!(
         "option no-deref\ndelete refs/register/tmp/12-34-5/ledger {}\n",
@@ -505,7 +537,8 @@ fn the_transaction_names_every_old_value_and_the_temporary_refs() {
     }
     expected += &deletions;
     let current = refs(Some(id('1')), &[("codex:a", id('3')), ("codex:c", id('5'))]);
-    let (input, moves) = transaction(written.decide(&current));
+    let (start, input, moves) = pair(written.decide(&current));
+    assert_eq!(start, first + "commit\n");
     assert_eq!(input, expected + "commit\n");
     assert_eq!(moves.ledger, Some(id('6')));
     let of = |session: &str| moves.sessions[key(session).id()].clone();
@@ -1195,3 +1228,164 @@ fn a_join_has_both_as_parents_also_without_a_new_record() {
 }
 
 const WHO: &str = "gitregister <gitregister@localhost>";
+
+// REQ-STORE-007, REQ-LEDGER-001, REQ-INST-006. Git may move the refs of one
+// transaction in any order. Try every subset of each transaction's public writes.
+// model: Store.AnEntryHasItsSnapshot, Drain.AnEntryHasItsSnapshot
+#[test]
+fn a_plan_that_is_cut_anywhere_can_be_finished() {
+    check(
+        96,
+        4,
+        |rng, size| (0..size).map(|_| rng.below(2) == 0).collect::<Vec<_>>(),
+        |again| {
+            let text = redacted("one more turn\n");
+            let mut before = Refs::default();
+            let mut old = Ledger::new();
+            let mut after = Ledger::new();
+            let mut trees = BTreeMap::new();
+            let mut news = BTreeMap::new();
+            let mut entries = vec![];
+            for (n, repeated) in again.iter().enumerate() {
+                let name = format!("codex:{n}");
+                let key = key(&name);
+                let mut replaces = Vec::new();
+                if *repeated {
+                    let previous = manifest(&name, AT, "one");
+                    let record = Record::new(Body::Session(previous.entry().clone())).unwrap();
+                    old.insert(record.clone());
+                    after.insert(record);
+                    before.ledger = Some(id('a'));
+                    let commit = id(char::from_digit(n as u32 + 1, 16).unwrap());
+                    before.sessions.insert(key.id().clone(), commit.clone());
+                    replaces.push(previous.snapshot_id().clone());
+                    trees.insert(commit, previous);
+                }
+                let next = replacing(&name, AT + 1, "one more turn\n", replaces);
+                let entry = Record::new(Body::Session(next.entry().clone())).unwrap();
+                entries.push(entry.clone());
+                after.insert(entry);
+                news.insert(key.id().clone(), (key, next));
+            }
+            let mut plan =
+                StorePlan::records(before.ledger.clone(), at(AT + 1), Word::Records, entries);
+            let mut ids = vec![id('b')];
+            let mut names = BTreeMap::new();
+            for (n, (session, (key, next))) in news.iter().enumerate() {
+                let commit = id(char::from_digit(n as u32 + 5, 16).unwrap());
+                trees.insert(commit.clone(), next.clone());
+                ids.push(commit);
+                let snapshot = Snapshot {
+                    manifest: next.clone(),
+                    transcript: Transcript::Hashed(&text),
+                };
+                plan.replace_session(key, before.sessions.get(session).cloned(), vec![snapshot])
+                    .unwrap();
+                names.insert(session_name(key.as_str()), session.clone());
+            }
+            let write = written(&plan, &[], &ids);
+            let (first, last, _) = pair(write.decide(&before));
+            let check_cut = |cut: &Refs| {
+                let ledger = if cut.ledger == before.ledger {
+                    &old
+                } else {
+                    assert_eq!(cut.ledger, Some(id('b')));
+                    &after
+                };
+                for (session, (key, _)) in &news {
+                    if let Some(state) = ledger.session(key) {
+                        let head = &trees[&cut.sessions[session]];
+                        assert_eq!(head.body().session(), key);
+                        for entry in state.current() {
+                            assert!(
+                                head.snapshot_id() == entry
+                                    || head.body().replaces().contains(entry),
+                                "{entry:?}, {head:?}"
+                            );
+                        }
+                    }
+                }
+                if cut.ledger == before.ledger {
+                    assert!(matches!(write.decide(cut), Decision::Transaction { .. }));
+                }
+            };
+            let mut start = before.clone();
+            for input in [&first, &last] {
+                let writes: Vec<_> = input
+                    .lines()
+                    .filter_map(|line| {
+                        let mut words = line.split_whitespace();
+                        let action = words.next()?;
+                        if !matches!(action, "update" | "create") {
+                            return None;
+                        }
+                        Some((
+                            words.next().unwrap(),
+                            CommitId::new(words.next().unwrap()).unwrap(),
+                        ))
+                    })
+                    .collect();
+                for mask in 0..1 << writes.len() {
+                    let mut cut = start.clone();
+                    for (n, (name, next)) in writes.iter().enumerate() {
+                        if mask & (1 << n) == 0 {
+                            continue;
+                        }
+                        if *name == "refs/register/ledger" {
+                            cut.ledger = Some(next.clone());
+                        } else {
+                            cut.sessions.insert(names[*name].clone(), next.clone());
+                        }
+                    }
+                    check_cut(&cut);
+                    if mask + 1 == 1 << writes.len() {
+                        start = cut;
+                    }
+                }
+            }
+            start.ledger == Some(id('b')) && start.sessions.len() == again.len()
+        },
+    );
+}
+
+// REQ-STORE-007, D78. Receiving a tombstone is the opposite case.
+// This merge also removes the copy of the remote's session.
+#[test]
+fn a_merge_publishes_the_tombstone_before_taking_any_copy_away() {
+    use register_core::record::Tombstone;
+    let session = key("codex:a");
+    let stone = Tombstone::new(session.clone(), None, at(AT));
+    let mut theirs = Ledger::new();
+    theirs.insert(Record::new(Body::Tombstone(stone)).unwrap());
+    let mut plan = StorePlan::merge(None, at(AT), id('9'), &theirs);
+    plan.delete_session(&session, id('3')).unwrap();
+    let remote = RemoteName::new("origin").unwrap();
+    plan.keep_remote_session(&remote, session.id(), Some(id('4')), None)
+        .unwrap();
+    let name = plan.remote_session_refs().next().unwrap();
+    let mut current = refs(None, &[("codex:a", id('3'))]);
+    current.remote_sessions.insert(name.to_string(), id('4'));
+    let (ledger, sessions, moves) = pair(written(&plan, &[], &[]).decide(&current));
+    assert!(!ledger.contains("delete "));
+    assert!(ledger.contains(&format!(
+        "create refs/register/ledger {}\n",
+        id('9').as_str()
+    )));
+    assert!(sessions.contains(&format!(
+        "verify refs/register/ledger {}\n",
+        id('9').as_str()
+    )));
+    for (name, old) in [
+        (session_name("codex:a"), id('3')),
+        (name.to_string(), id('4')),
+    ] {
+        assert!(ledger.contains(&format!("verify {name} {}\n", old.as_str())));
+        assert!(sessions.contains(&format!(
+            "option no-deref\ndelete {name} {}\n",
+            old.as_str()
+        )));
+    }
+    assert_eq!(moves.ledger, Some(id('9')));
+    assert_eq!(moves.remote_sessions, 1);
+    assert_eq!(moves.sessions[session.id()], None);
+}

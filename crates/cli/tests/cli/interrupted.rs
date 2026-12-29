@@ -309,3 +309,104 @@ fn no_kill_makes_a_later_command_fail() {
         }
     }
 }
+
+// REQ-STORE-007, REQ-INST-006, REQ-LEDGER-001. The Git of the first
+// transaction has finished. Neither the caller nor any later writer has
+// received its answer. A repair finishes the import without a source file.
+// A drain retries the event with the same snapshot.
+// model: Store.AnEntryHasItsSnapshot, Drain.AnEntryHasItsSnapshot
+// model: Store.NoLeftoverStays, Store.RepairSaysInOrderOnlyWhenItIs
+#[test]
+fn a_capture_killed_between_its_transactions_has_a_snapshot_but_no_new_entry() {
+    use crate::drain::{CLAUDE, CLAUDE_ID, claude};
+    use crate::processes::{Counted, gits};
+    for program in gits() {
+        for format in ["sha1", "sha256"] {
+            for command in ["import", "recapture", "drain"] {
+                let fixture = Fixture::with_store(format);
+                let before = if command == "recapture" {
+                    fixture.imported(EXAMPLE);
+                    Some(fixture.current(&key())[0].clone())
+                } else {
+                    None
+                };
+                let session = if command == "drain" {
+                    claude(CLAUDE_ID)
+                } else {
+                    key()
+                };
+                let text = match command {
+                    "import" => EXAMPLE.to_string(),
+                    "recapture" => EXAMPLE.to_string() + MORE,
+                    _ => CLAUDE.to_string(),
+                };
+                let counted = Counted::new(&fixture, &program);
+                let mut killed = Disturbed::on(counted.host());
+                // After fast-import, the first update-ref.
+                killed.at_write = Some((2, Fault::EndsAfter));
+                if command == "drain" {
+                    let source = fixture.place("p/s.jsonl", &text);
+                    fixture.stop(1, &session, &source);
+                    fixture.drain_with(&mut killed);
+                    assert_eq!(fixture.queued().len(), 1);
+                } else {
+                    fixture.put(&text);
+                    assert_eq!(fixture.import_with(&mut killed).status, 2);
+                    fs::remove_file(fixture.transcript()).unwrap();
+                }
+                drop(killed);
+                let store = fixture.store();
+                let refs = || {
+                    git(
+                        &store,
+                        &["for-each-ref", "--format=%(refname)", "refs/register/tmp"],
+                    )
+                };
+                assert_eq!(refs().lines().count(), 2);
+                assert_eq!(
+                    fixture.current(&session),
+                    before.iter().cloned().collect::<Vec<_>>()
+                );
+                assert_eq!(fixture.stored(&session), [text.as_str()]);
+                if let Some(old) = before {
+                    let held = fixture.session();
+                    let newest = held.snapshots()[0];
+                    assert!(
+                        held.manifest(newest)
+                            .unwrap()
+                            .body()
+                            .replaces()
+                            .contains(&old)
+                    );
+                }
+                if command == "drain" {
+                    fixture.drain_with(&mut Disturbed::on(counted.host()));
+                    assert!(fixture.queued().is_empty());
+                } else {
+                    // A failure while completing this snapshot cannot be reported as success.
+                    let mut blocked = Disturbed::on(counted.host());
+                    blocked.refuses = Some("fast-import");
+                    let ran = crate::run_on(&["repair"], &mut blocked);
+                    assert_eq!(ran.status, 2, "{}{}", ran.out, ran.err);
+                    assert_ne!(
+                        crate::row(&ran.out, "captures"),
+                        "none was half done",
+                        "{}",
+                        ran.out
+                    );
+                    let ran = crate::run_on(&["repair"], counted.host());
+                    assert_eq!(ran.status, 0, "{}{}", ran.out, ran.err);
+                    assert_eq!(
+                        crate::row(&ran.out, "captures"),
+                        "completed 1 capture, which had no entry in the ledger"
+                    );
+                }
+                assert!(refs().is_empty());
+                assert_eq!(fixture.current(&session).len(), 1);
+                assert_eq!(fixture.stored(&session), [text.as_str()]);
+                let ran = crate::run_on(&["verify", "--full"], counted.host());
+                assert_eq!(ran.status, 0, "{}{}", ran.out, ran.err);
+            }
+        }
+    }
+}

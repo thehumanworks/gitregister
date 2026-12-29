@@ -1,6 +1,6 @@
 //! What to write to the store, as a value (ARCHITECTURE section 5.1): records to add to the ledger, and session refs
-//! to replace or delete. The shell brings it to Git in two steps, one stream for `git fast-import` and one
-//! transaction for `git update-ref --stdin`, and both texts are made here.
+//! to replace or delete. The shell brings it to Git in two steps, one stream for `git fast-import` and one or
+//! two transactions for `git update-ref --stdin`. The texts are made here.
 //!
 //! A plan cannot say that something in the ledger goes away or changes, and new transcript bytes get into one
 //! only in a `Hashed`, which is made from a `Redacted`.

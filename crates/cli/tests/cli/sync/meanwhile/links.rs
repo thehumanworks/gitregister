@@ -225,3 +225,42 @@ fn a_branch_that_cannot_be_named_stops_nothing() {
     // There is no name to say which command drops it.
     assert!(!ran.out.contains("git fetch"), "{}", ran.out);
 }
+
+// REQ-PRIV-002, REQ-STORE-007, D78. A merge bringing a tombstone is the
+// opposite of a capture. The tombstone and the note must both be durable
+// before a transaction can take away the ref of a fetched session.
+// model: Store.NoLeftoverStays
+#[test]
+fn when_the_tombstone_has_just_arrived_the_ref_is_still_there() {
+    use register_core::sync::purge::Purging;
+    for program in gits() {
+        let two = Two::sharing("all", program);
+        let session = key("codex:1");
+        two.a.did(session.as_str(), "one", 1, "HEAD");
+        two.sync(&two.a, &[], 0);
+        two.sync(&two.b, &[], 0);
+        two.b.knows_the_transcripts(&two.remote);
+        let commit = two.session_on_remote(session.as_str()).unwrap();
+        assert_eq!(two.run(&two.a, &["purge", session.as_str()]).status, 0);
+        let note = format!(
+            "{}/state/purging/{}",
+            two.b.register(),
+            session.id().as_str()
+        );
+        let fetch = ["fetch", "origin"];
+        super::cut::killed_when(&two, &two.b, &fetch, || {
+            two.b.ledger().session(&session).unwrap().purged()
+        });
+        assert_eq!(two.b.kept().len(), 2);
+        let bytes = fs::read(&note).unwrap();
+        let Parsed::Known(purging) = Purging::parse(&bytes).unwrap() else {
+            panic!("newer note")
+        };
+        assert!(purging.is_open_here());
+        let finished = two.run(&two.b, &fetch);
+        assert_eq!(finished.status, 0, "{}{}", finished.out, finished.err);
+        assert_eq!(two.b.kept().len(), 1);
+        assert!(!has_object(&two.b, &commit));
+        assert!(!fs::exists(note).unwrap());
+    }
+}

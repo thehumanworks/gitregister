@@ -138,7 +138,22 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
     let refs_after = fixture.refs();
     assert_ne!(refs_after, refs_before);
 
-    let mut both = [false, false];
+    // D72. The two new sessions have moved but the ledger has not.
+    // No new commit is written for session 3. Its deletion is part of the last transaction.
+    let third = register_kernel::names::session_ref(session(3).id().as_str()).unwrap();
+    let mut between: Vec<_> = refs_before
+        .lines()
+        .filter(|line| line.starts_with("refs/register/ledger ") || line.starts_with(&third))
+        .collect();
+    between.extend(
+        refs_after
+            .lines()
+            .filter(|line| line.starts_with("refs/register/sessions/")),
+    );
+    between.sort();
+    let between = between.join("\n") + "\n";
+
+    let mut seen = [false; 3];
     let mut left = BTreeSet::new();
     for (kind, fault) in [Fault::Fails, Fault::EndsWithin, Fault::EndsAfter]
         .into_iter()
@@ -158,11 +173,13 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
                 // Every call after the end of the process fails, so only tidying up can fail without an error.
                 assert!(interrupted.is_err() || fault == Fault::Fails, "{name}");
                 assert_ne!(interrupted, Ok(Applied::Moved), "{name}");
-                // All of the refs, or none of them.
+                // Each call can lose its answer, including that of the first transaction.
                 let refs = real_refs(&fixture);
-                assert!(refs == refs_before || refs == refs_after, "{name}");
+                let step = [&refs_before, &between, &refs_after]
+                    .iter()
+                    .position(|found| *found == &refs);
+                seen[step.unwrap_or_else(|| panic!("{name}: {refs}"))] = true;
                 assert!(interrupted.is_err() || refs == refs_after, "{name}");
-                both[usize::from(refs == refs_after)] = true;
 
                 let next_plan = match replans {
                     true => plan_again(&mut host(&code), &layout, &texts),
@@ -196,8 +213,8 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
             fixture.git(&["fsck", "--strict"]);
         }
     }
-    assert_eq!(both, [true, true]);
-    // The eleventh call makes the objects under temporary refs, and these are there until the 13th, the transaction, is
+    assert_eq!(seen, [true; 3]);
+    // The eleventh call makes the objects under temporary refs, and these are there until the 14th, the ledger transaction, is
     // done. The report is that of a `fast-import` whose input breaks off.
     let expected: &[_] = match lock {
         Locked::Unsupported => &[
@@ -205,6 +222,7 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
             (11, CrashReport),
             (12, TemporaryRef),
             (13, TemporaryRef),
+            (14, TemporaryRef),
         ],
         _ => &[],
     };
@@ -212,30 +230,30 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
 }
 
 // REQ-STORE-007: eight listings for tidying up (the store, the register's refs, those of sessions and two directories in
-// it, the packs, the objects, the runs that wait for a signature), and five commands: reading the refs, looking for the records, making the objects, checking
-// the new ledger, moving the refs.
+// it, the packs, the objects, the runs that wait for a signature), and six commands: reading the refs, looking for the records, making the objects, checking
+// the new ledger, moving the session refs, moving the ledger.
 #[test]
 fn an_interruption_at_any_call_loses_nothing_and_repeats_nothing() {
-    interrupt_everywhere("sha1", Start::Clean, Locked::Held, 13);
+    interrupt_everywhere("sha1", Start::Clean, Locked::Held, 14);
 }
 
 // REQ-STORE-007
 #[test]
 fn an_interruption_at_any_call_loses_nothing_in_a_sha256_repository() {
-    interrupt_everywhere("sha256", Start::Clean, Locked::Held, 13);
+    interrupt_everywhere("sha256", Start::Clean, Locked::Held, 14);
 }
 
 // REQ-STORE-007: also while what an earlier interruption left is taken away. Beside the calls above that takes three more
 // listings, reading one `.keep` file, removing seven files, deleting the refs and removing their directory.
 #[test]
 fn an_interruption_while_tidying_up_loses_nothing() {
-    interrupt_everywhere("sha1", Start::WithLeftovers, Locked::Held, 26);
+    interrupt_everywhere("sha1", Start::WithLeftovers, Locked::Held, 27);
 }
 
 // REQ-STORE-007, DECISIONS D35: without locks the next writer works as well, on what the killed one left.
 #[test]
 fn without_locks_an_interruption_at_any_call_loses_nothing() {
-    interrupt_everywhere("sha1", Start::Clean, Locked::Unsupported, 13);
+    interrupt_everywhere("sha1", Start::Clean, Locked::Unsupported, 14);
 }
 
 // REQ-STORE-007, DECISIONS D35: without locks, and with the locks of a killed Git in the way. Wherever a writer ends, it

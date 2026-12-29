@@ -504,8 +504,15 @@ fn a_drain_starts_the_same_for_any_register() {
             assert_eq!(names(of_small), names(of_large), "{of_large:#?}");
         }
         assert_eq!(names(&small[0]), FOUND);
-        for wrote in &small[1..] {
+        // D72 adds one fixed process when publishing both halves of a capture.
+        // A link alone still needs just one transaction.
+        for (wrote, expected) in small[1..].iter().zip([2, 1]) {
             let names = names(wrote);
+            assert_eq!(
+                names.iter().filter(|name| **name == "update-ref").count(),
+                expected,
+                "{wrote:#?}"
+            );
             assert!(WRITTEN.iter().all(|one| names.contains(one)), "{wrote:#?}");
         }
     }
