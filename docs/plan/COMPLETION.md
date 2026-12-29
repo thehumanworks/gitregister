@@ -23,7 +23,7 @@ release. The [product requirements](../spec/PRODUCT.md) and
 | [x] | M7-4, NFR. Linux compatibility and lock inheritance | [Linux report](reports/M7-4-linux.md), `c21e7dc`. Earlier macOS evidence is dated separately. |
 | [x] | V-1 through V-3. Separate proofs and model checking | [Kani harnesses](../../verification/proofs/), [model catalogue](../../verification/models.txt). Unbounded K2 and K3 (VER-006) are a stretch goal. |
 | [ ] | M7-1, M7-7 and M7-8, NFR. Performance measurements and sync | [Performance fixture](../../tests/perf/) expanded in `7362e5d`. [Earlier measurements](../perf/REPORT.md) and [remaining sync work](tasks/M7-8-sync-ledger.md). |
-| [ ] | M7-5. Hardening and the remaining drain observations | [Numbered list](tasks/M7-5-hardening.md), [original triage](reports/M7-5-hardening.md) and packet reports. |
+| [ ] | M7-5. Hardening and the remaining drain observations | [All 143 dispositions](reports/M7-5-closeout.md) trace the numbered list to the decisions, tests and remaining work. |
 
 ## Integration provenance
 
