@@ -1,0 +1,54 @@
+# Gitregister completion checklist
+
+This is the acceptance record for the integration branch based on `c90b674`.
+[ROADMAP](ROADMAP.md) sets the closing conditions. [HANDOFF](HANDOFF.md) §5
+is an earlier queue. A tick in the implementation table means the change is
+in this tree. The checks and limits below determine whether it is ready to
+release. The [product requirements](../spec/PRODUCT.md) and
+[required IDs](required.txt) give the exact scope.
+
+## Implementation
+
+| In tree | Requirement or handoff item | Evidence |
+|---|---|---|
+| [x] | M0, TOOL, NFR. Workspace, private store and pinned environment | `M0-done`, `flake.lock`, [flake](../../flake.nix), [gate](../../scripts/gate) |
+| [x] | M1, STORE, LEDGER, LINK, REDACT. Data contracts | Kernel and core, [format vectors](../spec/vectors/), [perimeter](../../verification/perimeter.toml). The new event vector accompanies D107. |
+| [x] | M2, local product and repair. Recover a cut capture, keep the only copy through maintenance | [M2-9](reports/M2-9-store-beside-git.md) `19f424f`, [M2-10](reports/M2-10-session-refs-first.md) `932573c`, [doctor and repair](reports/M7-5g-doctor-repair.md) `dec2f34`. See D90, D96, D101 and D102. |
+| [x] | M3, CAPTURE, LINK, INST, LINEAGE. Hooks, scan and drain termination | Existing `2ca5b33` and `e697efc`, scan `4c6f1b4` and `5b46a8f`. [Real session history](../research/agent-hooks.md) is prior evidence for Claude Code and Codex. |
+| [x] | M3-21 through M3-24, queue order, durable news, crashes, packing | `d8a49c0`, `4a43c21`, `82f86f5`, `74a9c5a`, `be38001`, `98cf851`. [Drain models](../../verification/models/drain/), [D104–D107](../spec/DECISIONS.md), [inference tests](reports/M7-5-106-107.md). |
+| [x] | M4, SYNC, PRIV, LEDGER. Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2` and [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6`. |
+| [x] | M5, QUERY, LINEAGE, FORGE. Reading, attribution, export, policy and collaboration | [History](../user/reading-history.md), `0266c92`, `5ec41d6`, `83137c0`, M5-8 and M5-10a on main. [Check](reports/M5-5-check.md) and [acceptance](../../tests/e2e/tests/check.rs) `f76bbcd`. [CI templates](reports/M5-10b-forge-ci.md) `a88d49b`. |
+| [x] | M6, SERVE and additional agent | [Local viewer tests](../../tests/e2e/tests/viewer.rs), [agent setup](../user/agents.md), Antigravity grouped dispatch `6d67bf7`. There is no live Antigravity run. |
+| [x] | M7-2, M7-3, M7-6, INST and TOOL. Manual pages, user guides, version and offline install paths | `aeb7961`, [install guide](../user/getting-started.md), [changelog](../../CHANGELOG.md), [release decisions](reports/M7-6-release.md). |
+| [x] | M7-4, NFR. Linux compatibility and lock inheritance | [Linux report](reports/M7-4-linux.md), `c21e7dc`. Earlier macOS evidence is dated separately. |
+| [x] | V-1 through V-3. Separate proofs and model checking | [Kani harnesses](../../verification/proofs/), [model catalogue](../../verification/models.txt). Unbounded K2 and K3 (VER-006) are a stretch goal. |
+| [ ] | M7-1, M7-7 and M7-8, NFR. Performance measurements and sync | [Performance fixture](../../tests/perf/) expanded in `7362e5d`. [Earlier measurements](../perf/REPORT.md) and [remaining sync work](tasks/M7-8-sync-ledger.md). |
+| [ ] | M7-5. Hardening and the remaining drain observations | [Numbered list](tasks/M7-5-hardening.md), [original triage](reports/M7-5-hardening.md) and packet reports. |
+
+## Integration provenance
+
+The GitHub base had no open issues or pull requests at intake. Three remote
+work lines still differed from the implementation on main. Their changes
+were reconciled as `dec2f34` (doctor and repair, source `c0b1bb0`),
+`4c6f1b4` (scan, `64d3dd9`) and `d8a49c0` (drain, `c04ca9c`). The
+already-landed portions of the pause branches were left alone. The two
+parked acceptance patches now have live counterparts in the check and
+deletion suites. No other branch was changed.
+
+## Verification and release boundaries
+
+- [x] The 93 due IDs are traceable with `scripts/qa/req-trace.sh --required docs/plan/required.txt`.
+  TOOL-001 and VER-003 through VER-007 are established by environment or
+  verification work outside product tests. Traceability counts coverage of
+  IDs, not test outcomes.
+- [x] `python3 -I scripts/qa/pipelines.py` exercised 28 job outcomes across
+  two definitions. No hosted pipeline was started.
+- [ ] Integrated build, checks, suites, install and local demonstration.
+- [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
+- [ ] Independent review and disposition of any findings.
+- [ ] External checks. The [compatibility table](../user/compatibility.md)
+  separates local evidence from host trials. This environment has no
+  authenticated GitLab scratch project, fresh macOS run or approved live
+  GitHub test repository. Never use real transcripts for the demonstration.
+- [ ] Publication belongs to the owner. A licence, a tag and binary
+  destinations are undecided. No release or deployment was requested.
