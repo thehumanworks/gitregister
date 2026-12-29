@@ -405,7 +405,7 @@ One run of the gate before the last failed in `drain::turns::of_two_commands_tha
 
 **1. A session's state cannot be written, and its capture fails, in the same round.** The event stays and is tried again by the next drain. But the later rounds of this drain do not know where the session works. A commit without a marker is then decided without it, and the link is lost for good. I ran this in the test world, here and on `dev`: both lose the link. The model has no step in which `state/sessions/` cannot be written, so I built nothing (D66).
 
-(Decided since, D102, and built in round 2, part 2, another way than recommended here. The capture need not fail: a state that cannot be written was enough, on `dev` too.)
+(Decided since, D104, and built in round 2, part 2, another way than recommended here. The capture need not fail: a state that cannot be written was enough, on `dev` too.)
 
 *My recommendation:* treat it as a state file that cannot be read is treated. `Applied::answer` in `round/finish.rs` would add the event to `carried.unread_states`, one line. I tried it: the link is kept, and all 242 tests that `core`'s drain had with the one for this case pass. The cost is that commits of other sessions wait for the next drain as well. The model should get the step first.
 

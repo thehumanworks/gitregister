@@ -5,7 +5,7 @@
 \* WHAT IT MODELS. ARCHITECTURE 5.1 "Events and the drain", above all "A drain ends" with its three rules. With it: when a commit
 \* waits and when it is due again (5.2); the order of a round, and what `tried`, `captured/` and `facts/` say (FORMATS 6); the two
 \* transactions of a write, and a Git that refuses one or is killed in it (DECISIONS D29, D72); one pair of an amend or a rebase (D55,
-\* D56); files that fail (D82, D88, D102, below). Requirements: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004.
+\* D56); files that fail (D82, D88, D104, below). Requirements: REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004.
 \*
 \* HOW TO READ IT. `at` says where each event is, and `d[p]` what the drain `p` does and remembers. An agent writes its transcript
 \* (`AgentWrites`). A hook writes an event, starts a drain and returns (`HookWrites`, `HookReturns`). A drain looks at the queue, asks
@@ -20,7 +20,7 @@
 \* `state/sessions/` cannot be written in a round, whatever became of the captures, or never again (`CannotWriteStates`). With
 \* `StatesFail` that happens in one round more in every scenario.
 \*
-\* THE RULES THAT CAN BE SWITCHED OFF. Six are of D73 and D82, three of D92 (M7-5, items 78 and 79) and three of D102 (item 128). These
+\* THE RULES THAT CAN BE SWITCHED OFF. Six are of D73 and D82, three of D92 (M7-5, items 78 and 79) and three of D104 (item 128). These
 \* are the names in `Changes`. With all of them the model is the specification as it is written, and so it is in every configuration.
 \* This is what TLC finds without one of them. The number is the length of the trace. With two workers it can differ by a step or two,
 \* and by more for a temporal property.
@@ -53,7 +53,7 @@
 \*                       NoEventLeavesUnfolded    UnwrittenEver 39, UnwrittenFull 44, UnwrittenBusy 33
 \*                       NoEventIsLost            UnwrittenEver 49
 \*                       QuietQueueIsDecided      UnwrittenEver 42
-\*                       Without both, as the program was before D102, NoLinkIsOverlooked: Unwritten 13, UnwrittenTurns 15
+\*                       Without both, as the program was before D104, NoLinkIsOverlooked: Unwritten 13, UnwrittenTurns 15
 \*   found-for-all     What the search of a round finds counts for every commit of the round. Before, it counted only for the commit whose
 \*                     marker names the session, and a commit that names nobody was decided without it.
 \*                       NoLinkIsOverlooked       NamedAtOnce 8, NamedPaused 7
