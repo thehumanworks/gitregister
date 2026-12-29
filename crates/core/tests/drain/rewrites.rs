@@ -847,6 +847,24 @@ fn tell_the_rest(world: &mut World) {
     world.add(90, Body::Session(session(160, ONE, Phase::Stop)));
 }
 
+// REQ-LINEAGE-001 (ARCHITECTURE section 5.1): the rewrite arrives after a drain saw that nothing reached the old commit.
+// Its event still waits for a transcript. Only the note of when it lost its ref goes away.
+#[test]
+fn a_rewrite_ends_the_minute_of_its_old_commit() {
+    let mut world = replaced_before_decided("a");
+    let notes = [(name(11), time(102))].into();
+    world.tried = world.tried().with_unreached(notes).encode().unwrap();
+    world.made(&id('A'), 102, &[]);
+    world.add(20, rewrite(102, REBASE, &[('a', 'A')]));
+    world.drain();
+    assert!(world.has_event(11) && world.tried().is_decided(&name(11)));
+    assert!(!world.tried().unreached().contains_key(&name(11)));
+    tell_the_rest(&mut world);
+    world.drain();
+    assert_eq!(links(&world, 'A'), ["one rewritten a"]);
+    assert!(world.queue.is_empty());
+}
+
 // REQ-LINEAGE-001, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D56): the commit waits for its transcript when somebody
 // else amends or rebases it. What is known of it is copied at once, and the link that is found later follows.
 #[test]

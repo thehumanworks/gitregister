@@ -126,12 +126,17 @@ impl Tried {
     }
 
     /// The same with these events named as those that wait. The oldest are named first, and one that finds no place is only
-    /// looked at once more.
-    pub(super) fn with_decided(self, waiting: BTreeSet<EventName>) -> Tried {
+    /// looked at once more. Fit the notes to what the new names leave of the file, even when no name waited before.
+    pub(super) fn waiting_for(
+        self,
+        waiting: BTreeSet<EventName>,
+        unreached: BTreeMap<EventName, Time>,
+    ) -> Tried {
         Tried {
             decided: waiting.into_iter().take(MAX_ENTRIES).collect(),
             ..self
         }
+        .with_unreached(unreached)
     }
 
     /// The same without the counts of these events.
@@ -204,5 +209,35 @@ impl State for Tried {
             decided,
             unreached: unreached.unwrap_or_default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_kernel::limits::MAX_TIME;
+
+    // REQ-CAPTURE-008, REQ-LINEAGE-001 (FORMATS section 6): the *new* waiting list must have its place before
+    // the notes are fitted to the file. Nothing waited before, and both lists grow in the very same round.
+    #[test]
+    fn new_waiters_take_their_places_before_new_notes() {
+        let names = |start: u64| {
+            (0_u64..10_000)
+                .map(move |n| EventName::new(u64::MAX - start - n, u32::MAX, 999_999).unwrap())
+        };
+        let before = Tried {
+            counts: names(0).map(|event| (event, 2)).collect(),
+            ..Tried::new()
+        };
+        let waiting: BTreeSet<_> = names(10_000).collect();
+        let latest = Time::new(MAX_TIME).unwrap();
+        let notes = names(20_000).map(|event| (event, latest)).collect();
+        let after = before.waiting_for(waiting.clone(), notes);
+        assert_eq!(after.decided, waiting);
+        assert!((3_000..10_000).contains(&after.unreached.len()));
+        assert_eq!(
+            Tried::parse(&after.encode().unwrap()),
+            Ok(Parsed::Known(after))
+        );
     }
 }

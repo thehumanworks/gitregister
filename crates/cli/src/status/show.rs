@@ -129,12 +129,24 @@ fn waiting_lines(waiting: &Waiting, program: &str) -> Vec<String> {
     let mut rows = Vec::new();
     let is_there = |count: Count| count.number > 0 || !count.is_exact;
     if waiting.events.number > 0 {
-        rows.push(format!(
+        let mut kinds = format!(
             "{} of sessions, {} of commits, {} of rewrites",
             number(waiting.sessions),
             number(waiting.commits),
             number(waiting.rewrites)
-        ));
+        );
+        if is_there(waiting.pushes) {
+            kinds.push_str(&format!(", {} of pushes", number(waiting.pushes)));
+        }
+        rows.push(kinds);
+        if waiting.pushes.number > 0 {
+            rows.push(
+                "a push waits for a successful sync of its remote after the push ends".to_string(),
+            );
+            if waiting.without_process {
+                rows.push("a push without a process number stays for at least an hour".to_string());
+            }
+        }
         if is_there(waiting.tried_again) {
             let failed = some(waiting.tried_again, "event");
             rows.push(format!(
@@ -276,6 +288,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ("sessionEvents", integer(waiting.sessions.number)),
         ("commitEvents", integer(waiting.commits.number)),
         ("rewriteEvents", integer(waiting.rewrites.number)),
+        ("pushEvents", integer(waiting.pushes.number)),
         ("triedAgain", integer(waiting.tried_again.number)),
         ("waitingForStateFile", integer(waiting.unwritten.number)),
         ("waitingForTranscript", integer(waiting.undecided.number)),
@@ -288,6 +301,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
                 ("sessionEvents", !waiting.sessions.is_exact),
                 ("commitEvents", !waiting.commits.is_exact),
                 ("rewriteEvents", !waiting.rewrites.is_exact),
+                ("pushEvents", !waiting.pushes.is_exact),
                 ("triedAgain", !waiting.tried_again.is_exact),
                 ("waitingForStateFile", !waiting.unwritten.is_exact),
                 ("waitingForTranscript", !waiting.undecided.is_exact),

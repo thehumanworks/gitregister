@@ -890,7 +890,7 @@ mod tests {
         assert!(!has_work(&queue, 0, true));
     }
 
-    // REQ-LINEAGE-001, REQ-NFR-003 (ARCHITECTURE section 5.1): a commit that nothing reached is work when its minute is over and its
+    // REQ-LINEAGE-001, REQ-NFR-004 (ARCHITECTURE section 5.1): a commit that nothing reached is work when its minute is over and its
     // worktree is free, or when a pair came. A time to come counts as now, and a clock that cannot be read holds nothing up.
     #[test]
     fn a_commit_that_nothing_reached_is_work_when_its_minute_is_over() {
@@ -923,7 +923,7 @@ mod tests {
         assert!(has_work(&queue, Some(100), true));
     }
 
-    // REQ-LINEAGE-001, REQ-NFR-003 (ARCHITECTURE section 5.1): an old rewrite that was handled is no work as long as its new commit has
+    // REQ-LINEAGE-001, REQ-NFR-004 (ARCHITECTURE section 5.1): an old rewrite that was handled is no work as long as its new commit has
     // a note whose minute is not over.
     #[test]
     fn an_old_rewrite_is_work_when_the_minute_of_its_new_commit_is_over() {

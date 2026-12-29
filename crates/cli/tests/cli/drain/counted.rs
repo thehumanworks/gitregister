@@ -154,7 +154,7 @@ fn a_thousand_commits_that_wait_cost_what_one_costs() {
     assert_eq!(many, one);
 }
 
-// REQ-NFR-003, REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): commits that nothing reaches, each with a note. Until their
+// REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): commits that nothing reaches, each with a note. Until their
 // minute is over a drain starts no Git and asks for no lock, also when the clock went back. Then their number does not matter.
 #[test]
 fn commits_that_wait_for_their_pairs_cost_nothing() {
@@ -188,7 +188,7 @@ fn commits_that_wait_for_their_pairs_cost_nothing() {
     assert!(found[0].0 > 0 && found[0] == found[1], "{found:?}");
 }
 
-// REQ-NFR-003, REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): so it is with an old pair that stays for the note of its
+// REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): so it is with an old pair that stays for the note of its
 // new commit.
 #[test]
 fn an_old_pair_of_a_commit_that_waits_costs_nothing() {

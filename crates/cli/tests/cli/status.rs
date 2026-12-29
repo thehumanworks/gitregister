@@ -54,7 +54,7 @@ fn without_a_register_every_row_is_there() {
         ran.out,
         "{\"store\":null,\"isStoreDamaged\":false,\"capture\":{\"isPaused\":false,\"hasAgentHooks\":false},\
          \"recorded\":{\"sessions\":0,\"sessionsWithoutTranscript\":0,\"sessionsWithOlderTranscript\":0,\"links\":0,\"withdrawn\":0,\"newerFormat\":0,\"recordsNotOpened\":0,\"lowerBounds\":[]},\
-         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"sessionEvents\":0,\"commitEvents\":0,\"rewriteEvents\":0,\"triedAgain\":0,\"waitingForStateFile\":0,\"waitingForTranscript\":0,\"lowerBounds\":[]},\"drain\":null,\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]},\"purgingHere\":0,\"remotes\":[]}\n"
+         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"sessionEvents\":0,\"commitEvents\":0,\"rewriteEvents\":0,\"pushEvents\":0,\"triedAgain\":0,\"waitingForStateFile\":0,\"waitingForTranscript\":0,\"lowerBounds\":[]},\"drain\":null,\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]},\"purgingHere\":0,\"remotes\":[]}\n"
     );
     assert_eq!(fixture.everything(), before);
 }
@@ -357,6 +357,7 @@ fn entries_that_are_no_events_are_counted_apart() {
         .unwrap();
     let (out, numbers, bounds) = status(&host);
     assert_eq!(row(&out, "waiting"), "at least 1 event, 0 failed");
+    assert!(out.contains(", at least 0 of pushes"), "{out}");
     let line = "(at least 100,000 other entries in the directory of the events are not counted)\n";
     assert!(out.contains(&format!("\n              {line}")), "{out}");
     assert_eq!(numbers, [1, 0, 100_000]);
@@ -366,6 +367,7 @@ fn entries_that_are_no_events_are_counted_apart() {
         "sessionEvents",
         "commitEvents",
         "rewriteEvents",
+        "pushEvents",
         "triedAgain",
         "waitingForStateFile",
         "waitingForTranscript",

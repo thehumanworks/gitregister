@@ -147,6 +147,41 @@ fn a_marker_without_a_process_stays_for_an_hour() {
     assert_eq!(status(a).get("hasPushWaiting"), Some(&Json::Bool(true)));
 }
 
+// REQ-QUERY-009, REQ-SYNC-008 (FORMATS section 8): the alias and the remote it follows each get their own markers.
+// Count files, including two that wait for the same remote. A successful sync can still leave all three behind.
+#[test]
+fn status_counts_every_push_even_when_the_remotes_repeat() {
+    let two = Two::sharing("ledger", gits()[0].clone());
+    let a = &two.a;
+    let mirror = a.dir.at("mirror");
+    git("/", &["init", "-q", "--bare", &mirror]);
+    git(&a.code, &["remote", "add", "mirror", &mirror]);
+    git(&a.code, &["config", "register.mirror.commits", "origin"]);
+    a.ok(&["share", "mirror", "ledger"]);
+    for (n, remote) in [(1, "origin"), (2, "origin"), (3, "mirror")] {
+        marker(a, n, remote, 30, None);
+    }
+    two.sync(a, &[], 0);
+    let out = a.run(&["status"]).out;
+    assert!(out.contains("3 events, 0 failed"), "{out}");
+    assert!(
+        out.contains("0 of sessions, 0 of commits, 0 of rewrites, 3 of pushes"),
+        "{out}"
+    );
+    assert!(out.contains("without a process number"), "{out}");
+    let json = a.run(&["status", "--json"]).json();
+    let waiting = json.get("waiting").unwrap();
+    assert_eq!(number(waiting, "events"), 3);
+    assert_eq!(number(waiting, "pushEvents"), 3);
+    assert!(list(waiting, "lowerBounds").is_empty());
+    let rows = list(&json, "remotes");
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row.get("hasPushWaiting"), Some(&Json::Bool(true)));
+    }
+    assert_eq!(a.queued(), [name(1), name(2), name(3)]);
+}
+
 // REQ-SYNC-008, REQ-QUERY-009
 // model: Sharing.EveryPushIsFollowedEverywhere
 // model: AutoSync.NothingWaitsWithoutAReason

@@ -611,8 +611,7 @@ impl Round {
         if let (Some(tried), Some((after, _))) = (&self.tried, counted) {
             // The news about an event that had no room, was in a rebase or was not taken is gone in the next round. So only
             // those are named that this round knows to wait.
-            let after = after.without(&aside).with_decided(waiting);
-            let after = after.with_unreached(unreached);
+            let after = after.without(&aside).waiting_for(waiting, unreached);
             ended.tried = (after != *tried).then_some(after);
         }
         ended

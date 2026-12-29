@@ -13,15 +13,18 @@ use super::{Count, unwritten};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
     pub events: Count,
+    /// Remotes with at least one marker. Several pushes can wait for the same remote.
     pub pushed: BTreeSet<String>,
+    pub without_process: bool,
     /// Those that were given up, in `events/failed`.
     pub failed: Count,
     /// Entries of both directories that are no events.
     pub others: Count,
-    /// Of the events: those of a session, of a commit and of a rewrite.
+    /// Of the events: those of a session, of a commit, of a rewrite and of a push.
     pub sessions: Count,
     pub commits: Count,
     pub rewrites: Count,
+    pub pushes: Count,
     /// The events that failed before and are tried again by the next drain.
     pub tried_again: Count,
     /// The events of sessions whose state file cannot be written, and the commits that name such a session. They wait for as long as
@@ -54,6 +57,7 @@ pub fn count(
     let failed = of_directory(host, &format!("{directory}/failed"), bounds.entries)?;
     let mut waiting = Waiting {
         pushed: BTreeSet::new(),
+        without_process: false,
         events: events.count(events.names.len()),
         failed: failed.count(failed.names.len()),
         others: Count {
@@ -63,6 +67,7 @@ pub fn count(
         sessions: events.count(0),
         commits: events.count(0),
         rewrites: events.count(0),
+        pushes: events.count(0),
         tried_again: events.count(0),
         unwritten: events.count(0),
         undecided: events.count(0),
@@ -87,7 +92,8 @@ pub fn count(
                         Body::Rewrite(_) => &mut waiting.rewrites,
                         Body::Pushed(push) => {
                             waiting.pushed.insert(push.remote.as_str().to_string());
-                            continue;
+                            waiting.without_process |= push.pusher.is_none();
+                            &mut waiting.pushes
                         }
                     },
                     // It is of a newer version or damaged, and the next drain says so. It counts as an event and no more.
@@ -100,6 +106,7 @@ pub fn count(
                         &mut waiting.sessions,
                         &mut waiting.commits,
                         &mut waiting.rewrites,
+                        &mut waiting.pushes,
                         &mut waiting.undecided,
                         &mut waiting.unwritten,
                     ] {
@@ -114,6 +121,7 @@ pub fn count(
         waiting.sessions.is_exact = false;
         waiting.commits.is_exact = false;
         waiting.rewrites.is_exact = false;
+        waiting.pushes.is_exact = false;
         waiting.undecided.is_exact = false;
         waiting.unwritten.is_exact = false;
     }
@@ -259,6 +267,7 @@ mod tests {
             let bounds = Bounds { opened, ..BOUNDS };
             let waiting = count(&mut host, "/r", bounds, Some(&Tried::new())).unwrap();
             assert_eq!(waiting.unwritten, expected);
+            assert_eq!(waiting.pushes, expected);
             assert_eq!((waiting.sessions, waiting.undecided), (expected, expected));
         }
     }
