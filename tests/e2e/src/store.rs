@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::repo::FIRST_COMMIT;
-use crate::{Env, Json, Picture, Run, sha256};
+use crate::{Env, Json, Picture, Repo, Run, sha256};
 
 pub const LEDGER: &str = "refs/register/ledger";
 pub const LEDGER_FORMAT: &str = "gitregister-ledger 1\n";
@@ -82,6 +82,21 @@ impl Store {
             register,
             path,
         }
+    }
+
+    /// What a bare repository that is somebody's remote holds under `refs/register/`, read as a store is read. The
+    /// repository is its own register directory here.
+    pub fn of_remote(remote: &Repo) -> Store {
+        Store {
+            env: remote.env.clone(),
+            register: remote.dir.clone(),
+            path: remote.dir.clone(),
+        }
+    }
+
+    /// Whether this is a remote, which has branches beside the register's refs.
+    pub(crate) fn is_remote(&self) -> bool {
+        self.register == self.path
     }
 
     pub fn exists(&self) -> bool {

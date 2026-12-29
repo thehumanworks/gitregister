@@ -127,7 +127,12 @@ pub struct Sandbox {
 impl Sandbox {
     #[allow(clippy::new_without_default)] // allow: a new sandbox writes to the disk, which `default()` would hide
     pub fn new() -> Sandbox {
-        let sandbox = Sandbox::empty();
+        Sandbox::with_git(None)
+    }
+
+    /// [`Sandbox::new`] in which everything runs the given `git`, gitregister and the other end of a transport included.
+    pub fn with_git(git: Option<&Path>) -> Sandbox {
+        let sandbox = Sandbox::plain(git);
         #[cfg(unix)]
         std::os::unix::fs::symlink(crate::binary(), sandbox.env.bin().join("git-register"))
             .expect("a link");
