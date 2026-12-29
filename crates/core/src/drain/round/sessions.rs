@@ -124,7 +124,7 @@ pub struct Folded {
 impl Round {
     /// Only worktrees with commits this round matter. A path with no absolute, unambiguous location
     /// names none. Neither this lookup nor the paths it examines are written to a state file.
-    fn infer_work(&mut self, session: &SessionKey, facts: &SessionFacts) {
+    pub(super) fn infer_work(&mut self, session: &SessionKey, facts: &SessionFacts) {
         if self.worktrees.len() < 2 || self.batch.commits.is_empty() {
             return;
         }
