@@ -52,7 +52,15 @@ The eight focused tests in `cli` match `workspace_overflow`,
 The unchanged bodies were also called individually against the
 pre-fix libraries from `3089180`, with Rust's abort-on-panic dev
 profile. Both overflow cases and five paused cases failed. The older
-control with a valid watch passed.
+control with a valid watch passed. Running those same bodies against the
+libraries built at `216aeef` gave eight passes and no failures. The
+subsequent reader cleanup did not change the scan, drain or those tests.
+To run the same cases in the ordinary Cargo test harness, use
+
+```sh
+cargo test --offline --locked -p gitregister --test cli -- \
+  workspace_overflow a_paused_ a_watch_cannot_open_a_session_or_override_a_pause
+```
 
 ## Other issues found in integration tests
 

@@ -39,8 +39,12 @@ The commit IDs in these notes identify the original local sequence. Git
 transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
-`598248f`, has the tree of `f7673f2`. The pull request targets GitHub
-`main`. No GitLab branch was pushed.
+`598248f`, has the tree of `f7673f2`. After normal Git access returned,
+all 114 original commits through `3685f99` were pushed to the separate
+branch `codex/gitregister-original-history-1229`. In a new bare repository
+the fetched commit list matched exactly, `git fsck --full` passed and
+`3685f99` had the same tree as draft head `f00c153`. The pull request
+targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
 
@@ -52,7 +56,7 @@ identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
   two definitions. No hosted pipeline was started.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `d060bfb`.
+  format checks and `nixfmt --check flake.nix` passed on `6c7da97`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
   passed at `b26d14d`, including the reader cleanup and two late-rebase cases.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
@@ -72,8 +76,9 @@ identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
   the fixes for the first review.
 - [x] [First independent review](reviews/integration-2026-12-29.md).
   All three findings have changes in the tree. Seven new regressions
-  reproduced the faults on the earlier product.
-- [ ] Verification of the fixes and the second independent pass.
+  reproduced the faults on the earlier product. The same tests and a
+  control all passed on the corrected product.
+- [ ] Second independent pass over the integrated fixes and evidence.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. The catalogue has since grown. Strict Nix
