@@ -145,7 +145,14 @@ fn a_purged_session_cannot_come_back() {
                 assert_eq!(result.at("result").text(), "purged", "{name}");
             }
             let event = late.leave_event(&scene.sandbox, repo);
-            quiet(repo, &["drain"]).ok();
+            e2e::eventually(
+                "the event of the purged session was consumed",
+                || {
+                    quiet(repo, &["drain"]).ok();
+                    (!event.exists()).then_some(())
+                },
+                || repo.state_of_the_register(),
+            );
             assert!(!event.exists(), "the event still waits");
             assert!(refs_of(&repo.store(), &session).is_empty());
             assert_nowhere(&words, &[&repo.store()]);

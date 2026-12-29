@@ -19,6 +19,15 @@ const SQUASH: (&str, &str) = ("GIT_SEQUENCE_EDITOR", "sed -i.old -e '2,$s/^pick/
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 impl World {
+    /// When the session has ended, wait for the work itself. A fast return can
+    /// also mean that another drain still has the queue (ARCHITECTURE §5.1).
+    pub fn drains_until_empty(&self) {
+        wait_until("the last events were never processed", || {
+            self.ok(&["drain"]);
+            self.waiting() == 0
+        });
+    }
+
     /// Runs a drain that gets the lock. On a busy machine the drain of a hook can have it for so long that another one gives up and
     /// says nothing. One that took less time than that did not give up.
     pub fn drains(&self) {

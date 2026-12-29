@@ -91,7 +91,7 @@ fn an_amended_commit_has_the_session_of_the_old_one() {
         let second = world.id("HEAD");
         world.git(&["commit", "-q", "--amend", "-m", "and once more"]);
         assert_ne!(first, second);
-        world.drains();
+        world.drains_until_empty();
         assert_eq!(shown(&world, "HEAD"), [amended(&second)], "{format}");
         assert_eq!(world.waiting(), 0);
     }
@@ -123,7 +123,7 @@ fn commits_that_wait_for_a_transcript_pass_the_session_on() {
         assert!(!out.contains(CLAUDE_ID), "{out}");
 
         world.says("Stop");
-        world.drains();
+        world.drains_until_empty();
         assert_eq!(world.waiting(), 0, "{command:?}");
         for (n, old) in made.iter().enumerate() {
             let new = format!("HEAD~{}", count - 1 - n);
