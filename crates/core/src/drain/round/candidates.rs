@@ -371,6 +371,9 @@ impl Round {
             cwd: by.worktree.clone(),
             is_outside: false,
         };
+        if !self.states.contains_key(session) {
+            self.found.insert(session.clone());
+        }
         self.fold(&event);
     }
 

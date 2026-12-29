@@ -1326,3 +1326,36 @@ fn resumed() {
     assert!(is_linked(&fixture, &commit, &key('d')));
     assert!(!fixture.log().contains("tries="), "{}", fixture.log());
 }
+
+// REQ-CAPTURE-009, REQ-NFR-004, REQ-LINK-008: a commit waits for a session that is open. Another
+// session already made it, but import had no event to tell the drain where that session worked.
+// model: Drain.NoLinkIsLate, Drain.QuietQueueIsDecided (FirstStart, FirstStop, FirstNamed)
+#[test]
+fn first_event_after_an_import() {
+    for first in [Some(Phase::Start), Some(Phase::Stop), None] {
+        let (fixture, [nameless, named], text) = named_by_one();
+        let transcript = fixture.tells('b', &text);
+        assert_eq!(fixture.run(&["import", &transcript]).status, 0);
+        let open = commits_at_60(&fixture, 'a', &fixture.code, &named);
+        fixture.tells('a', before_the_calls(&open));
+        fixture.says(1, 1, Phase::Start, 'a', &fixture.code);
+        fixture.queue_commit(2, 59, &nameless);
+        fixture.drain_with(&mut at(&fixture, 81));
+        assert_eq!(fixture.queued(), [name(2)]);
+        assert!(!is_linked(&fixture, &nameless, &key('b')));
+        match first {
+            Some(phase) => fixture.says(3, 1, phase, 'b', &fixture.code),
+            None => fixture.queue(3, of_the_named(&fixture, &named)),
+        }
+        fixture.drain_with(&mut at(&fixture, 82));
+        assert!(is_linked(&fixture, &nameless, &key('b')), "{first:?}");
+        let mut quiet = at(&fixture, 83);
+        fixture.drain_with(&mut quiet);
+        assert_eq!(
+            (quiet.locked, quiet.reads_of(&transcript)),
+            (0, 0),
+            "{first:?}"
+        );
+        assert!(quiet.git.is_empty(), "{first:?}");
+    }
+}

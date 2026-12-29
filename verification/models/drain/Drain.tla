@@ -20,7 +20,7 @@
 \* `state/sessions/` cannot be written in a round, whatever became of the captures, or never again (`CannotWriteStates`). With
 \* `StatesFail` that happens in one round more in every scenario.
 \*
-\* THE RULES THAT CAN BE SWITCHED OFF. Six are of D73 and D82, three of D92 (M7-5, items 78 and 79) and three of D104 (item 128). These
+\* THE RULES THAT CAN BE SWITCHED OFF. Six are of D73 and D82, three of D92 (M7-5, items 78 and 79), three of D104 (item 128), and one of M3-24. These
 \* are the names in `Changes`. With all of them the model is the specification as it is written, and so it is in every configuration.
 \* This is what TLC finds without one of them. The number is the length of the trace. With two workers it can differ by a step or two,
 \* and by more for a temporal property.
@@ -58,6 +58,10 @@
 \*                     marker names the session, and a commit that names nobody was decided without it.
 \*                       NoLinkIsOverlooked       NamedAtOnce 8, NamedPaused 7
 \*                       NoEventIsLost            NamedByAnother 11, NamedFamily 11, NamedNoRoom 12
+\*   first-is-news     The first event of a session that this clone has captured without one (`import`, `scan`), or the marker that finds
+\*                     such a session, is news once. Before, a commit that waited for another open session heard nothing of it until that
+\*                     one had news or the commit's day was over: late, not lost.
+\*                       NoLinkIsLate             FirstStart 18, FirstFamily 18, FirstNamed 19, FirstNamedOnly 17
 \* For `last-capture`, "the last capture is what the ledger and the store have; `state/facts/` only saves reading it" (5.2, D88). That
 \* file can be older: a drain goes on when it could not be written. By the file alone `Vanishes` fails as it does without the rule.
 \*
@@ -79,11 +83,6 @@
 \* also find that it may not look into a directory. Then it knows no file that it could write down, and the commit fails (5.3). In a copy
 \* the other commits are decided in that round, and that breaks NoEventIsLost, too (10). When those of the same worktree fail with the
 \* first one, it holds for all that are in the queue together.
-\*
-\* THE FIRST EVENT AFTER AN IMPORT. An `import` or a `scan` has captured a session before any event told of it. Then its first event comes,
-\* or a marker finds it, and nothing new is captured. A commit that waits for another open session hears nothing of that. When the first
-\* session made it, the link comes with the next news or with the day's end: late, and not lost. No promise here says so, because the
-\* commit waits for the other session on purpose. The cure is work of its own (packet M3-24).
 \*
 \* LEFT OUT, AND WHY THAT IS SAFE.
 \*   - What transcripts say, hashes, redaction, the evidence of a link. A transcript is here "as it is now", "as it was" or not there,
@@ -224,7 +223,7 @@ EXTENDS Naturals, FiniteSets, Sequences, TLC
 
 CONSTANTS
   Scenarios,   \* the scenarios to run: names of `Table`, and of `Families`
-  Changes,     \* the rules of the header that are switched on; all twelve are ARCHITECTURE as it is written
+  Changes,     \* the rules of the header that are switched on; all thirteen are ARCHITECTURE as it is written
   Drains,      \* after so many drains a quiet queue is decided
   FilesFail,   \* TRUE: once more than a scenario says, a transcript cannot be read from some moment on, perhaps not for long
   StatesFail   \* TRUE: in one round more than a scenario says, files of `state/sessions/` cannot be written
@@ -328,6 +327,16 @@ ByMarker ==
   [ ev |-> [c1 |-> Commit("w1", "S", "S"), c2 |-> Commit("w1", None, "S")], order |-> <<"c1", "c2">>, queue |-> {"c1", "c2"},
     maybe |-> {<<"S", "c1">>, <<"S", "c2">>}, grows |-> {"S"},
     phase |-> [S |-> "no"], cap |-> [S |-> "no"], sto |-> [S |-> "no"] ] @@ One
+
+\* A commit waits for Z, which is open. An `import` captured S, which made it, and then the first event of S comes.
+FirstEvent ==
+  [ ses |-> {"S", "Z"}, main |-> [S |-> "S", Z |-> "Z"], dirs |-> [S |-> {"w1"}, Z |-> {"w1"}],
+    ev |-> [s1 |-> Session("S", "start"), c1 |-> Commit("w1", None, "S")], order |-> <<"s1", "c1">>, queue |-> {"c1"},
+    decided |-> {"c1"}, comes |-> {"s1"}, times |-> 1, behind |-> {<<"Z", "c1">>},
+    phase |-> [S |-> "no", Z |-> "stop"], cap |-> [S |-> "same", Z |-> "same"], sto |-> [S |-> "same", Z |-> "same"] ] @@ Default
+\* The same, and the marker of another commit finds S.
+FirstMarked ==
+  [ ev |-> [c1 |-> Commit("w1", None, "S"), c2 |-> Commit("w1", "S", "S")], order |-> <<"c1", "c2">>, comes |-> {"c2"} ] @@ FirstEvent
 
 Table ==
   [ TwoWorktrees |->   \* the audit's first shape: a person's commit that waits for an idle session, before an agent's commit
@@ -479,6 +488,25 @@ Table ==
     Imported |->       \* a commit has waited since nobody knew its session, and then an `import` captured that one
       [ queue |-> {"c1"}, decided |-> {"c1"}, comes |-> {"c2"}, times |-> 1, maybe |-> {<<"S", "c1">>},
         cap |-> [S |-> "same"], sto |-> [S |-> "same"] ] @@ ByMarker,
+    FirstStart |-> FirstEvent,
+    FirstStop |-> [ ev |-> [s1 |-> Session("S", "stop"), c1 |-> Commit("w1", None, "S")] ] @@ FirstEvent,
+    FirstBoth |->      \* both come, the agent writes on, and its file cannot be read for a while
+      [ ev |-> [s1 |-> Session("S", "start"), s2 |-> Session("S", "stop"), c1 |-> Commit("w1", None, "S")],
+        order |-> <<"s1", "s2", "c1">>, comes |-> {"s1", "s2"}, times |-> 2, grows |-> {"S"}, breaks |-> 1, heals |-> TRUE ] @@ FirstEvent,
+    FirstFamily |->    \* a sub-session of S made the commit
+      [ ses |-> {"S", "T", "Z"}, main |-> [S |-> "S", T |-> "S", Z |-> "Z"], dirs |-> [S |-> {"w1"}, T |-> {"w1"}, Z |-> {"w1"}],
+        ev |-> [s1 |-> Session("S", "start"), c1 |-> Commit("w1", None, "T")], phase |-> [S |-> "no", T |-> "no", Z |-> "stop"],
+        cap |-> [S |-> "same", T |-> "same", Z |-> "same"], sto |-> [S |-> "same", T |-> "same", Z |-> "same"] ] @@ FirstEvent,
+    FirstReader |-> [ drains |-> {{"hook", "reader"}} ] @@ FirstEvent,
+    FirstPaused |-> [ pauses |-> 1 ] @@ FirstEvent,
+    FirstOnce |-> [ states |-> 1, cmd |-> "stopped", drains |-> {{"hook", "hook2"}} ] @@ FirstEvent,
+    FirstEver |-> [ states |-> Ever ] @@ FirstEvent,
+    FirstKill |-> [ kills |-> 1 ] @@ FirstEvent,
+    FirstNamed |-> FirstMarked,
+    FirstNamedOnce |-> [ states |-> 1, cmd |-> "stopped", drains |-> {{"hook", "hook2"}} ] @@ FirstMarked,
+    FirstNamedEver |-> [ states |-> Ever ] @@ FirstMarked,
+    FirstNamedOnly |-> \* the commit with the name is there from the first, and no event of S ever comes
+      [ queue |-> {"c1", "c2"}, comes |-> {}, times |-> 0, maybe |-> {<<"S", "c1">>, <<"S", "c2">>}, grows |-> {"S"} ] @@ FirstMarked,
     Ordinary |->       \* an agent commits, ends its turn and its session, beside a reader, and a drain is killed
       [ ev |-> [s1 |-> Session("S", "stop"), e1 |-> Session("S", "end"), c1 |-> Commit("w1", None, "S")],
         order |-> <<"s1", "e1", "c1">>, queue |-> {"c1"},
@@ -543,7 +571,7 @@ Families == {"Any", "AnyInTurns"}
 \* A name that is written wrong in a configuration is an error, and not a run that looks at less.
 ASSUME Scenarios # {} /\ Scenarios \subseteq DOMAIN Table \cup Families
 ASSUME Changes \subseteq {"only-first", "missing-is-news", "compare-secrets", "ask-store", "begin-anew", "last-capture", "fresh-first",
-                          "until-read", "family-news", "fold-again", "unwritten-stays", "found-for-all"}
+                          "until-read", "family-news", "fold-again", "unwritten-stays", "found-for-all", "first-is-news"}
 
 (***************************************************************************)
 (* The state                                                               *)
@@ -876,7 +904,9 @@ Named == {X.ev[c].marker : c \in {c \in Queue : Kind(c) = "commit"}} \ {None}
 \* decisions, and nobody needs to: the commit that found it was not decided then (`CannotWriteStates`), and finds it again.
 IsSilent(x) == Phases[x] \in {"no", "start"}
 SilentNews(x) ==
-  /\ x \in Named /\ IsSilent(x)
+  /\ \/ x \in Named
+     \/ "first-is-news" \in Changes /\ Phases[x] = "no" /\ \E e \in Queue : Kind(e) = "session" /\ X.ev[e].session = x
+  /\ IsSilent(x)
   /\ IF Phases[x] = "no" THEN cap[x].is # "no" ELSE cap[x].is = "old" \/ ("missing-is-news" \in Changes /\ cap[x].is = "no")
 
 \* The sessions that can have made a commit. Its own ones are those "known to have worked in that worktree", and the one that its
@@ -1159,7 +1189,10 @@ Round(p) ==
          copied  == {<<X.ev[w].new, l[2]>> : <<w, l>> \in {<<w, l>> \in q.copies \X (links \cup fresh) : l[1] = X.ev[w].old}}
          \* "A name goes when news arrives that a round cannot use" (FORMATS 6): a commit that this round took for one that waits. So it is
          \* also when the state file of that session cannot be written, because the next round knows the session all the same.
-         missed  == {c \in t.idle : \E x \in Hears(c, ph, t.names) \cap caps : cap[x].is # "same"}
+         \* What the search found is news too when it was captured before (`first-is-news`).
+         missed  == {c \in t.idle : \E x \in Hears(c, ph, t.names) :
+                       \/ x \in caps /\ cap[x].is # "same"
+                       \/ "first-is-news" \in Changes /\ x \in t.begun /\ cap[x].is # "no"}
          waiting == ((t.idle \cap Handled(me)) \ missed) \cup waits \cup q.rests
          dropped == {c \in t.left : c \in noted /\ c \in minute}
          fails   == s.fails \cup t.fails
@@ -1586,6 +1619,14 @@ IsHeldUp(e) ==
 AllNames == UNION {DOMAIN Table[s].ev : s \in Scenarios \ Families}
 \* (`IsHeldUp(e) ~> ~IsHeldUp(e)` says the same, and gives TLC one branch more to check for each name.)
 NoEventIsHeldUp == \A e \in AllNames : []<>~IsHeldUp(e)
+
+\* NO LINK IS LATE. What the store shows of the session that made a commit is in the ledger, also while the commit waits for others.
+NoLinkIsLate ==
+  quiet /\ since >= Drains /\ ~paused =>
+    \A c \in Commits \cap Queue :
+      LET x == X.ev[c].by
+      IN x # None /\ X.ev[c].marker \in {None, x} /\ Free(c) /\ ~IsLeft(c) /\ x \in Candidates(c, Phases) /\ c \in sto[x].past
+         => <<c, x>> \in links
 
 \* About the model and not about the product: `Fairness` is written by hand, because TLC would try all of `Next` for each ENABLED, and
 \* this says that each of its conditions is the one under which the step can be taken. It is slow, so it is for a change of the steps

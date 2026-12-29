@@ -66,7 +66,7 @@ pub struct Opening {
     pub others: BTreeSet<EventName>,
     /// What rewrites of the queue replaced that are not among `files`.
     pub replaced: Replacements,
-    /// Of the sessions that markers of the queued commits name, those with news of which no event tells: this clone has
+    /// Of the sessions that markers or events of the queue name, those with news beyond the event itself: this clone has
     /// captured one that has no state, as after an `import`, or one is silent ([`SessionState::is_silent`]) and its files are
     /// not as at its last capture any more ([`crate::capture::Captured::has_changed`]), or nothing says how they were then. With
     /// each of them the sessions above it, as in [`Family::above`]: a commit waits for the whole family of a session.
@@ -168,6 +168,7 @@ pub fn begin(opening: Opening) -> Begun {
         barred: BTreeSet::new(),
         damaged: BTreeSet::new(),
         news: opening.news,
+        found: BTreeSet::new(),
         unlisted: None,
         families: BTreeMap::new(),
         to_store: BTreeSet::new(),
@@ -244,6 +245,8 @@ struct Round {
     damaged: BTreeSet<SessionId>,
     /// As in [`Opening::news`].
     news: BTreeSet<SessionKey>,
+    /// The sessions whose first state this round obtained from a marker search.
+    found: BTreeSet<SessionKey>,
     /// Why nobody knows all sessions that can have made a commit.
     unlisted: Option<Unlisted>,
     families: BTreeMap<SessionKey, Family>,

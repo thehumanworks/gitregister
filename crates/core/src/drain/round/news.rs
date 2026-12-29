@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use super::finish::Applied;
 use super::{Fate, Round};
+use crate::drain::Looked;
 use crate::ids::SessionKey;
 
 impl Applied {
@@ -19,13 +20,30 @@ impl Applied {
         let mut new: Vec<(&SessionKey, BTreeSet<&SessionKey>)> = Vec::new();
         for (main, family) in &self.round.families {
             for (session, looked) in family.members(main) {
-                if looked.is_new()
-                    && let Some((Some(captured), _)) = self.cached(session, looked)
-                {
-                    let snapshot = (session.clone(), captured.snapshot.clone());
-                    if round.carried.told.insert(snapshot) {
-                        new.push((session, family.line(main, session)));
+                // A marker can have found a session captured before its first event. An import
+                // need not have written facts, in which case the unchanged file was read again.
+                let found = self.round.found.contains(session);
+                let snapshot = match looked {
+                    Looked::AsCaptured(facts) if found => facts.snapshot(),
+                    Looked::Read {
+                        facts,
+                        before: Some(previous),
+                        ..
+                    } if found && previous == facts.snapshot() => previous,
+                    _ if looked.is_new() => {
+                        let Some((Some(captured), _)) = self.cached(session, looked) else {
+                            continue;
+                        };
+                        &captured.snapshot
                     }
+                    _ => continue,
+                };
+                if round
+                    .carried
+                    .told
+                    .insert((session.clone(), snapshot.clone()))
+                {
+                    new.push((session, family.line(main, session)));
                 }
             }
         }

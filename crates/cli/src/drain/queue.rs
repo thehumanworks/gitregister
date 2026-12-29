@@ -412,13 +412,21 @@ impl Queue {
         moved
     }
 
-    /// The sessions that the markers of the commits name.
-    pub fn named_sessions(&self) -> BTreeSet<SessionKey> {
+    /// The sessions named by commit markers and those of the session events beside the commits.
+    pub fn named_sessions(&self) -> (BTreeSet<SessionKey>, BTreeSet<SessionKey>) {
         let batch = batch(self.files(), &Carried::default());
-        let commits = batch.commits.iter();
-        commits
-            .flat_map(|queued| queued.event.markers.sessions())
-            .collect()
+        if batch.commits.is_empty() {
+            return Default::default();
+        }
+        let named = batch
+            .commits
+            .iter()
+            .flat_map(|queued| queued.event.markers.sessions());
+        let told = batch
+            .sessions
+            .into_iter()
+            .map(|queued| queued.event.session);
+        (named.collect(), told.collect())
     }
 
     /// The worktrees in which a rebase has told of its commits in the last seconds before `now`.

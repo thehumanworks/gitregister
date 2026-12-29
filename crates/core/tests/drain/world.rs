@@ -339,17 +339,33 @@ impl World {
             true => Ok(Parsed::Known(Tried::new())),
             false => Tried::parse(&self.tried),
         };
-        let named = self.queue.values().filter_map(|bytes| {
+        let mut markers = BTreeSet::new();
+        let mut events = BTreeSet::new();
+        let mut has_commits = false;
+        for bytes in self.queue.values() {
             let Ok(event::Parsed::Known(event)) = event::parse(bytes) else {
-                return None;
+                continue;
             };
             match event.body() {
-                Body::Commit(commit) => Some(commit.markers.sessions()),
-                _ => None,
+                Body::Commit(commit) => {
+                    has_commits = true;
+                    markers.extend(commit.markers.sessions());
+                }
+                Body::Session(event) => {
+                    events.insert(event.session.clone());
+                }
+                _ => {}
             }
-        });
+        }
+        if has_commits {
+            markers.extend(events.into_iter().filter(|session| {
+                !self
+                    .states
+                    .contains_key(&(Directory::Sessions, session.id().clone()))
+            }));
+        }
         let mut news: BTreeSet<SessionKey> = BTreeSet::new();
-        for session in named.flatten().filter(|session| self.has_news(session)) {
+        for session in markers.into_iter().filter(|session| self.has_news(session)) {
             news.extend(self.above(&session));
             news.insert(session);
         }
