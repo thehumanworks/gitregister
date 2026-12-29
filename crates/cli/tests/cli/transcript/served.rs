@@ -295,12 +295,24 @@ impl Served {
 
     /// Runs the command, with one step before each command of Git that asks the remote. After the last step the remote stands still.
     /// `adds` is what its ledger has at the start. The process can end after one of its calls.
-    pub fn runs(&self, mut adds: Vec<Add>, steps: Vec<Step>, killed_at: Option<usize>) -> Run {
+    pub fn runs(&self, adds: Vec<Add>, steps: Vec<Step>, killed_at: Option<usize>) -> Run {
+        self.runs_in(adds, steps, killed_at, false)
+    }
+
+    /// The same schedule, also on a filesystem on which the lock is unsupported.
+    pub fn runs_in(
+        &self,
+        mut adds: Vec<Add>,
+        steps: Vec<Step>,
+        killed_at: Option<usize>,
+        without_locks: bool,
+    ) -> Run {
         for what in ["runs", "packs"] {
             let _ = std::fs::remove_file(format!("{}.{what}", self.remote.program));
         }
         let had = Rc::new(RefCell::new(Vec::new()));
         let mut machine = self.two.machine(&self.two.b);
+        machine.without_locks = without_locks;
         machine.fault = killed_at.map(|at| (at, Fault::EndsAfter));
         let (remote, seen) = (self.remote.clone(), had.clone());
         let mut steps = steps.into_iter();

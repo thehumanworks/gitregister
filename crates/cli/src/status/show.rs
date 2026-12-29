@@ -79,6 +79,9 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     if let Some(path) = &facts.blocked {
         rows.push(("",format!("a drain cannot remove {path:?}. Check its contents and permissions, then run '{program} repair'")));
     }
+    if let Some(path) = &facts.ref_lock {
+        rows.push(("",format!("Git cannot write beside {path:?}. When no other gitregister or Git command is at work here, run '{program} repair --nothing-running'")));
+    }
     if facts.waiting.others.number > 0 {
         rows.push(("", others(facts.waiting.others)));
     }

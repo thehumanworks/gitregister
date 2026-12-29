@@ -573,9 +573,12 @@ pub fn leave(store: &str, path: &str) {
 fn leftovers_are_counted_by_kind() {
     let fixture = Fixture::with_store("sha1");
     let store = fixture.store();
-    let warns = |found: &str| {
+    let warns = |found: &str, locked: bool| {
         let ran = fixture.run(&["doctor"]);
-        assert_eq!(ran.status, 0);
+        assert_eq!(ran.status, if locked { 2 } else { 0 });
+        if locked {
+            assert!(ran.out.contains(".lock"));
+        }
         expect(&ran, "leftovers", "warn", found, Some("gitregister repair"));
     };
     for (path, count) in LEFTOVERS {
@@ -587,7 +590,10 @@ fn leftovers_are_counted_by_kind() {
             ),
             false => String::new(),
         };
-        warns(&(leftovers_say(count) + &file));
+        warns(
+            &(leftovers_say(count) + &file),
+            path.starts_with("refs/") && path.ends_with(".lock"),
+        );
         if path.contains("/tmp/") {
             git(&store, &["update-ref", "-d", path]);
         } else if path.contains("/signing/") {
@@ -604,7 +610,7 @@ fn leftovers_are_counted_by_kind() {
         "; the file {:?} is of a `git gc` that is at work or was interrupted",
         format!("{store}/gc.pid.lock")
     );
-    warns(&(leftovers_say([1, 6, 1, 4, 1]) + &files));
+    warns(&(leftovers_say([1, 6, 1, 4, 1]) + &files), true);
 }
 
 // REQ-INST-003, DECISIONS D80: a pack without its index is named, and so is the file of the `git gc` that it waits for.
@@ -831,7 +837,8 @@ fn a_ref_in_the_way_of_the_register_is_named_and_the_fix_says_how_it_goes() {
             &found,
             Some("gitregister repair"),
         );
-        assert_eq!(ran.status, 1);
+        assert_eq!(ran.status, 2);
+        assert!(ran.out.contains("refs/register/ledger.lock"));
         let ran = fixture.run(&["repair"]);
         assert_eq!(ran.status, 2, "{}", ran.out);
         let commands = ran.out.split("delete it with: ").skip(1);
@@ -936,7 +943,7 @@ fn what_is_in_the_place_of_the_sign_of_a_waiting_command_is_named() {
                 machine.without_locks = true;
                 let ran = run_on(&["doctor"], &mut machine);
                 let fix = Some("keep the repository on a local disk");
-                expect(&ran, "lock", "warn", "two commands at once are safe", fix);
+                expect(&ran, "lock", "warn", "this filesystem has no locks", fix);
                 assert!(!ran.out.contains("lock.wait"), "{}", ran.out);
             }
             fs::rename(&sign, &aside).unwrap();

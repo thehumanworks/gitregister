@@ -29,6 +29,15 @@ pub fn step(
     if place.lock != Locked::Held {
         return Some(Vec::new());
     }
+    remove(machine, place, step)
+}
+
+/// The caller must have the operating system lock or the ledger's lock file during step 5 of repair (D94).
+pub(super) fn remove(
+    machine: &mut impl Machine,
+    place: &Place<'_>,
+    step: &mut Step,
+) -> Option<Vec<Damaged>> {
     let found = match place.open(machine).remove_no_objects() {
         Ok(found) => found,
         Err(error) => {

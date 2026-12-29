@@ -449,6 +449,58 @@ impl<H: Host> Store<'_, H> {
         }
     }
 
+    /// A ref lock, even when it is too young to count as a leftover. Nothing removes it on this look.
+    pub fn ref_lock(&mut self) -> Result<Option<String>, StoreError> {
+        let mut seen = Seen::default();
+        self.ref_files(&mut seen);
+        if let Some(problem) = seen.problem {
+            return Err(problem);
+        }
+        Ok(seen.files.into_iter().next().map(|(_, path)| path))
+    }
+
+    fn ref_files(&mut self, seen: &mut Seen) {
+        // Git takes no ref with a name that ends like this, so each of these is a lock.
+        let mut directories = vec![REFS.to_string()];
+        while let Some(directory) = directories.pop() {
+            for entry in self.entries(&directory, seen) {
+                let path = format!("{directory}/{}", entry.name);
+                match entry.kind {
+                    EntryKind::File if path.ends_with(".lock") => {
+                        seen.files.push((Leftover::RefLock, path));
+                    }
+                    EntryKind::Dir => {
+                        directories.push(path);
+                        if directory == TEMP_REFS {
+                            seen.runs.push(entry.name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// These can hold content that Git never shows as an object, even after a successful gc.
+    pub(super) fn unfinished(&mut self) -> Result<Vec<String>, StoreError> {
+        let seen = self.look();
+        if let Some(problem) = seen.problem {
+            return Err(problem);
+        }
+        let mut paths = seen.without_index;
+        paths.extend(seen.files.into_iter().filter_map(|(kind, path)| {
+            matches!(
+                kind,
+                Leftover::UnfinishedPack
+                    | Leftover::UnfinishedObject
+                    | Leftover::CrashReport
+                    | Leftover::Keep
+            )
+            .then_some(path)
+        }));
+        Ok(paths)
+    }
+
     /// Finds every file that is of one of the kinds, however old it is.
     fn look(&mut self) -> Seen {
         let mut seen = Seen::default();
@@ -466,25 +518,7 @@ impl<H: Host> Store<'_, H> {
             }
         }
 
-        // Git takes no ref with a name that ends like this, so each of these is a lock.
-        let mut directories = vec![REFS.to_string()];
-        while let Some(directory) = directories.pop() {
-            for entry in self.entries(&directory, &mut seen) {
-                let path = format!("{directory}/{}", entry.name);
-                match entry.kind {
-                    EntryKind::File if path.ends_with(".lock") => {
-                        seen.files.push((Leftover::RefLock, path));
-                    }
-                    EntryKind::Dir => {
-                        directories.push(path);
-                        if directory == TEMP_REFS {
-                            seen.runs.push(entry.name);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        self.ref_files(&mut seen);
 
         let packs: BTreeSet<String> = self.files("objects/pack", &mut seen).into_iter().collect();
         for name in &packs {

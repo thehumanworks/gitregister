@@ -976,7 +976,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[NOTHING_RUNNING],
         json: true,
         help: &[
-            "Removes what interrupted writes left, records captures of which only the transcript arrived, removes files of local state that cannot be used, names sessions that are damaged, tries again the events that failed, and packs the store. It never deletes a record or a transcript.",
+            "Removes what interrupted writes left, records captures of which only the transcript arrived, removes files of local state that cannot be used, names sessions that are damaged, tries again the events that failed, and packs the store. It never deletes a record or a transcript, but for a purge that was begun.",
             "With --nothing-running you say that no other gitregister or Git command is at work in this repository. It then also removes what only a person can tell from the work of a running program: on a file system without locks the locks of Git and young leftovers, and anywhere the lock of an interrupted 'git gc' and a pack that Git cannot use and nothing needs. It never deletes a ref that it did not make: it names one that is in the way, and the command for it.",
             "The exit status is 2 when something remains that it cannot put right. Each such thing has a line that says what to do.",
         ],

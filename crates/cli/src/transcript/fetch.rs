@@ -5,15 +5,15 @@ use register_core::check::SnapshotState;
 use register_core::event::RemoteName;
 use register_core::ids::SessionKey;
 use register_core::sync::demand::{Refused, order};
-use register_host::{Layout, LedgerPart, Locked};
+use register_host::{Layout, LedgerPart};
 
 use super::bring::{Bringing, Reply};
-use super::missing::{elsewhere, nobody_asked, not_got, without_locks};
+use super::missing::{elsewhere, nobody_asked, not_got};
 use super::told::Told;
 use super::{Asked, Lacks, find};
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
-use crate::place::{open, still_there, take_lock};
+use crate::place::{open, still_there};
 use crate::sync::left;
 use crate::sync::settings::Settings;
 use crate::{advice, config};
@@ -134,7 +134,6 @@ fn ask(
     })?;
     let missing = match done {
         End::Found(answer) => return Ok(answer),
-        End::NoLock => without_locks(&lacks, program),
         End::Nobody => nobody_asked(&lacks, program),
         End::Exhausted(_) => not_got(&lacks, &std::mem::take(&mut told.said), program),
     };
@@ -164,19 +163,12 @@ pub(crate) fn for_policy<M: Machine>(
             ));
             SnapshotState::RemoteNotReached
         }
-        End::NoLock => {
-            diagnostics.notes.push(
-                "This file system has no locks, so no transcript can be fetched.".to_string(),
-            );
-            SnapshotState::RemoteNotReached
-        }
     };
     Ok((state, diagnostics.notes))
 }
 
 enum End<T> {
     Found(T),
-    NoLock,
     Nobody,
     Exhausted(SnapshotState),
 }
@@ -194,12 +186,6 @@ fn ask_until<M: Machine, T>(
     if remotes.is_empty() {
         return Ok(End::Nobody);
     }
-    let lock = take_lock(machine, layout, program)?;
-    // The system releases it when this program ends, if this fails.
-    let _ = machine.unlock(&layout.lock());
-    if lock == Locked::Unsupported {
-        return Ok(End::NoLock);
-    }
     let config = config::read(machine).map_err(|error| advice::of_config(&error, program))?;
     let mut missing = SnapshotState::NoRemoteHasIt;
     for remote in &remotes {
@@ -213,9 +199,7 @@ fn ask_until<M: Machine, T>(
         let brought = bringing.bring(machine, told);
         // Nothing more is asked for a register that went meanwhile.
         still_there(machine, program)?;
-        let Some(reply) = brought? else {
-            return Ok(End::NoLock);
-        };
+        let reply = brought?;
         if let Some(answer) = found(machine)? {
             return Ok(End::Found(answer));
         }

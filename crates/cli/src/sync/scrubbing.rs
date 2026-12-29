@@ -124,14 +124,14 @@ pub(super) fn written(
     ))
 }
 
-/// Finish here in a hold of the lock. Re-read the ledger under it. The file stays when any step fails.
-pub fn finish(
+/// Check the tombstones and remove every ref of the scrub before the prune.
+pub(super) fn prepare(
     machine: &mut impl Machine,
     layout: &Layout,
-    note: &mut Purging,
+    note: &Purging,
     lock: Locked,
     program: &str,
-) -> Result<(), String> {
+) -> Result<SessionId, String> {
     let session = note
         .session()
         .cloned()
@@ -141,20 +141,30 @@ pub fn finish(
         return Err(repeat(&session, program));
     }
     remove_refs(machine, layout, note, (&session, &here), lock, program)?;
+    Ok(session.id().clone())
+}
+
+/// Finish here in a hold of the lock. Re-read the ledger under it. The file stays when any step fails.
+pub fn finish(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    note: &mut Purging,
+    lock: Locked,
+    program: &str,
+) -> Result<(), String> {
+    let id = prepare(machine, layout, note, lock, program)?;
     if lock == Locked::Unsupported {
-        return Err(format!(
-            "The file system has no locks. Content may still be here. When nothing else is running in this repository, run '{program} repair --nothing-running'."
-        ));
+        return Err(left::deferred(program));
     }
     let mut store = open(machine, layout);
     let removed = store
         .remove_unreferenced(lock)
         .and_then(|()| store.unreached());
     if let Some(unreached) = removed.map_err(|e| advice::of_store(&e, program))? {
-        return Err(left::kept_by(layout, &unreached, lock, program));
+        return Err(left::kept_by(layout, &unreached));
     }
     note.finish_here();
-    purging::write(machine, layout, session.id(), note, program)
+    purging::write(machine, layout, &id, note, program)
 }
 
 /// Keep other snapshots in our own tree. A remote ref is a copy, never edited. When the last remote is done the

@@ -116,6 +116,8 @@ pub struct Disturbed {
     pub before_removing: Option<Box<dyn FnMut()>>,
     /// What another program does just before a file is written, given its path.
     pub before_write: Option<OnPath>,
+    /// The source path just before a rename.
+    pub before_rename: Option<OnPath>,
     /// Whether the command may change hooks.
     pub installs: bool,
     /// Whether each file can be run, whatever mode it is given, as on a file system without permission bits.
@@ -235,6 +237,7 @@ impl Disturbed {
             while_removing: None,
             before_removing: None,
             before_write: None,
+            before_rename: None,
             installs: false,
             without_modes: false,
             is_full: false,
@@ -687,6 +690,12 @@ impl Host for &mut Disturbed {
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        if self.without_locks && path.ends_with("/refs/register/ledger.lock") {
+            self.begin_write(path);
+            self.changes.push(self.calls + 1);
+            self.counts_write();
+            return self.whole(|host| host.create_unsynced(path, bytes));
+        }
         let is_announced = self.without_locks && path.contains("/state/drains/");
         assert!(is_announced && self.drains, "created {path} as a hook does");
         self.begin_write(path);
@@ -771,6 +780,9 @@ impl Host for &mut Disturbed {
             return refusal;
         }
         self.changes.push(self.calls + 1);
+        if let Some(before) = &mut self.before_rename {
+            before(from);
+        }
         self.whole(|host| host.rename(from, to))
     }
 
@@ -791,6 +803,9 @@ impl Host for &mut Disturbed {
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
         if let Some(failed) = self.refusal(path) {
             return failed;
+        }
+        if path.contains("/state/drains/") {
+            self.changes.push(self.calls + 1);
         }
         self.whole(|host| host.remove_dir(path))
     }

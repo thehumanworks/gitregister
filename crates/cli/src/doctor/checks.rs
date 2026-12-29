@@ -285,7 +285,7 @@ fn of_lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
         Ok(Some(Locked::Held)) => ok("free"),
         Ok(Some(Locked::Busy)) => ok("held right now by another gitregister"),
         Ok(Some(Locked::Unsupported)) => warn(
-            "this filesystem has no locks; two commands at once are safe but do some work twice",
+            "this filesystem has no locks. Run commands one at a time",
             "keep the repository on a local disk",
         ),
     }
@@ -359,7 +359,9 @@ pub fn leftovers(
     let found = format!(
         "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files, {signatures} unfinished signatures{named}"
     );
-    if left.of(Leftover::ConfigLock) != 0 {
+    if left.of(Leftover::ConfigLock) != 0
+        || (!damaged.is_empty() && *lock == Ok(Some(Locked::Unsupported)))
+    {
         warn(format!("{found}{strange}"), alone)
     } else if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
         warn(

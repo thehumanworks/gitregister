@@ -94,7 +94,7 @@ impl Read<'_> {
             .remove_unreferenced(lock)
             .and_then(|()| store.unreached());
         if let Some(left) = removed.map_err(|e| advice::of_store(&e, self.program))? {
-            return Err(left::kept_by(self.layout, &left, lock, self.program));
+            return Err(left::kept_by(self.layout, &left));
         }
         Ok(())
     }

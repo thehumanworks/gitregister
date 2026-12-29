@@ -13,7 +13,8 @@ use checks::{Check, Outcome};
 
 /// The answer of `gitregister doctor`.
 pub fn run(machine: &mut impl Machine, program: &str, colour: bool) -> Answer {
-    let checks = facts::gather(machine, program).checks(program);
+    let facts = facts::gather(machine, program);
+    let checks = facts.checks(program);
     let has_failed = |check: &Check| matches!(check.outcome, Outcome::Fail { .. });
     Answer {
         lines: checks
@@ -25,7 +26,9 @@ pub fn run(machine: &mut impl Machine, program: &str, colour: bool) -> Answer {
             Json::Array(checks.iter().map(json).collect()),
         )],
         problem: None,
-        status: if checks.iter().any(has_failed) {
+        status: if facts.ref_lock().is_some() {
+            Status::Failed
+        } else if checks.iter().any(has_failed) {
             Status::No
         } else {
             Status::Done

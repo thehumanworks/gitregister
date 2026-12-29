@@ -48,6 +48,7 @@ struct Inside {
 
 /// What is looked at in a store.
 struct Content {
+    ref_lock: Option<String>,
     leftovers: Result<Left, StoreError>,
     /// The paths in the store of the files of single objects in which Git finds no object.
     damaged: Result<Vec<String>, StoreError>,
@@ -76,6 +77,11 @@ pub fn gather(machine: &mut impl Machine, program: &str) -> Facts {
 }
 
 impl Facts {
+    /// A lock that keeps the register from accepting writes, even when the ledger is readable.
+    pub fn ref_lock(&self) -> Option<&str> {
+        self.inside.as_ref()?.content.as_ref()?.ref_lock.as_deref()
+    }
+
     /// The outcome of every check, in the order of their names.
     pub fn checks(&self, program: &str) -> Vec<Check> {
         let skip = |why: &str| Outcome::Skip(why.to_string());
@@ -119,7 +125,10 @@ impl Facts {
                             layout,
                             program,
                         ),
-                        checks::ledger(&content.ledger, program),
+                        match self.ref_lock(){
+                            Some(path)=>checks::fail(format!("Git cannot write beside {path:?}"),format!("when no other gitregister or Git command is at work here, run '{program} repair --nothing-running'")),
+                            None=>checks::ledger(&content.ledger, program),
+                        },
                     ]),
                     None => outcomes.extend([(); 3].map(|()| skip("needs a register"))),
                 }
@@ -193,8 +202,11 @@ fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
         // Without an answer nothing is said of a loss.
         let (lost, packs) = lost.and_then(Result::ok).unwrap_or_default();
         Content {
+            ref_lock: Store::new(host, layout, Limits::default())
+                .ref_lock()
+                .unwrap_or(None),
             leftovers: leftovers(host, layout, &lock, &lost),
-            damaged: damaged(host, layout, &lock),
+            damaged: Store::new(host, layout, Limits::default()).no_objects(),
             due: due(host, layout),
             unread,
             packs,
@@ -326,18 +338,6 @@ fn lost<H: Host>(
         false => store.bad_packs(&lost)?,
     };
     Ok((lost, packs))
-}
-
-/// Without locks no repair of today takes such a file away (DECISIONS D96, point 7), so nobody is sent to one.
-fn damaged<H: Host>(
-    host: &mut H,
-    layout: &Layout,
-    lock: &Result<Option<Locked>, HostError>,
-) -> Result<Vec<String>, StoreError> {
-    if *lock == Ok(Some(Locked::Unsupported)) {
-        return Ok(Vec::new());
-    }
-    Store::new(host, layout, Limits::default()).no_objects()
 }
 
 /// Reads all of the store, without its lock. A purge can take away meanwhile what a ref led to when this began, so what seems to be

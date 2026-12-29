@@ -12,7 +12,6 @@ use register_host::Locked;
 
 use super::copies::Copies;
 use super::leaving::{self, Leaving};
-use super::left::kept_by;
 use super::purging::{self, Note};
 use super::receive::Run;
 use super::received::Outcome;
@@ -245,10 +244,7 @@ impl Run<'_> {
             // nothing was deleted for want of locks is said here, where it is known.
             let removed = leaving::remove(machine, layout, all, lock, program);
             problems.extend(removed.problems);
-            if let (Locked::Unsupported, Some(unreached)) = (lock, removed.unreached) {
-                let note = kept_by(layout, &unreached, lock, program);
-                arriving.notes.push(note);
-            }
+            arriving.notes.extend(removed.deferred);
         } else if arriving.scrubs.is_empty() && (has_scrubbed || !cleaned.dropped.is_empty()) {
             let removed = open(machine, layout).remove_unreferenced(lock);
             removed.map_err(|error| self.of_store(error))?;

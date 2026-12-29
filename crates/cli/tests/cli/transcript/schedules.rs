@@ -485,3 +485,45 @@ fn every_order_of_a_remote_keeps_the_promises() {
         assert!(ends.contains_key(word), "{word}: {ends:?}");
     }
 }
+
+// REQ-PRIV-002, REQ-SYNC-007. Reuse the locked generator and real protocols with unlocked writers.
+// A failed attempt can leave objects. The answer must tell the person how they go.
+// model: OnDemand.ItEnds
+// model: OnDemand.WhatIsPurgedHereHasNoRef
+// model: OnDemand.WhatStaysIsNamed
+#[test]
+fn a_fetch_without_locks_says_that_unreachable_objects_stay() {
+    for program in gits() {
+        let world = World::new(program);
+        let served = &world.served;
+        let mut left = 0;
+        for run in 0..if is_whole() { 160 } else { 16 } {
+            let mut rng = Rng::new(77 + run as u64);
+            let begun = &world.begun[run % world.begun.len()];
+            served.restores(&begun.saved);
+            served.speaks(2 * (run % 2));
+            let state = [FOREIGN, OLD, CHILD, NEW][run % 4];
+            let mood = [Mood::Calm, Mood::Broken, Mood::Calm, Mood::Busy][run % 4];
+            let adds = vec![Add::Entry];
+            served.remote.has(Some(state), &adds);
+            let steps = (0..30).map(|number| step(&mut rng, mood, number)).collect();
+            let result = served.runs_in(adds, steps, None, true);
+            let ran = &result.ran;
+            assert!(result.looks().len() <= 3 * 5);
+            let kept = served.kept();
+            assert!(!matches!(kept, Some(FOREIGN | CHILD)), "{run}: {ran:?}");
+            if ran.err.contains("was purged") {
+                assert!(kept.is_none(), "{run}: {ran:?}");
+            }
+            if !served.left().is_subset(&begun.left) {
+                assert_eq!(ran.status, 2, "{run}: {ran:?}");
+                assert!(
+                    ran.err.contains("repair --nothing-running"),
+                    "{run}: {ran:?}"
+                );
+                left += 1;
+            }
+        }
+        assert!(left > 0);
+    }
+}

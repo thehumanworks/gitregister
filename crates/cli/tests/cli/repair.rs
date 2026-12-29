@@ -3028,3 +3028,64 @@ pub(crate) fn whole_after_a_drain(kept: bool) {
         assert_eq!(twice.planted.verify().status, 0);
     }
 }
+
+// REQ-STORE-007. D90, D94. A failed index-pack is not proof of damage.
+// model: Store.WhatIsNeededIsNeverDeleted
+#[test]
+fn a_pack_that_a_ref_needs_stays() {
+    let planted = Planted::new("sha1");
+    let pack = lose_index(&planted);
+    let old = fs::read(&pack).unwrap();
+    let command = ["repair", "--nothing-running"];
+    let mut machine = Disturbed::new(&planted.fixture.code);
+    machine.without_locks = true;
+    machine.answers = Some((
+        "index-pack",
+        register_host::Output {
+            status: 128,
+            stdout: vec![],
+            stderr: b"fatal: File too large\n".to_vec(),
+        },
+    ));
+    let ran = run_on(&command, &mut machine);
+    assert_eq!(ran.status, 2, "{ran:?}");
+    assert!(
+        ran.out.contains(pack.rsplit_once('/').unwrap().1),
+        "{ran:?}"
+    );
+    assert_eq!(fs::read(&pack).unwrap(), old);
+    assert!(!machine.git.iter().any(|line| line.contains(" gc ")));
+    machine.answers = None;
+    let again = run_on(&command, &mut machine);
+    assert_eq!(again.status, 0, "{again:?}");
+    assert_eq!(planted.verify().status, 0);
+}
+
+// REQ-STORE-007, D96. A damaged loose file has a fixed name that a writer could reuse.
+// model: Store.OnlyLeftoversAreRemoved
+// model: Store.NoLeftoverStays
+#[test]
+fn a_file_that_is_no_object_waits_for_the_word() {
+    for needed in [true, false] {
+        let planted = Planted::new("sha1");
+        let copy = single_transcript(&planted);
+        git(&planted.store, &["repack", "-a", "-d", "-q"]);
+        let path = if needed {
+            copy
+        } else {
+            file_of(&planted.store, &"12".repeat(20))
+        };
+        put(&path, b"no object at all");
+        let mut machine = Disturbed::new(&planted.fixture.code);
+        machine.without_locks = true;
+        machine.before_git = Some(Box::new(|args| assert!(!args.contains(&"--prune=now"))));
+        let _ = run_on(&["repair"], &mut machine);
+        assert!(fs::exists(&path).unwrap());
+        machine.before_git = None;
+        let ran = run_on(&["repair", "--nothing-running"], &mut machine);
+        assert_eq!(ran.status, 0, "{ran:?}");
+        assert!(ran.out.contains("removed 1 damaged file"), "{ran:?}");
+        assert!(!fs::exists(path).unwrap());
+        assert_eq!(planted.verify().status, 0);
+    }
+}

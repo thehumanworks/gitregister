@@ -89,6 +89,40 @@ impl<H: Host> Store<'_, H> {
         })
     }
 
+    /// What an ordinary pack would have to do, before taking the ledger's lock file.
+    pub fn needs_pack(&mut self) -> Result<bool, StoreError> {
+        let (packs, unreachable, without_index) = self.packs()?;
+        if let Some(path) = without_index {
+            return Err(StoreError::PackWithoutIndex { path });
+        }
+        Ok(packs > 1 || unreachable > 1 || self.counts()?.0 > 0)
+    }
+
+    /// A gc can outlive its parent. Git alone takes over its file if the process is gone.
+    /// It can also fail later (a needed pack without its index), so it is the file we ask for afterwards.
+    pub fn probe_gc(&mut self) -> Result<(), StoreError> {
+        match self.host.metadata(&self.path(GC_PID)) {
+            Ok(_) => {}
+            Err(error) if error.is_not_found() => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+        if let Err(error) = self.host.remove_file(&self.path(GC_LOCK))
+            && !error.is_not_found()
+        {
+            return Err(error.into());
+        }
+        let _ = self.gc_with_refs(
+            "gc.pruneExpire=never",
+            "--prune=never",
+            Others::Nobody,
+            false,
+        );
+        if let Some(file) = self.file_of_gc()? {
+            return Err(StoreError::GcAtWork { file });
+        }
+        Ok(())
+    }
+
     /// Runs `git gc`. `cruft` is the setting that says whether what nothing reaches gets a pack of its own. When Git refuses
     /// beside the file of another one, the error names that file. When it fails, what it left under a temporary name goes, if there
     /// are locks.
