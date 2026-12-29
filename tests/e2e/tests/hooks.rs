@@ -1404,7 +1404,7 @@ fn the_marker_names_the_git_that_pushes() {
             };
             put_program(
                 &hooks.join("pre-push"),
-                &format!("#!/bin/sh\n{call}\nexit $?\n"),
+                format!("#!/bin/sh\n{call}\nexit $?\n"),
             );
         }
         let mut git = repo.env.command("git", &repo.dir);
