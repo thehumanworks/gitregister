@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Offline acceptance walk-through. Use the binary and the alias from a single build.
+# shellcheck source=scripts/lib/devshell.sh
+. "$(dirname "$0")/lib/devshell.sh"
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [ "$#" -eq 0 ] || [ "$1" = --page ]; then
+  (
+    cd "$root"
+    cargo build --package gitregister --bins --offline --locked
+  )
+  target=$(cd "$root" && cargo metadata --no-deps --offline --locked --format-version 1 | jq -er '.target_directory')
+  set -- "$target/debug" "$@"
+fi
+exec python3 -I "$root/docs/plan/kit/demo/check_demo.py" "$@"
