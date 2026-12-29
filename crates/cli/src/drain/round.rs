@@ -92,6 +92,7 @@ pub fn run(
     machine: &mut impl Machine,
     around: &mut Around<'_>,
     given: Given,
+    announced:Option<&str>,
 ) -> Result<(Ended, Did), Stopped> {
     let layout = around.layout;
     let worktrees = around.worktrees.iter();
@@ -231,7 +232,10 @@ pub fn run(
         let path = format!("{}/state/{directory}/{id}", layout.register());
         if file.directory != Directory::Sessions {
             cache.push((path, file.bytes));
-        } else if machine.write_unsynced(&path, &file.bytes).is_err() {
+        } else if let Err(error)=super::replace(machine,announced,&path,&file.bytes){
+            if announced.is_some() && error.is_not_found(){
+                return Err(Stopped::Host(super::WRITE,error))
+            }
             unwritten.insert(file.session);
         }
     }

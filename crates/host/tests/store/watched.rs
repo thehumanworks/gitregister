@@ -276,6 +276,16 @@ impl Host for Watched {
         panic!("the store writes no file itself")
     }
 
+    fn create_directory(&mut self,_:&str)->Result<bool,HostError>{
+        panic!("a store does not announce a drain")
+    }
+    fn write_from(&mut self,_:&str,_:&str,_:&[u8])->Result<(),HostError>{
+        panic!("a store does not write the state of a drain")
+    }
+    fn remove_temporaries(&mut self,_:&str,_:u64)->Result<u64,HostError>{
+        panic!("the store removes its own temporary files")
+    }
+
     fn create_unsynced(&mut self, _: &str, _: &[u8]) -> Result<bool, HostError> {
         panic!("the store writes no file itself")
     }

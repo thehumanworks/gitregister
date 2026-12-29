@@ -729,3 +729,26 @@ fn the_fake_lists_as_many_entries_as_the_real_one() {
     };
     assert_eq!(fake.list_dir("/many"), Err(refused));
 }
+
+// REQ-CAPTURE-009, REQ-STORE-007. A state replacement needs the drain's own directory, not the target's.
+// model: Announce.WhoWritesHasSeenWhatIsThere
+#[test]
+fn only_a_drain_that_still_has_its_directory_can_replace_a_state_file() {
+    on_both(|host,root|{
+        let mine=format!("{root}/state/drains/first");
+        let target=format!("{root}/state/sessions/one");
+        assert!(host.create_directory(&mine).unwrap());
+        assert!(!host.create_directory(&mine).unwrap());
+        host.write_from(&mine,&target,b"first").unwrap();
+        assert_eq!(host.read_file(&target,9).unwrap(),b"first");
+        assert!(host.list_dir(&mine).unwrap().entries.is_empty());
+        host.remove_dir(&mine).unwrap();
+        host.write_unsynced(&target,b"later").unwrap();
+        assert!(host.write_from(&mine,&target,b"earlier").unwrap_err().is_not_found());
+        assert!(host.metadata(&mine).unwrap_err().is_not_found());
+        assert_eq!(host.read_file(&target,9).unwrap(),b"later");
+        let absent=format!("{root}/missing/target");
+        assert!(host.write_from(&mine,&absent,b"x").unwrap_err().is_not_found());
+        assert!(host.metadata(&format!("{root}/missing")).unwrap_err().is_not_found());
+    });
+}

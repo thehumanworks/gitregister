@@ -214,6 +214,42 @@ pub(crate) fn append(at: &Path, line: &[u8]) -> io::Result<()> {
     private_file().append(true).open(at)?.write_all(line)
 }
 
+/// Write through this directory only while it is still there. Nothing creates a missing source directory.
+pub(crate) fn write_from(directory:&Path,to:&Path,bytes:&[u8],register:Option<&Path>)->io::Result<()>{
+    if !fs::symlink_metadata(directory)?.is_dir(){return Err(ErrorKind::NotADirectory.into())}
+    let temporary=Temporary::write_apart(&directory.join(TEMPORARY),bytes)?;
+    rename(&temporary.path,to,register).inspect_err(|_|temporary.remove())
+}
+
+/// D85. An announcement has only one owner, even if its name was guessed by another writer.
+pub(crate) fn create_directory(path:&Path)->io::Result<bool>{
+    match DirBuilder::new().mode(0o700).create(path){
+        Ok(())=>Ok(true),
+        Err(error) if error.kind()==ErrorKind::AlreadyExists=>Ok(false),
+        Err(error)=>Err(error),
+    }
+}
+
+/// The files of a killed writer under names of its own. Do not enter directories or follow links.
+pub(crate) fn remove_temporaries(path:&Path,now:u64,age:u64)->io::Result<u64>{
+    let mut count=0u64;
+    for entry in fs::read_dir(path)?{
+        let entry=entry?;
+        if !is_temporary(&entry.file_name()){continue}
+        let file=entry.path();
+        let info=match metadata(&file){
+            Ok(info)=>info,
+            Err(error) if error.kind()==ErrorKind::NotFound=>continue,
+            Err(error)=>return Err(error),
+        };
+        if info.kind==EntryKind::File && now.saturating_sub(info.modified)>age {
+            remove(&file)?;
+            count=count.saturating_add(1);
+        }
+    }
+    Ok(count)
+}
+
 /// Gives the file at `from` the name `to`, whose directory is made as [`create_parent`] does when it is not there.
 pub(crate) fn rename(from: &Path, to: &Path, register: Option<&Path>) -> io::Result<()> {
     match fs::rename(from, to) {
@@ -667,7 +703,9 @@ impl Temporary {
                 // written all the same: it waits until the store can be locked.
                 Ok(Locked::Busy) | Err(_) => break,
                 Ok(Locked::Unsupported) => {
-                    fs::remove_file(&path)?;
+                    // This was an empty probe. Another writer with no lock can already have discarded it.
+                    // The payload is written only under the exclusive name below.
+                    remove(&path)?;
                     break;
                 }
             }
@@ -689,14 +727,17 @@ impl Temporary {
 
     /// The same under a unique name, which needs no lock. It stays when this process is killed.
     fn open_apart(at: &Path) -> io::Result<Temporary> {
-        let path = at.with_file_name(unique_name(TEMPORARY));
         let mut options = OpenOptions::new();
-        let file = options
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
-        Ok(Temporary { path, file })
+        options.write(true).create_new(true).mode(0o600);
+        loop {
+            // A process ID and count can come again after a kill, and on another machine.
+            let path=at.with_file_name(unique_name(TEMPORARY));
+            match options.open(&path){
+                Ok(file)=>return Ok(Temporary{path,file}),
+                Err(error) if error.kind()==ErrorKind::AlreadyExists=>continue,
+                Err(error)=>return Err(error)
+            }
+        }
     }
 
     /// Best effort: a file that stays is taken away by the next writer.
