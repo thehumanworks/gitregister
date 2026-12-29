@@ -137,11 +137,19 @@ impl Signed {
 
     /// The commit that another clone would have published: with the tree of the ledger here, signed or not. No ref has it.
     fn commit(&self, key: Option<&str>, parent: Option<&CommitId>) -> CommitId {
+        self.with_parents(key, parent.as_slice())
+    }
+
+    fn with_parents(&self, key: Option<&str>, parents: &[&CommitId]) -> CommitId {
         let tree = format!("{}^{{tree}}", self.planted.head.as_str());
         let tree = git(&self.planted.store, &["rev-parse", &tree]);
         let mut args = vec!["commit-tree".to_string(), "-m".into(), "publish".into()];
         args.extend(key.map(|key| format!("-S{}", self.at(key))));
-        args.extend(parent.map(|parent| format!("-p{}", parent.as_str())));
+        args.extend(
+            parents
+                .iter()
+                .map(|parent| format!("-p{}", parent.as_str())),
+        );
         args.push(tree.trim_end().to_string());
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let objects = format!("{}/objects", self.planted.store);

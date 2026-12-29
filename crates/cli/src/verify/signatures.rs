@@ -226,11 +226,14 @@ pub fn below(looked: &Looked, layout: &Layout) -> Vec<String> {
     lines
 }
 
-/// What to do about the unsigned commits of a remote. A command that leaves them out is offered only when no signature came
-/// before one of them and the user has named no commit yet: to publish without a key after that is what the check is there to
-/// find.
+/// A command to leave out unsigned history is offered only for a common beginning before every signature,
+/// when the user has named no commit yet.
 fn of_unsigned((remote, how): &(String, Unsigned)) -> Option<String> {
     match how {
+        Unsigned::BesideSigned(commit) => Some(format!(
+            "  In the ledger of {remote}, {} has no signature and was joined with a separate line of signed history. Ask who published it.",
+            commit.as_str()
+        )),
         Unsigned::AfterSigned(commit) => Some(format!(
             "  In the ledger of {remote}, {} has no signature and came after commits that have one. Ask who published it.",
             commit.as_str()
@@ -337,5 +340,18 @@ mod tests {
         );
         assert!(line.ends_with(&end), "{line}");
         assert_eq!(of("a\nb"), None);
+    }
+
+    // REQ-LEDGER-006. A signed join can introduce a new unsigned line.
+    #[test]
+    fn a_parallel_line_is_no_reason_to_skip_a_signature() {
+        let commit = CommitId::new(&"1".repeat(40)).unwrap();
+        let line =
+            of_unsigned(&("origin".to_string(), Unsigned::BesideSigned(commit.clone()))).unwrap();
+        assert!(line.contains(commit.as_str()) && line.contains("Ask who published it."));
+        assert!(
+            !line.contains("git config") && !line.contains("signedFrom"),
+            "{line}"
+        );
     }
 }
