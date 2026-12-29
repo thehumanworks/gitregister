@@ -70,9 +70,28 @@ impl Replacements {
         }
     }
 
-    /// Inputs of amends, including those that have no place in this batch.
-    pub(super) fn amended(&self) -> impl Iterator<Item = &CommitId> {
-        self.amended_to.values().flatten().map(|(old, _)| old)
+    /// A rebase and an amend of its input cannot take a last try separately.
+    /// These are the chains in this batch whose counterpart is still outside.
+    pub(super) fn across_cut(&self, rewrites: &[Queued<Rewrite>]) -> BTreeSet<EventName> {
+        let amended = self.amended_to.values().flatten().map(|(old, _)| old);
+        let amended: BTreeSet<_> = amended.collect();
+        let needs_other = |queued: &&Queued<Rewrite>| {
+            let event = &queued.event;
+            match event.how {
+                How::Rebase => event
+                    .pairs
+                    .as_slice()
+                    .iter()
+                    .any(|(old, _)| amended.contains(old)),
+                How::Amend => olds(event).any(|old| self.rebased.contains(old)),
+            }
+        };
+        let split = rewrites.iter().filter(needs_other);
+        let names: Vec<_> = split.map(|queued| queued.name).collect();
+        if names.is_empty() {
+            return BTreeSet::new();
+        }
+        Ways::of(rewrites).with_chains(names)
     }
 
     /// Whether another commit took the place of this one.
@@ -136,7 +155,7 @@ enum Way {
     Beside,
     /// The rebase says that an amendment's input was a real commit, even when it left that input unchanged.
     Source,
-    /// An amendment needs this rebase as evidence. Only for setting aside the whole chain.
+    /// An amendment needs this rebase as evidence. They wake or go aside together.
     Amendment,
 }
 
@@ -294,7 +313,16 @@ pub fn resting(
     };
     let mut new = ways.from(around.due.iter().copied());
     new.extend(ways.rewrites.keys().copied().filter(is_new));
-    let new = ways.spread(new, &[Way::Later, Way::Earlier, Way::Beside, Way::Source]);
+    let new = ways.spread(
+        new,
+        &[
+            Way::Later,
+            Way::Earlier,
+            Way::Beside,
+            Way::Source,
+            Way::Amendment,
+        ],
+    );
     let names = ways.rewrites.into_keys();
     names
         .filter(|event| around.handled.contains(event) && !new.contains(event))

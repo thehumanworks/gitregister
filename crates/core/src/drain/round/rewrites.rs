@@ -127,8 +127,22 @@ impl Round {
             due: due.collect(),
         };
         let resting = resting(&self.batch.rewrites, &around, self.now);
+        // A mixed rebase can itself fail three times, or a neighbor can take
+        // the chain aside. Wait before asking Git, so both sides can be tried
+        // together. A waiter gives up its place in the next round. The shell
+        // remembers past overflow, so ignore it once all the files fit.
+        let split = if self.batch.more && !self.batch.rewrites.is_empty() {
+            self.batch.elsewhere.across_cut(&self.batch.rewrites)
+        } else {
+            BTreeSet::new()
+        };
         for queued in std::mem::take(&mut self.batch.rewrites) {
-            if resting.contains(&queued.name) {
+            let needs_pair = split.contains(&queued.name);
+            if needs_pair {
+                // An unhandled pair can still need a temporary commit's links.
+                self.batch.elsewhere.add(&queued.event);
+            }
+            if needs_pair || resting.contains(&queued.name) {
                 self.fates.insert(queued.name, Fate::Waiting);
                 self.idle.insert(queued.name);
                 self.resting.push(queued);
@@ -282,11 +296,6 @@ impl Round {
     /// links and can succeed even when recording the amend T → N failed.
     pub(super) fn keep_sources(&mut self) {
         let mut waiting = BTreeSet::new();
-        if self.batch.more {
-            // The shell remembers earlier overflow even on the final round,
-            // by which time the files themselves have all had a place.
-            waiting.extend(self.batch.elsewhere.amended());
-        }
         let mut passing = BTreeSet::new();
         let past = self
             .carried

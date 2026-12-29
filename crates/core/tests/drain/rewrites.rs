@@ -1782,3 +1782,90 @@ fn a_full_batch_of_rebase_inputs_leaves_room_for_the_amend() {
     assert_eq!(links(&w, 'N'), ["one rewritten T", "two rewritten b"]);
     assert!(w.queue.is_empty());
 }
+
+// REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-LINEAGE-001. One file contains T → T and
+// x → X. After two failed writes of x's link the amend of T arrives behind a
+// full batch. Moving just the first file on a third failure would leave the
+// next turn to infer that T was temporary and give a's origin to N.
+// model: SourceBatches.OnlyJointAttempts, SourceBatches.KeepTheCount, SourceBatches.OnlyRealOrigin
+#[test]
+fn the_last_try_waits_for_an_amend_beyond_the_pair_limit() {
+    let mut w = world(&["a one agent", "b two agent", "x one agent"], "abNXY");
+    w.add(1, rewrite(100, REBASE, &[('T', 'T'), ('x', 'X')]));
+    w.store_fails = true;
+    w.drain();
+    w.drain();
+    assert_eq!(w.tries(&name(1)), 2);
+
+    // A separate file leads on from X and needs the link that has yet to arrive.
+    w.add(2, rewrite(105, AMEND, &[('X', 'Y')]));
+    for n in 0..MAX_PAIRS.div_ceil(250) as u64 {
+        w.add(3 + n, rewrite(110, REBASE, &[('c', 'c'); 250]));
+    }
+    w.add(100, rewrite(129, AMEND, &[('T', 'N')]));
+    w.add(101, rewrite(118, REBASE, &[('a', 'T')]));
+    w.add(102, rewrite(121, REBASE, &[('b', 'N')]));
+    let first = w.round(Carried::default());
+    assert!(first.more && !first.is_stalled && first.set_aside.is_empty());
+    assert_eq!(w.tries(&name(1)), 2);
+    assert_eq!(w.queue.len(), 5);
+    assert!(w.has_event(1) && w.has_event(2) && w.has_event(100));
+    assert_eq!(w.tries(&name(2)), 0);
+
+    let next = first
+        .carried
+        .for_next_turn(|event| w.queue.contains_key(&event.to_string()));
+    let mut still_failing = w.clone();
+    let last = still_failing.round(next.clone());
+    assert!(!last.more && !last.is_stalled);
+    for event in [1, 2, 100] {
+        assert!(still_failing.failed.contains_key(&name(event).to_string()));
+        assert!(!still_failing.has_event(event));
+    }
+
+    w.store_fails = false;
+    let last = w.round(next);
+    assert!(!last.more && !last.is_stalled);
+    assert_eq!(links(&w, 'N'), ["one rewritten T", "two rewritten b"]);
+    assert_eq!(links(&w, 'X'), ["one rewritten x"]);
+    assert_eq!(links(&w, 'Y'), ["one rewritten X"]);
+    assert!(w.queue.is_empty() && w.failed.is_empty());
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-008, REQ-CAPTURE-009. Reverse the file
+// order. The amendment has failed twice. Its recent timestamp must not
+// keep it asleep when the rebase finally fits beside it.
+// model: SourceBatches.OnlyJointAttempts, SourceBatches.KeepTheCount, SourceBatches.EveryBatchDrains
+#[test]
+fn the_last_try_of_a_recent_amend_waits_for_the_rebase_too() {
+    let mut w = world(&["T one agent", "x two agent"], "NX");
+    w.add(1, rewrite(180, AMEND, &[('T', 'N')]));
+    w.store_fails = true;
+    w.drain();
+    w.drain();
+    assert_eq!(w.tries(&name(1)), 2);
+    for n in 0..MAX_PAIRS.div_ceil(250) as u64 {
+        w.add(2 + n, rewrite(110, REBASE, &[('c', 'c'); 250]));
+    }
+    w.add(100, rewrite(170, REBASE, &[('T', 'T'), ('x', 'X')]));
+    let first = w.round(Carried::default());
+    assert!(first.more && !first.is_stalled && first.set_aside.is_empty());
+    assert_eq!(w.tries(&name(1)), 2);
+    assert_eq!(w.queue.len(), 2);
+
+    // The lock can also be retained for both rounds. A repeated failure
+    // on the second one puts the complete chain aside.
+    let mut failing = w.clone();
+    let last = failing.round(first.carried.clone());
+    assert!(!last.more && !last.is_stalled);
+    for event in [1, 100] {
+        assert!(failing.failed.contains_key(&name(event).to_string()));
+        assert!(!failing.has_event(event));
+    }
+    w.store_fails = false;
+    let last = w.round(first.carried);
+    assert!(!last.more && !last.is_stalled);
+    assert_eq!(links(&w, 'N'), ["one rewritten T"]);
+    assert_eq!(links(&w, 'X'), ["two rewritten x"]);
+    assert!(w.queue.is_empty() && w.failed.is_empty());
+}
