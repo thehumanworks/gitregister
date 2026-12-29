@@ -725,6 +725,7 @@ fn a_session_with_more_snapshots_than_a_reader_takes_is_not_planned() {
     assert_eq!(refused, PlanError::TooManySnapshots);
     let text = refused.to_string();
     assert!(text.contains("511") && text.contains("scrub"), "{text}");
+    assert!(text.contains("--dry-run") && text.contains("all current snapshots"));
 }
 
 // REQ-NFR-008: what Git printed is taken only when it is one ID for each commit.

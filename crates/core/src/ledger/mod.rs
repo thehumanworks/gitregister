@@ -228,15 +228,26 @@ pub enum MergeError {
 
 impl fmt::Display for MergeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.describe(f, "git register")
+    }
+}
+
+impl MergeError {
+    /// Explain how to check the ledgers, using the name of the command that was run.
+    pub fn for_program<'a>(&'a self, program: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| self.describe(f, program))
+    }
+
+    fn describe(&self, f: &mut fmt::Formatter<'_>, program: &str) -> fmt::Result {
         match self {
             MergeError::Conflict(path) => write!(
                 f,
-                "the two ledgers have different content at {}, so one of them is damaged; run `git register verify`",
+                "the two ledgers have different content at {}, so one of them is damaged. Run `{program} verify`",
                 path.escape_debug()
             ),
             MergeError::Unsorted => write!(
                 f,
-                "the ledgers cannot be merged; please report this as a bug"
+                "the ledgers cannot be merged. Run `{program} verify` and report this as a bug"
             ),
         }
     }

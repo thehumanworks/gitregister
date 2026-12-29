@@ -242,7 +242,8 @@ fn a_capture_beside_511_others_is_not_stored() {
     let says = "my-agent:run_42 has 511 captures that stand beside each other";
     assert!(ran.err.contains(says), "{}", ran.err);
     assert!(ran.err.contains("this one is not stored"), "{}", ran.err);
-    assert!(ran.err.contains("new session") && ran.err.contains("`scrub`"));
+    assert!(ran.err.contains("new session") && ran.err.contains("gitregister scrub --dry-run"));
+    assert!(!ran.err.contains("a later version"));
     assert_eq!(fixture.everything(), before);
 
     let out = fixture.imported(&[EXAMPLE, MORE].concat());

@@ -108,7 +108,9 @@ fn here_first(
     let id = session.id();
     let earlier = purging::read(machine, layout, id).map_err(|e| advice::of_host(&e, program))?;
     let earlier = match earlier {
-        Some(Note::Known(note)) if note.kind() == Kind::Purge => return Err(purged(&session)),
+        Some(Note::Known(note)) if note.kind() == Kind::Purge => {
+            return Err(purged(&session, program));
+        }
         Some(Note::Known(note)) => Some(note),
         Some(Note::Damaged | Note::Newer) => {
             return Err(format!(
@@ -136,7 +138,7 @@ fn here_first(
     };
     let state = ledger.session(&session).ok_or_else(none)?;
     if state.purged() {
-        return Err(purged(&session));
+        return Err(purged(&session, program));
     }
     if !scrub::readable(&ledger, &session) {
         return Err("A newer gitregister wrote this session. Use that version to scrub it.".into());
@@ -154,10 +156,10 @@ fn here_first(
     let mut at = interrupted.unwrap_or(now);
     while scrub::written(&session, at, &ledger) {
         at = Time::new(at.seconds().saturating_add(1))
-            .ok_or("Set this machine's clock before scrubbing again.")?;
+            .ok_or("There is no later timestamp for this scrub. Check the clock and the session history before trying again.")?;
     }
     let mut note = Purging::scrub(&session, at, remotes, earlier.clone(), BTreeSet::new())
-        .ok_or_else(|| purged(&session))?;
+        .ok_or_else(|| purged(&session, program))?;
     note.order();
     let read = get::Read {
         layout,
@@ -228,7 +230,7 @@ fn here_first(
                 .map_err(|e| e.to_string())?;
             if found.here.snapshots == 0 || interrupted.is_some() && !note.held().is_empty() {
                 note = Purging::scrub(&session, at, vec![], Some(note), std::mem::take(&mut added))
-                    .ok_or_else(|| purged(&session))?;
+                    .ok_or_else(|| purged(&session, program))?;
             }
         }
         let ledger = StorePlan::records(head, at, Word::Scrub, records);
@@ -248,9 +250,9 @@ fn here_first(
     Ok((done, Some(note)))
 }
 
-fn purged(session: &SessionKey) -> String {
+fn purged(session: &SessionKey, program: &str) -> String {
     format!(
-        "{} is purged or being purged. It cannot be scrubbed.",
+        "{} is purged or being purged. It cannot be scrubbed. Run '{program} status' to check for unfinished deletions.",
         session.as_str()
     )
 }

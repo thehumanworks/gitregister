@@ -204,19 +204,21 @@ fn word(why: &Why) -> &'static str {
 /// What a reason means and what can be done.
 fn meaning(why: &Why, branch: Option<&Branch>, program: &str) -> String {
     match why {
-        Why::Private => format!("you keep it private; '{program} allow <session>' shares it"),
+        Why::Private => format!(
+            "private in this clone. '{program} allow <session>' permits sharing on a later sync"
+        ),
         Why::MixedScope => format!(
-            "the session also worked outside this repository; '{program} allow <session>' shares it"
+            "the session also worked outside this repository. '{program} allow <session>' permits sharing on a later sync"
         ),
         Why::Unpublished(_) => {
             "its commits are not on a branch or tag of the remote yet; push them, then sync again"
                 .to_string()
         }
         Why::PendingWork(_) => format!(
-            "the session has commits that are not pushed; push them, or share it now with '{program} allow <session>'"
+            "the session has commits that are not pushed; push them, or permit sharing on a later sync with '{program} allow <session>'"
         ),
         Why::PendingElsewhere(_) => {
-            let share = format!("share it now with '{program} allow <session>'");
+            let share = format!("permit sharing on a later sync with '{program} allow <session>'");
             let Some(Branch { name, remote }) = branch else {
                 return format!(
                     "only a branch of another remote has commits of the session; {share}"

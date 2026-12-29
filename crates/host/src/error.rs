@@ -80,6 +80,17 @@ impl std::error::Error for HostError {}
 // Paths and program names are written with `{:?}`, so that a control character in one cannot reach a terminal.
 impl fmt::Display for HostError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.describe(f, "git register")
+    }
+}
+
+impl HostError {
+    /// Format only the suggested commands with the name the caller used. A path may contain those same words.
+    pub(crate) fn for_program<'a>(&'a self, invoked: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| self.describe(f, invoked))
+    }
+
+    fn describe(&self, f: &mut fmt::Formatter<'_>, invoked: &str) -> fmt::Result {
         match self {
             HostError::GitNotFound => {
                 write!(f, "git was not found. Install Git, or add it to PATH.")
@@ -114,7 +125,7 @@ impl fmt::Display for HostError {
             ),
             HostError::NoStore => write!(
                 f,
-                "This repository has no register yet. Run `git register init`."
+                "This repository has no register yet. Run `{invoked} init`."
             ),
             HostError::ProgramNotFound { program } => write!(
                 f,

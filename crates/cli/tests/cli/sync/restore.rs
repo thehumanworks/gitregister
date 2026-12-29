@@ -151,7 +151,7 @@ pub(super) fn is_refused_for(two: &Two, of: &Fixture, more: &[&str], sessions: &
     for says in [
         sessions,
         &[
-            "'gitregister allow <session>'",
+            "'gitregister allow <session>' permits sharing",
             "'gitregister sync --accept origin'",
         ],
     ]

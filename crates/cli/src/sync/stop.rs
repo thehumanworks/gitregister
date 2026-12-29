@@ -211,7 +211,7 @@ impl Run<'_> {
     }
 
     pub(super) fn of_transport(&self, error: TransportError) -> Stop {
-        let problem = error.to_string();
+        let problem = error.for_program(self.asked.program).to_string();
         match error {
             TransportError::Host(error) => self.of_host(error),
             // The code repository has its objects, and the transport measures them before it copies them.

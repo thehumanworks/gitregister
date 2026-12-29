@@ -184,6 +184,16 @@ fn a_tombstone_keeps_a_capture_from_being_completed() {
         let line = "none was half done; 1 transcript of a purged or scrubbed capture still here";
         assert_eq!(says(&ran, "captures"), line);
         assert_eq!(remains(&ran).len(), 1);
+        assert!(
+            ran.out.contains("gitregister purge <session>"),
+            "{}",
+            ran.out
+        );
+        assert!(
+            ran.out.contains("gitregister scrub <session>"),
+            "{}",
+            ran.out
+        );
         assert_eq!(ledger_paths(&planted.store), before);
         assert_eq!(planted.fixture.refs(), refs);
     }

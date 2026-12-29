@@ -445,7 +445,7 @@ impl fmt::Display for PlanError {
             ),
             PlanError::TooManySnapshots => write!(
                 f,
-                "a session holds at most {MAX_SNAPSHOTS} snapshots; remove those that are not wanted with `git register scrub`"
+                "a session holds at most {MAX_SNAPSHOTS} snapshots. The scrub command redacts all current snapshots again. Preview it with --dry-run"
             ),
             PlanError::SessionTwice => {
                 write!(f, "one plan cannot change a session twice")

@@ -207,6 +207,11 @@ impl Run<'_> {
         let copy = open(machine, self.layout).read_ledger(&copy);
         let copy = copy.map_err(|error| self.of_store(error))?;
         let both = own.merge(&copy);
-        both.map_err(|error| Stop::for_now(Outcome::Incomplete, error.to_string()))
+        both.map_err(|error| {
+            Stop::for_now(
+                Outcome::Incomplete,
+                error.for_program(self.asked.program).to_string(),
+            )
+        })
     }
 }

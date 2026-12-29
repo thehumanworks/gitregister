@@ -41,6 +41,10 @@ fn a_merge_error_shows_the_path_without_control_characters() {
     let shown = MergeError::Conflict("a\u{1b}[2J".to_string()).to_string();
     assert!(shown.contains(r"a\u{1b}[2J") && !shown.contains('\u{1b}'));
     assert!(shown.contains("git register verify"), "{shown}");
+    let path = "a/`git register verify`";
+    let conflict = MergeError::Conflict(path.to_string());
+    let message = conflict.for_program("gitregister").to_string();
+    assert!(message.contains(path) && message.ends_with("`gitregister verify`"));
     assert!(MergeError::Unsorted.to_string().contains("report"));
 }
 

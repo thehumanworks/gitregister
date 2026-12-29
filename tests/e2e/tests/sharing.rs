@@ -122,6 +122,9 @@ fn share_shows_every_url_and_records_the_choice() {
         assert_eq!(lines_with(&again, &["read", "cannot"]), readers);
         let out = run.out();
         let last = out.trim_end().lines().last().unwrap_or_default();
+        assert!(last.contains("gitregister sync --dry-run team"), "{last}");
+        let read = a.git_register(&["share", "team"]).ok().out();
+        let last = read.trim_end().lines().last().unwrap_or_default();
         assert!(last.contains("git register sync --dry-run team"), "{last}");
         let enabled = [
             setting("team", "fetch", "true"),

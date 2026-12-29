@@ -179,8 +179,8 @@ pub fn steps(
         let still_here = Remaining::new(
             format!("{covered} that a tombstone covers still here"),
             format!(
-                "'{} purge <session>' removes what is left of a purged session; what is left of a scrubbed one waits for 'scrub', which a later version of gitregister has",
-                place.program
+                "to finish a purge, run '{program} purge <session>'. To finish a scrub, run '{program} scrub <session>'",
+                program = place.program
             ),
         );
         found.captures.push(Told::new(still_here, false));

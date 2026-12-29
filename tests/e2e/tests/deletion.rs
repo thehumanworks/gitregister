@@ -1143,7 +1143,9 @@ fn a_purged_session_cannot_be_scrubbed() {
         let session = shared_session(&scene, "run_1");
         quiet(a, &["purge", &session.key]).ok();
         let before = (a.store().refs(), shared.refs());
-        refused(a, &["scrub", &session.key]).says("purged");
+        refused(a, &["scrub", &session.key])
+            .says("purged")
+            .says("gitregister status");
         refused(a, &["scrub", &session.key, "--dry-run"]).says("purged");
         assert_eq!((a.store().refs(), shared.refs()), before);
         assert!(refs_of(&a.store(), &session).is_empty());

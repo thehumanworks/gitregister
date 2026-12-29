@@ -543,7 +543,7 @@ impl Run<'_> {
             let merged = left.as_ref().unwrap_or(&before).merge(&theirs);
             let merged = merged.map_err(|error| {
                 // Two contents with one hash. One of the two sides is damaged.
-                invalid(format!("{error}. Run '{} verify'.", self.asked.program))
+                invalid(format!("{}.", error.for_program(self.asked.program)))
             })?;
             if merged.len() > before.len() {
                 self.check_size(&merged)?;

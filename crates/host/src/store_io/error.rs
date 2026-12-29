@@ -125,8 +125,19 @@ impl std::error::Error for StoreError {}
 
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.describe(f, "git register")
+    }
+}
+
+impl StoreError {
+    /// Format only the suggested commands with the name the caller used. A path may contain those same words.
+    pub fn for_program<'a>(&'a self, invoked: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| self.describe(f, invoked))
+    }
+
+    fn describe(&self, f: &mut fmt::Formatter<'_>, invoked: &str) -> fmt::Result {
         match self {
-            StoreError::Host(error) => write!(f, "{error}"),
+            StoreError::Host(error) => write!(f, "{}", error.for_program(invoked)),
             StoreError::Unexpected { operation } => write!(
                 f,
                 "`git {operation}` gave an answer that gitregister does not understand. Check that `git version` is a released version."
@@ -145,7 +156,7 @@ impl fmt::Display for StoreError {
                         write!(f, " is a {found} and not a {expected}.")?;
                     }
                 }
-                write!(f, " Run `git register repair`.")
+                write!(f, " Run `{invoked} repair`.")
             }
             StoreError::TooLarge { commit, limit } => write!(
                 f,
@@ -161,27 +172,27 @@ impl fmt::Display for StoreError {
             ),
             StoreError::Conflict { path } => write!(
                 f,
-                "The ledger has other content at {}, so one of the two is damaged. Run `git register verify`.",
+                "The ledger has other content at {}, so one of the two is damaged. Run `{invoked} verify`.",
                 path.escape_debug()
             ),
             StoreError::NotAnAddition { parent } => write!(
                 f,
-                "The new ledger would not keep all of {}, so nothing was written. Run `git register verify`.",
+                "The new ledger would not keep all of {}, so nothing was written. Run `{invoked} verify`.",
                 parent.as_str()
             ),
             StoreError::LockedByGit { path } => write!(
                 f,
-                "A Git lock is in the way of the write: {}. If no other Git or gitregister is running here, a write that was interrupted left it, and `git register repair --nothing-running` removes it.",
+                "A Git lock is in the way of the write: {}. If no other Git or gitregister is running here, a write that was interrupted left it, and `{invoked} repair --nothing-running` removes it.",
                 path.escape_debug()
             ),
             StoreError::PackWithoutIndex { path } => write!(
                 f,
-                "A pack in the store has no index and Git cannot make one, so nobody can read it or empty it: {}. Run `git register repair`, which tries it in another way too. If that does not help and no other Git or gitregister is running here, `git register repair --nothing-running` removes it, unless the register needs it.",
+                "A pack in the store has no index and Git cannot make one, so nobody can read it or empty it: {}. Run `{invoked} repair`, which tries it in another way too. If that does not help and no other Git or gitregister is running here, `{invoked} repair --nothing-running` removes it, unless the register needs it.",
                 path.escape_debug()
             ),
             StoreError::PackWaits { path, file } => write!(
                 f,
-                "A pack in the store has no index, and it gets none while {file} is there, because a `git gc` at work may be deleting it: {}. If no other Git or gitregister is running here, `git register repair --nothing-running` makes the index.",
+                "A pack in the store has no index, and it gets none while {file} is there, because a `git gc` at work may be deleting it: {}. If no other Git or gitregister is running here, `{invoked} repair --nothing-running` makes the index.",
                 path.escape_debug()
             ),
             StoreError::GcAtWork { file } => {
@@ -192,7 +203,7 @@ impl fmt::Display for StoreError {
                 match file == GC_LOCK {
                     true => write!(
                         f,
-                        "If no other Git or gitregister is running here, one that was interrupted left it, and `git register repair --nothing-running` removes it."
+                        "If no other Git or gitregister is running here, one that was interrupted left it, and `{invoked} repair --nothing-running` removes it."
                     ),
                     false => write!(
                         f,

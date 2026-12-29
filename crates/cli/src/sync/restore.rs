@@ -71,9 +71,9 @@ struct Going {
 
 impl Going {
     /// What the remote has when it took it.
-    fn both(&self) -> Result<Ledger, Ended> {
+    fn both(&self, program: &str) -> Result<Ledger, Ended> {
         match &self.theirs {
-            Some((_, theirs)) => both(theirs, &self.ledger),
+            Some((_, theirs)) => both(theirs, &self.ledger, program),
             None => Ok(self.ledger.clone()),
         }
     }
@@ -84,9 +84,14 @@ impl Going {
     }
 }
 
-fn both(one: &Ledger, other: &Ledger) -> Result<Ledger, Ended> {
+fn both(one: &Ledger, other: &Ledger, program: &str) -> Result<Ledger, Ended> {
     let both = one.merge(other);
-    both.map_err(|error| Ended::here(Stop::for_now(Outcome::Incomplete, error.to_string())))
+    both.map_err(|error| {
+        Ended::here(Stop::for_now(
+            Outcome::Incomplete,
+            error.for_program(program).to_string(),
+        ))
+    })
 }
 
 impl Run<'_> {
@@ -196,8 +201,8 @@ impl Run<'_> {
             // No ref leads to what the remote has now, so another command can remove it, all the more while a key waits.
             made: going.there().cloned().into_iter().collect(),
         });
-        let after = going.both()?;
-        let merged = both(&own.1, &after)?;
+        let after = going.both(program)?;
+        let merged = both(&own.1, &after, program)?;
         if going.theirs.is_some() {
             // Nobody could read a ledger over the limits, and the one that is there now can be read.
             self.check_size(&merged).map_err(here)?;
@@ -385,7 +390,7 @@ impl Run<'_> {
         let mut problem = "the ledger that was accepted from it goes back whole or not at all, so nothing was sent.".to_string();
         if !names.is_empty() {
             problem += &format!(
-                " It has records of sessions that are not shared now, because you keep them private or because they worked outside this repository too: {}.",
+                " It has records of sessions that are not shared now, because they are private here or also worked outside this repository: {}.",
                 names.join(", ")
             );
         }
@@ -397,7 +402,7 @@ impl Run<'_> {
             );
         }
         format!(
-            "{problem} '{program} allow <session>' shares such a session. Or run '{program} sync --accept {remote}': it starts the remote again from what may be shared now, and every other clone then has to accept that start once."
+            "{problem} '{program} allow <session>' permits sharing such a session on a later sync. Or run '{program} sync --accept {remote}': it starts the remote again from what may be shared now, and every other clone then has to accept that start once."
         )
     }
 

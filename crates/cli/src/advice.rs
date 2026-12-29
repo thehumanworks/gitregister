@@ -85,7 +85,7 @@ pub fn of_store(error: &StoreError, program: &str) -> String {
         | StoreError::PackWithoutIndex { .. }
         | StoreError::PackWaits { .. }
         | StoreError::GcAtWork { .. }
-        | StoreError::Busy => error.to_string(),
+        | StoreError::Busy => error.for_program(program).to_string(),
     }
 }
 

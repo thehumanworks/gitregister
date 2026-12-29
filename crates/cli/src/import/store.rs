@@ -197,7 +197,7 @@ fn try_once(
             })?;
             let plan = writing
                 .plan(prepared, seen.head.clone(), at, seen.tree.old.clone(), kept)
-                .map_err(|error| refused(&error, session))?;
+                .map_err(|error| refused(&error, session, program))?;
             if is_news(&writing.captured) {
                 tell(machine, layout, program)?;
             }
@@ -300,11 +300,11 @@ fn of_store(error: &StoreError, session: &SessionKey, program: &str) -> String {
 }
 
 /// The words for a plan that cannot be made.
-fn refused(error: &PlanError, session: &SessionKey) -> String {
+fn refused(error: &PlanError, session: &SessionKey, program: &str) -> String {
     let next = match error {
         PlanError::TooManySnapshots => {
             return format!(
-                "{} has {MAX_SNAPSHOTS} captures that stand beside each other, the most that a session can have, and this one is not stored. Import it as a new session, or remove captures that are not needed with `scrub`, which a later version of gitregister has.",
+                "{} has {MAX_SNAPSHOTS} captures that stand beside each other, the most that a session can have, and this one is not stored. Import it as a new session. To check whether redacting the existing captures again could free space, run '{program} scrub --dry-run <session>'.",
                 session.as_str()
             );
         }

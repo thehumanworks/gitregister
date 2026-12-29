@@ -158,8 +158,8 @@ fn a_push_that_this_clone_cannot_make_is_not_remembered() {
         ("not tried".into(), None)
     );
     assert!(
-        text(&one, "error").contains("gitregister repair")
-            || text(&one, "error").contains("git register repair")
+        text(&one, "error").contains("gitregister repair"),
+        "{one:?}"
     );
     assert!(
         !text(&one, "error").contains("its ledger is not valid"),
