@@ -14,9 +14,11 @@ Before implementation, the D93 transfer was added to `verification/models/purge/
 
 Regressions include `a_rule_found_later_replaces_one_capture_and_nothing_twice`, `a_rewritten_file_does_not_replace_or_reclassify_the_older_capture`, `absence_needs_an_answer_from_every_candidate`, `a_temporary_copy_waits_for_the_last_remote_then_goes`, `what_was_sent_nowhere_is_kept_here`, `a_scrub_does_not_take_a_purge_over` and `a_killed_fetch_of_a_scrubbed_session_leaves_here_for_sync_and_repair`.
 
+A command trial with the integrated preview and each of Git 2.56.1 and 2.34.8 passed. In a new repository, `git register init --no-agents`, import a synthetic JSONL file, then add a literal to `register.redact.literal`. `git register scrub demo:run_42 --json --dry-run` preserved every ref. The real run reported one replacement. The transcript displayed the redaction, and the old literal was absent from the JSON answers and all objects, including unreachable objects read with `git cat-file --batch-all-objects --batch`. The original file was byte-identical, `git fsck --connectivity-only` passed, and rerunning reported unchanged with identical refs.
+
 ## Not done / known gaps
 
-The isolated preimplementation `cargo test --locked --offline -p gitregister --test cli scrub::` run stopped during compilation of register-core to free capacity for the integrated build. It supplied no Rust test outcome. The integrated product tests, product mutation, command trial and gate results are separate from the TLC results above.
+The isolated preimplementation `cargo test --locked --offline -p gitregister --test cli scrub::` run stopped during compilation of register-core to free capacity for the integrated build. It supplied no Rust test outcome. The integrated product tests, product mutation and gate results are separate from the TLC results above.
 
 ## Needs a decision
 
