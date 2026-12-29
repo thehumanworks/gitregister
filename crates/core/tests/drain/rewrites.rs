@@ -1690,3 +1690,95 @@ fn a_failure_in_a_later_round_keeps_what_led_to_it() {
     assert_eq!(links(&first, 'C'), ["one rewritten B"]);
     assert!(first.queue.is_empty());
 }
+
+/// The rebase left T alone, then T was amended. Its object is gone. Without the first
+/// event this looks like a squash that only used T on the way from a to N.
+fn a_rebase_that_left_one_alone(witness: u64) -> World {
+    let mut w = world(&["a one agent", "b two agent"], "abN");
+    w.add(witness, rewrite(160, REBASE, &[('T', 'T')]));
+    w.add(3, rewrite(118, REBASE, &[('a', 'T')]));
+    w.add(4, rewrite(129, AMEND, &[('T', 'N')]));
+    w.add(5, rewrite(121, REBASE, &[('b', 'N')]));
+    w
+}
+
+// REQ-LINEAGE-001, REQ-CAPTURE-008 (§5.4): the file naming T as real must survive
+// a turn, a failed plan or a restart, even when its name sorts before the amendment.
+// model: RealSource.AmendHasWitness, RealSource.OnlyAmendOrigin
+#[test]
+fn a_rebase_that_left_a_commit_unchanged_stays_with_its_amendment() {
+    for witness in [1, 6] {
+        for why in ["busy", "failed", "write"] {
+            let mut w = a_rebase_that_left_one_alone(witness);
+            w.add(7, rewrite(108, REBASE, &[('a', 'a')]));
+            let mut direct = w.clone();
+            direct.drain();
+            let expected = ["one rewritten T", "two rewritten b"];
+            assert_eq!(links(&direct, 'N'), expected);
+            match why {
+                "busy" => stands(&mut w, 'N', Standing::Busy),
+                "failed" => stands(&mut w, 'N', Standing::Failed(Fault::Git)),
+                _ => w.store_fails = true,
+            }
+            w.drain();
+            assert!(w.has_event(4), "{why}");
+            assert!(w.has_event(witness), "{why}");
+            assert!(!w.has_event(7), "unrelated rebase, {why}");
+            assert_eq!(w.tries(&name(witness)), 0, "{why}");
+            stands(&mut w, 'N', Standing::Here);
+            w.store_fails = false;
+            w.drain();
+            assert_eq!(links(&w, 'N'), expected, "{why}");
+            assert!(w.queue.is_empty() && w.failed.is_empty(), "{why}");
+        }
+    }
+}
+
+// REQ-CAPTURE-008, REQ-LINEAGE-001 (§5.1 and §5.4). The evidence must be there
+// when a completed repair returns the failed chain. The witness itself never failed.
+// model: RealSource.EveryAmendDecided
+#[test]
+fn an_unchanged_pair_goes_aside_with_the_amendment_that_needs_it() {
+    let mut w = a_rebase_that_left_one_alone(1);
+    w.store_fails = true;
+    for _ in 0..3 {
+        w.drain();
+    }
+    assert!(w.failed.contains_key(&name(4).to_string()));
+    assert!(w.failed.contains_key(&name(1).to_string()));
+    assert_eq!(w.tries(&name(1)), 0);
+    w.queue.extend(std::mem::take(&mut w.failed));
+    w.store_fails = false;
+    w.drain();
+    assert_eq!(links(&w, 'N'), ["one rewritten T", "two rewritten b"]);
+    assert!(w.queue.is_empty());
+}
+
+// REQ-CAPTURE-009, REQ-LINEAGE-001. Even a whole batch of evidence leaves
+// room for its amend in the second round. The shell can still remember the
+// amend in its summary of earlier overflow after handing its file over.
+// model: RealSource.AmendHasWitness, RealSource.EveryAmendDecided
+#[test]
+fn a_full_batch_of_rebase_inputs_leaves_room_for_the_amend() {
+    let mut w = world(&["a one agent", "b two agent"], "abN");
+    let events = MAX_PAIRS.div_ceil(250) as u64;
+    for n in 1..=events {
+        w.add(n, rewrite(100, REBASE, &[('T', 'T'); 250]));
+    }
+    let amend = rewrite(129, AMEND, &[('T', 'N')]);
+    let later = [file(name(100), bytes(amend.clone()))];
+    w.replaced = batch(later, &Carried::default()).replaced;
+    w.add(100, amend);
+    w.add(101, rewrite(118, REBASE, &[('a', 'T')]));
+    w.add(102, rewrite(121, REBASE, &[('b', 'N')]));
+    let first = w.round(Carried::default());
+    assert!(first.more && first.settled.is_empty());
+    assert_eq!(first.kept.len(), events as usize);
+    let next = first
+        .carried
+        .for_next_turn(|event| w.queue.contains_key(&event.to_string()));
+    let last = w.round(next);
+    assert!(!last.more && !last.is_stalled);
+    assert_eq!(links(&w, 'N'), ["one rewritten T", "two rewritten b"]);
+    assert!(w.queue.is_empty());
+}

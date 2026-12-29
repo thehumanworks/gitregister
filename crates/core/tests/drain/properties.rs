@@ -963,3 +963,191 @@ fn a_drain_is_bounded_however_the_transcripts_grow() {
         false
     });
 }
+
+/// Replay one step schedule of a_drain_in_turns_leaves_what_one_drain_leaves, including
+/// the seed indirection used by check. These cases are outside the ordinary 3,000.
+fn extra_turns(seed: u64) -> World {
+    let mut rng = Rng::new(Rng::new(seed).next());
+    let mut world = a_world(&mut rng);
+    for n in 1..=(1 + seed % 40) {
+        step(&mut rng, &mut world, &SUBS[..1], n);
+    }
+    world.room = Some(1);
+    world.failed_writes = Some(Vec::new());
+    world
+}
+
+/// Unlike the human-readable labels alone, these comparisons include the commit, origin,
+/// time and evidence. Compare direct links separately from those introduced by a rewrite.
+fn assert_same_outcome(seed: u64, one: &World, turns: &World) {
+    let records = |world: &World, direct: bool| {
+        let mut records = BTreeSet::new();
+        for (_, bytes) in world.ledger.files() {
+            if let Ok(record::Parsed::Known(record)) = record::parse(bytes)
+                && let record::Body::Link(link) = record.body()
+                && (!direct || link.kind() != LinkKind::Rewritten)
+            {
+                records.insert(bytes.to_vec());
+            }
+        }
+        records
+    };
+    let pairs = |world: &World| {
+        let mut pairs = BTreeSet::new();
+        for (_, bytes) in world.ledger.files() {
+            if let Ok(record::Parsed::Known(record)) = record::parse(bytes)
+                && let record::Body::Link(link) = record.body()
+            {
+                pairs.insert((link.commit().clone(), link.session().clone()));
+            }
+        }
+        pairs
+    };
+    assert_eq!(pairs(one), pairs(turns), "seed {seed}");
+    assert_eq!(
+        records(one, true),
+        records(turns, true),
+        "direct links of seed {seed}"
+    );
+    assert_eq!(
+        records(one, false),
+        records(turns, false),
+        "origins of seed {seed}"
+    );
+    assert_eq!(
+        left(one),
+        left(turns),
+        "snapshots and failed files of seed {seed}"
+    );
+    assert_eq!(one.queue, turns.queue, "queue of seed {seed}");
+}
+
+/// These rewrites have a single fault that can charge them: a Git write that actually
+/// includes one of their records. Handling a commit and its rewrite in different turns
+/// can put the rewrite on hold without submitting any write for it.
+fn assert_write_counts(before: &World, after: &World, seed: u64) {
+    let attempts = after.failed_writes.as_ref().unwrap();
+    let mut charged = false;
+    for (name, bytes) in &before.queue {
+        let Some(name) = EventName::parse(name) else {
+            continue;
+        };
+        let Ok(event::Parsed::Known(event)) = event::parse(bytes) else {
+            continue;
+        };
+        let Body::Rewrite(rewrite) = event.body() else {
+            continue;
+        };
+        let pairs = rewrite.pairs.as_slice();
+        let writes = attempts
+            .iter()
+            .filter(|plan| pairs.iter().any(|pair| plan.contains(pair)))
+            .count();
+        assert!(writes <= 1, "seed {seed}, {name}");
+        let count = after.tries(&name);
+        assert_eq!(
+            count,
+            before.tries(&name) + writes as u64,
+            "seed {seed}, {name}"
+        );
+        charged |= writes > 0;
+    }
+    // Exercise a previous failure as well as a first one. No try is spent by the identity witness.
+    for (event, prior) in match seed {
+        62185 => &[(24, 0)][..],
+        109063 => &[(21, 0)],
+        177033 => &[(16, 1), (31, 0)],
+        _ => &[],
+    } {
+        let key = name(*event);
+        assert_eq!(before.tries(&key), *prior);
+        assert!(after.has_event(*event));
+    }
+    if matches!(seed, 4948 | 45264) {
+        assert!(!charged);
+    }
+}
+
+// REQ-CAPTURE-008, REQ-LINEAGE-001, D104. Check the actual question sent to Git,
+// not just whether something else in the same drain failed.
+// model: Drain.OnlyFailuresCount
+#[test]
+fn a_rewrite_pays_for_its_own_failed_write_once() {
+    for seed in [4948, 62185, 109063, 177033, 45264] {
+        let before = extra_turns(seed);
+        let mut one = before.clone();
+        let mut turns = before.clone();
+        one.drain();
+        turns.drain_in_turns();
+        assert_write_counts(&before, &one, seed);
+        assert_write_counts(&before, &turns, seed);
+    }
+}
+
+// REQ-CAPTURE-008, REQ-LINEAGE-001. Once the store and session-state writes work
+// again, a normal drain can continue either schedule without a lost link or event.
+#[test]
+fn recovery_preserves_the_decisions_across_turns() {
+    for seed in [4948, 62185, 109063, 177033, 45264] {
+        let mut one = extra_turns(seed);
+        let mut turns = one.clone();
+        one.drain();
+        turns.drain_in_turns();
+        assert_same_outcome(seed, &one, &turns);
+        for world in [&mut one, &mut turns] {
+            world.store_fails = false;
+            world.unwritten.clear();
+            let counts = failed(world)
+                .into_iter()
+                .map(|(name, n)| (name.clone(), n))
+                .collect::<BTreeMap<_, _>>();
+            world.drain();
+            for (name, count) in counts {
+                if world.queue.contains_key(&name) {
+                    let key = EventName::parse(&name).unwrap();
+                    assert!(
+                        (count..=count + 1).contains(&world.tries(&key)),
+                        "seed {seed}, {name}"
+                    );
+                }
+            }
+        }
+        assert_same_outcome(seed, &one, &turns);
+    }
+}
+
+// REQ-LINEAGE-001, D105. A2→B1→A0→A2, no object for B1. The first event
+// alone tells us that Git left B1 unchanged. It must still be there after
+// a round that cannot yet settle the amend from B1.
+// model: RealSource.AmendHasWitness, RealSource.OnlyAmendOrigin
+#[test]
+fn a_rebase_pair_that_names_itself_survives_a_restart_in_a_cycle() {
+    let before = extra_turns(45264);
+    let mut one = before.clone();
+    one.drain();
+    let mut restarted = before;
+    let first = restarted.round(Carried::default());
+    assert!(first.more && restarted.has_event(15));
+    assert!(restarted.has_event(1));
+    restarted.drain();
+    let origins = |world: &World| {
+        let mut found = BTreeSet::new();
+        for (_, bytes) in world.ledger.files() {
+            if let Ok(record::Parsed::Known(record)) = record::parse(bytes)
+                && let record::Body::Link(link) = record.body()
+                && link.commit() == &commit_id('a', 0)
+                && link.session().as_str() == "codex:three"
+                && let Some(origin) = link.origin()
+            {
+                found.insert((origin.clone(), crate::world::say(link)));
+            }
+        }
+        found
+    };
+    let expected = BTreeSet::from([(
+        commit_id('b', 1),
+        "codex:three rewritten rewrite:amend".to_string(),
+    )]);
+    assert_eq!(origins(&one), expected);
+    assert_eq!(origins(&restarted), expected);
+}

@@ -46,6 +46,8 @@ type Tree = BTreeMap<SnapshotId, (Manifest, Vec<u8>)>;
 /// outside.
 pub type Learned = BTreeMap<SessionKey, (String, bool, Remembered)>;
 
+pub type FailedWrite = BTreeSet<(CommitId, CommitId)>;
+
 #[derive(Clone, Default)]
 pub struct World {
     pub now: u64,
@@ -75,6 +77,8 @@ pub struct World {
     /// Whether the user has named secrets, so that the rules have no name.
     pub has_secrets: bool,
     pub store_fails: bool,
+    /// When requested, the origin and destination of every rewritten link in each failed store plan.
+    pub failed_writes: Option<Vec<FailedWrite>>,
     /// The sessions whose file in `sessions/` cannot be written.
     pub unwritten: BTreeSet<SessionId>,
     /// What those files would say, by what the last turn knew.
@@ -548,6 +552,20 @@ impl World {
             true => Written::Failed(Fault::Git),
             false => Written::Whole,
         };
+        if let Some(attempts) = &mut self.failed_writes
+            && matches!(written, Written::Failed(_))
+        {
+            let pairs = plan.files().filter_map(|(_, bytes)| {
+                let Ok(record::Parsed::Known(record)) = record::parse(bytes) else {
+                    return None;
+                };
+                let record::Body::Link(link) = record.body() else {
+                    return None;
+                };
+                Some((link.origin()?.clone(), link.commit().clone()))
+            });
+            attempts.push(pairs.collect());
+        }
         if !self.store_fails && !plan.is_empty() && self.can_write() {
             for (_, bytes) in plan.files() {
                 match record::parse(bytes) {

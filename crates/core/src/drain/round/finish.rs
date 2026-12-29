@@ -331,6 +331,7 @@ impl Applied {
             }
         }
         self.keep_commits(&mut round, unwritten);
+        round.keep_sources();
         // Before the news, for which a commit is judged once more.
         self.note_settled(&mut round);
         self.tell_commits(&mut round);

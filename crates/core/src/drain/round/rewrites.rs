@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::commits::Case;
 use super::decision::{Asked, Draft};
 use super::{Fate, Round};
-use crate::drain::chains::{Around, Ways, is_recent, news, resting};
+use crate::drain::chains::{Around, Ways, is_recent, news, olds, resting};
 use crate::drain::queue::Failed;
 use crate::drain::{
     Fault, Kind, Operation, Queued, Replaced, Replacements, Sessions, Standing,
@@ -17,7 +17,7 @@ use crate::drain::{
 };
 use crate::event::{self, EventName};
 use crate::ids::{CommitId, Time};
-use crate::record::{Body, Link};
+use crate::record::{Body, Link, Rewrite as How};
 
 /// What the rewrites of a drain say about commits, beyond the round that has them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -275,6 +275,52 @@ impl Round {
             }
         }
         early
+    }
+
+    /// Keep the evidence for a real input of an amend through a restart (D105).
+    /// Do this after the write and any late holds. In particular T → T copies no
+    /// links and can succeed even when recording the amend T → N failed.
+    pub(super) fn keep_sources(&mut self) {
+        let mut waiting = BTreeSet::new();
+        if self.batch.more {
+            // The shell remembers earlier overflow even on the final round,
+            // by which time the files themselves have all had a place.
+            waiting.extend(self.batch.elsewhere.amended());
+        }
+        let mut passing = BTreeSet::new();
+        let chains = &self.carried.chains;
+        let past = chains
+            .past
+            .values()
+            .filter(|queued| !chains.aside.contains(&queued.name));
+        let amendments = self.batch.rewrites.iter().chain(&self.resting).chain(past);
+        for queued in amendments.filter(|one| one.event.how == How::Amend) {
+            match self.fates.get(&queued.name) {
+                Some(Fate::Settled) => {}
+                Some(Fate::Passed) => passing.extend(olds(&queued.event)),
+                None if chains.has(&queued.name) => passing.extend(olds(&queued.event)),
+                _ => waiting.extend(olds(&queued.event)),
+            }
+        }
+        if waiting.is_empty() && passing.is_empty() {
+            return;
+        }
+        for queued in &self.batch.rewrites {
+            if queued.event.how != How::Rebase
+                || self.fates.get(&queued.name) != Some(&Fate::Settled)
+            {
+                continue;
+            }
+            let pairs = queued.event.pairs.as_slice();
+            if pairs.iter().any(|(old, _)| waiting.contains(old)) {
+                self.fates.insert(queued.name, Fate::Waiting);
+            } else if pairs.iter().any(|(old, _)| passing.contains(old)) {
+                // Which of these amends must stay is known only at the end of
+                // the drain. Chains::left follows the evidence as well as links.
+                self.fates.insert(queued.name, Fate::Passed);
+                self.carried.chains.passing.entry(queued.name).or_default();
+            }
+        }
     }
 
     /// Notes for the later rounds what this one leaves open.

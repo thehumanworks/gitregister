@@ -541,12 +541,29 @@ impl Queue {
     pub fn finish(&mut self, host: &mut impl Host, ended: &Ended) {
         // When the clock goes back, the rebase pair can sort before its amends. If we die between removals,
         // the next drain must not see an amend and its temporary commit without the real origins.
-        let is_rebase = |name: &String| {
+        // Moving a failed chain aside has the same requirement. Do the amends
+        // first even when one file is to be removed and another moved.
+        let classify = |(name, aside): (String, bool)| {
             let class = self
                 .classes
-                .get(name)
+                .get(&name)
                 .copied()
-                .or_else(|| self.files.get(name).map(class_of));
+                .or_else(|| self.files.get(&name).map(class_of))
+                .or_else(|| {
+                    // A rewrite from a past round beyond the class cache. The
+                    // same byte limit applies. Never open a malformed name.
+                    EventName::parse(&name)?;
+                    match self.read(host, &name)? {
+                        Content::Unreadable => None,
+                        content => Some(class_of(&content)),
+                    }
+                });
+            (name, aside, class)
+        };
+        let remove = ended.settled.iter().map(|name| (name.to_string(), false));
+        let move_aside = ended.set_aside.iter().map(|name| (name.clone(), true));
+        let files = remove.chain(move_aside).map(classify);
+        let (rebases, ordinary): (Vec<_>, Vec<_>) = files.partition(|(_, _, class)| {
             matches!(
                 class,
                 Some(Class::Rewrite {
@@ -554,35 +571,51 @@ impl Queue {
                     ..
                 })
             )
-        };
-        let (rebases, ordinary): (Vec<_>, Vec<_>) = ended
-            .settled
-            .iter()
-            .map(ToString::to_string)
-            .partition(is_rebase);
+        });
         let mut failed = BTreeSet::new();
-        for name in ordinary {
-            let path = format!("{}/{name}", self.directory);
-            if host.remove_file(&path).is_err() {
-                failed.extend(self.worktree(host, &name));
-                self.staying.insert(name);
-            }
-        }
-        for name in rebases {
-            let waits = !failed.is_empty()
-                && self
-                    .worktree(host, &name)
-                    .is_none_or(|tree| failed.contains(&tree));
-            let path = format!("{}/{name}", self.directory);
-            if waits || host.remove_file(&path).is_err() {
-                self.staying.insert(name);
-            }
-        }
-        for name in &ended.set_aside {
-            let path = format!("{}/{name}", self.directory);
-            let aside = format!("{}/{FAILED}/{name}", self.directory);
-            if host.rename(&path, &aside).is_err() {
-                self.staying.insert(name.clone());
+        let mut unknown = false;
+        for (is_rebase, files) in [(false, ordinary), (true, rebases)] {
+            for (name, aside, class) in files {
+                // An earlier event we can no longer classify could itself be
+                // a rebase. Leave it, and any evidence it might depend on.
+                let Some(class) = class else {
+                    unknown = true;
+                    self.staying.insert(name);
+                    continue;
+                };
+                if is_rebase
+                    && (unknown
+                        || (!failed.is_empty()
+                            && self
+                                .worktree(host, &name)
+                                .is_none_or(|tree| failed.contains(&tree))))
+                {
+                    self.staying.insert(name);
+                    continue;
+                }
+                let path = format!("{}/{name}", self.directory);
+                let result = if aside {
+                    host.rename(&path, &format!("{}/{FAILED}/{name}", self.directory))
+                } else {
+                    host.remove_file(&path)
+                };
+                if result.is_err() {
+                    if matches!(
+                        class,
+                        Class::Commit
+                            | Class::Rewrite {
+                                how: How::Amend,
+                                ..
+                            }
+                    ) {
+                        if let Some(tree) = self.worktree(host, &name) {
+                            failed.insert(tree);
+                        } else {
+                            unknown = true;
+                        }
+                    }
+                    self.staying.insert(name);
+                }
             }
         }
     }
@@ -712,6 +745,80 @@ mod tests {
             .unwrap()
             .encode()
             .to_vec()
+    }
+
+    fn moving_a_chain_aside() -> Ended {
+        Ended {
+            settled: vec![event(3)],
+            kept: Vec::new(),
+            left: Vec::new(),
+            set_aside: vec![name(1), name(2)],
+            tried: None,
+            log: Vec::new(),
+            more: false,
+            is_stalled: false,
+            is_unread: false,
+            carried: Carried::default(),
+        }
+    }
+
+    // REQ-LINEAGE-001, REQ-CAPTURE-009 (D105). A failed move of a known
+    // amend whose worktree cannot be recovered can affect either rebase.
+    // An unrelated damaged file asking for the same move holds neither.
+    // model: RealSource.AmendHasWitness
+    #[test]
+    fn a_lost_worktree_protects_both_rebases_only_for_a_known_amend() {
+        for damaged in [true, false] {
+            let other = rewrite("/other", How::Rebase, 3, 1);
+            let rebase = rewrite("/w", How::Rebase, 1, 1);
+            let second = if damaged {
+                vec![0]
+            } else {
+                rewrite("/w", How::Amend, 2, 1)
+            };
+            let mut host = host([(1, rebase), (2, second), (3, other)]);
+            let mut queue = Queue::at("/e".to_string(), PIECE);
+            assert!(look(&mut queue, &mut host));
+            // It came from an earlier round. Its bytes are no longer to hand,
+            // and the attempt to rename it fails.
+            queue.files.remove(&name(2));
+            host.remove_file(&format!("/e/{}", name(2))).unwrap();
+            queue.finish(&mut host, &moving_a_chain_aside());
+            for n in [1, 3] {
+                assert_eq!(host.file(&format!("/e/{}", name(n))).is_none(), damaged);
+            }
+        }
+    }
+
+    // REQ-LINEAGE-001, REQ-CAPTURE-009 (D105). Even when its name comes first,
+    // the rebase file must not vanish before the amend moves to failed/.
+    // model: RealSource.AmendHasWitness, RealSource.EveryAmendDecided
+    #[test]
+    fn a_failed_amend_move_keeps_its_rebase_in_the_queue() {
+        let rebase = rewrite("/w", How::Rebase, 1, 1);
+        let amend = rewrite("/w", How::Amend, 2, 1);
+        let other = rewrite("/other", How::Rebase, 3, 1);
+        let mut host = host([(1, rebase.clone()), (2, amend.clone()), (3, other)]);
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        assert!(look(&mut queue, &mut host));
+        let aside = |n| format!("/e/{FAILED}/{}", name(n));
+        let live = |n| format!("/e/{}", name(n));
+        assert!(host.create_directory(&aside(2)).unwrap());
+        let mut ended = moving_a_chain_aside();
+        queue.finish(&mut host, &ended);
+        assert!(host.file(&live(3)).is_none());
+        assert_eq!(host.file(&live(2)), Some(amend.as_slice()));
+        assert_eq!(host.file(&live(1)), Some(rebase.as_slice()));
+        assert!(host.file(&aside(1)).is_none());
+
+        host.remove_dir(&aside(2)).unwrap();
+        let mut queue = Queue::at("/e".to_string(), PIECE);
+        assert!(look(&mut queue, &mut host));
+        ended.settled.clear();
+        queue.finish(&mut host, &ended);
+        assert!(host.file(&live(1)).is_none() && host.file(&live(2)).is_none());
+        assert_eq!(host.file(&aside(1)), Some(rebase.as_slice()));
+        assert_eq!(host.file(&aside(2)), Some(amend.as_slice()));
     }
 
     // REQ-LINEAGE-001, REQ-CAPTURE-009: as many rewrites as a round takes, counted by their pairs, and one more.
