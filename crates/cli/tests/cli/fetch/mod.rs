@@ -6,6 +6,7 @@ mod ended;
 mod held_back;
 mod refused;
 mod several;
+mod stalled;
 mod words;
 
 use std::fs;

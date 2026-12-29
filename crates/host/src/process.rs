@@ -1,5 +1,9 @@
 //! Running a program to its end.
 
+mod fetch;
+#[cfg(test)]
+mod fetch_tests;
+
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
@@ -40,11 +44,25 @@ pub(crate) struct Late<'a> {
     pub(crate) tell: &'a mut dyn FnMut(),
 }
 
+/// A bound only on fetching into the store. Never take the terminal away from an interactive Git.
+pub(crate) struct Fetch {
+    pub(crate) time: Duration,
+    pub(crate) foreground: bool,
+}
+
 /// Runs `command` with `stdin` as its input and gives what it wrote. When there is no answer the program
 /// is ended before this returns.
 pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
     let mut stdout = Vec::new();
-    let ended = capture_into(command, program, stdin, Lent::Nothing, None, &mut stdout)?;
+    let ended = capture_into(
+        command,
+        program,
+        stdin,
+        Lent::Nothing,
+        None,
+        &mut stdout,
+        None,
+    )?;
     Ok(ended.with(stdout))
 }
 
@@ -89,6 +107,7 @@ pub(crate) fn capture_into(
     lent: Lent,
     late: Option<Late<'_>>,
     stdout: &mut Vec<u8>,
+    fetch: Option<Fetch>,
 ) -> Result<Ended, HostError> {
     stdout.clear();
     let given = if stdin.is_empty() {
@@ -107,12 +126,11 @@ pub(crate) fn capture_into(
         Lent::Errors(file) => (given, Stdio::piped(), Stdio::from(file)),
         Lent::Output(file) => (given, Stdio::from(file), Stdio::piped()),
     };
-    let mut child = command
-        .stdin(input)
-        .stdout(output)
-        .stderr(errors)
-        .spawn()
-        .map_err(HostError::io("start", program))?;
+    command.stdin(input).stdout(output).stderr(errors);
+    if let Some(bound) = fetch {
+        return fetch::run(command, stdin, stdout, bound);
+    }
+    let mut child = command.spawn().map_err(HostError::io("start", program))?;
     let ended = converse(&mut child, program, stdin, late, stdout);
     if ended.is_err() {
         // It may have ended already; then there is nothing to do.

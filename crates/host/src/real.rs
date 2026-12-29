@@ -17,7 +17,7 @@ use crate::code_commands::{InOwn, OfSignature};
 use crate::discover::{Asked, TIME_TO_LOOK};
 use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
 use crate::forge::{self, Bounds};
-use crate::process::{Ended, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
+use crate::process::{Ended, Fetch, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
 use crate::reader::{Question, Readers};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
@@ -47,6 +47,8 @@ pub struct RealHost {
     patience: Duration,
     /// How long Git may take to find the repositories of a hook.
     time_to_look: Duration,
+    /// An upper bound on each fetch into the store, including a helper that has stalled.
+    time_to_fetch: Duration,
     /// How long the command has waited for others. None when no person typed it.
     waits: Option<Waits>,
 }
@@ -71,6 +73,7 @@ impl RealHost {
             readers: Readers::default(),
             patience: PATIENCE,
             time_to_look: TIME_TO_LOOK,
+            time_to_fetch: Duration::from_secs(10 * 60),
             waits: (mode == Mode::Foreground).then(Waits::default),
         }
     }
@@ -84,6 +87,14 @@ impl RealHost {
     pub fn with_time_to_look(self, time_to_look: Duration) -> RealHost {
         RealHost {
             time_to_look,
+            ..self
+        }
+    }
+
+    /// Gives one fetch a different deadline, for tests with a stalled remote.
+    pub fn with_time_to_fetch(self, time_to_fetch: Duration) -> RealHost {
+        RealHost {
+            time_to_fetch,
             ..self
         }
     }
@@ -507,7 +518,15 @@ impl RealHost {
             }
         }
         command.args(args);
-        let ended = capture_into(command, "git", stdin, lent, late, stdout)?;
+        let limit =
+            matches!(transport, Some(Operation::Fetch | Operation::FetchAlone)).then(|| Fetch {
+                time: self.time_to_fetch,
+                // Also covers redirected input and output. An automatic round cannot ask a question.
+                foreground: self.waits.is_some()
+                    && self.environment.automatic.is_none()
+                    && File::open("/dev/tty").is_ok(),
+            });
+        let ended = capture_into(command, "git", stdin, lent, late, stdout, limit)?;
         drop(part);
         if let Some(path) = printed {
             *stdout = files::read(Path::new(&path), &path, MAX_OUTPUT_BYTES)?;
