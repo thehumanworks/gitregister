@@ -44,6 +44,7 @@ step "source rules (REQ-NFR-002, REQ-VER-001)"    scripts/qa/forbidden.sh
 step "verification perimeter (REQ-VER-005)"       scripts/qa/perimeter.sh
 step "requirement references"                     scripts/qa/req-trace.sh
 step "shell scripts lint"                         scripts/qa/shell-lint.sh
+step "forge pipelines (REQ-FORGE-004)"           python3 -I scripts/qa/pipelines.py
 step "protocol models, small (REQ-VER-007)"       scripts/qa/tla.sh fast
 if [ -f Cargo.toml ]; then
   step "cargo fmt"                                cargo fmt --all --check

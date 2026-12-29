@@ -1,0 +1,35 @@
+# Copy into .gitlab-ci.yml. Use a fresh, isolated Linux runner tagged gitregister
+# with Git, git-register, curl and the team's signing trust already installed.
+# Supply GITLAB_TOKEN only to trusted jobs as a masked project access token with
+# api scope and permission to comment. Rotate that token to keep the same bot
+# account and its single comment. CI_JOB_TOKEN cannot perform the API work.
+# Review CI configuration before exposing a token to it. Keep signing keys off
+# the runner. If the push starts this job before its links arrive, retry the job
+# after sharing them.
+gitregister:
+  tags: [gitregister]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_ID == $CI_MERGE_REQUEST_PROJECT_ID && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID'
+  resource_group: gitregister-mr-$CI_MERGE_REQUEST_IID
+  interruptible: false
+  variables:
+    # The runner gets the complete history from this project with its job token.
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "0"
+    GIT_SUBMODULE_STRATEGY: none
+  script:
+    - |
+      set -eu
+      base=${CI_MERGE_REQUEST_DIFF_BASE_SHA:?}
+      head=${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-${CI_COMMIT_SHA:?}}
+      # Keep this read inside the writer's job. Ask origin for refs and objects.
+      # Verification uses local trust. Check can also fetch shared transcripts.
+      git register fetch origin
+      git register verify
+      status=0
+      git register check --policy linked --policy transcripts --policy signed --fetch "$base..$head" || status=$?
+      if [ "$status" -gt 1 ]; then exit "$status"; fi
+      # The GitLab API receives request and commit IDs, link metadata and
+      # digests. No transcript text is sent. This write needs GITLAB_TOKEN.
+      git register forge comment
+      exit "$status"

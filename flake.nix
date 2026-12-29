@@ -40,7 +40,8 @@
           pkgs.glab
           pkgs.jq
           pkgs.shellcheck
-          pkgs.python3 # scripts/dev: the reference vector generator; tests of render: an independent HTML parser
+          (pkgs.python3.withPackages (py: [ py.pyyaml ])) # vectors, HTML and CI template tests
+          pkgs.actionlint
           pkgs.cmark-gfm # tests of render: the Markdown reader of the forges, as a reference
           pkgs.zstd # DECISIONS D36: `scan` and `import` unpack a compressed transcript with it; the tests make such files
           pkgs.hostname # tests of repair: the machine's name as Git writes it into gc.pid
@@ -59,7 +60,7 @@
         ]
         # The tests look at processes with `ps` (who is left, who waits for whom). macOS has
         # its own in /bin; a NixOS machine has it only as a part of the system.
-        ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.procps ];
+        ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.procps ];
 
       # The model checker and its own Rust toolchain (nix/kani.nix). Dev shell only:
       # the product never builds with it, and the sandboxed fast gate does not need it.
@@ -80,6 +81,8 @@
           ./tests
           # Reference vectors: tests read them (docs/spec/FORMATS.md).
           ./docs/spec/vectors
+          # CLI tests check the commands as they appear in the two pipelines.
+          ./docs/ci
         ];
       };
 
@@ -94,6 +97,7 @@
           ./scripts
           ./verification
           ./docs/spec
+          ./docs/ci
           ./docs/plan/required.txt
         ];
       };
@@ -124,7 +128,7 @@
               pkgs.openssh
             ]
             # `ps` and `kill`, as in the dev shell.
-            ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.procps ];
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.procps ];
             # `git register …` finds the tool under this name.
             postInstall = ''
               ln -s gitregister "$out/bin/git-register"
