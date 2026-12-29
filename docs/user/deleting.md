@@ -39,6 +39,12 @@ A client that learns of the purge hides the content, removes its local copy by t
 
 Check `git register status` for pending deletions. Retry the purge or run `git register sync origin` for each affected remote. An ordinary fetch sends no deletion request. Only use `--give-up origin` if you accept that a remote may keep the content. Removing the remote from Git does not finish the job.
 
+### When the file system has no locks
+
+A purge can hide a session and remove its refs while some bytes still remain. After stopping all Git and Gitregister activity in **every worktree**, run `git register repair --nothing-running` in the affected clone. Recheck `git register status` and any remaining steps. Never give that assurance while a writer, fetch or garbage collection might still be running.
+
+A new clone can first hear of a purge at the same instant it captures the same session. Without file locking, objects can remain even without a pending-deletion entry. If that overlap was possible, use the same repair procedure. Also check the original logs and copies outside Gitregister.
+
 ## Check again after races and recovery
 
 | What can still happen | What to do |

@@ -42,3 +42,7 @@ Check `git register status` for a pause, waiting events or the last failure. A C
 ## A network operation waits
 
 Check Git’s credentials and the remote URL from a foreground shell. A credential helper can open its own window even if terminal prompts are disabled. Gitregister cannot dismiss that window. Configure a noninteractive helper for automation. If signing needs a passphrase, finish the foreground operation with your signing agent available.
+
+Each Git fetch that Gitregister starts has a ten-minute limit. A command can contact more than one remote or try again. The limit does not cover every step of a sync. A separate helper started for a foreground terminal prompt can outlive Git. If a fetch times out, check for a waiting helper before retrying.
+
+A `.keep` file in the store can belong to a live fetch. Its contents alone do not say whether that fetch ended. `doctor` can report these files without treating them as corruption. Avoid removing them by hand while a fetch may still need them.

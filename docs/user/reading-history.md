@@ -49,6 +49,8 @@ Usage: git register forge <what> [<target>] [<options>]
 
 Use `git register forge sync main..HEAD --dry-run` to look for commits produced by a merged request. Even a dry run can ask the forge. Fetch collaborators’ links first. Review `git register forge comment 42 --dry-run` before omitting `--dry-run` to publish a comment. The comment can disclose session identifiers and commit associations. See the [GitHub](../ci/github-actions.yml) and [GitLab](../ci/gitlab-ci.yml) examples for job permissions and serialization.
 
+Making a session private does not edit earlier comments. Update the comment on **each** affected pull or merge request separately. Use its number in the preview, inspect the proposed changes and then run the command for that request. Gitregister has no list of all the requests that mention a session.
+
 ## Read locally in a browser
 
 ```console

@@ -40,6 +40,8 @@ pass
 
 The sharing level, `private`, `allow` and the view of pending work belong to this clone. A colleague can pass records on to other remotes. Even a second clone of yours may share a transcript that mentions work your first clone has yet to push. A withdrawal still goes to a remote that already has the link, even for a private session. Neither `private` nor changing the level to `none` stops an ongoing push or takes back existing copies.
 
+If a ref changes during transfer, the remote can either serve the commit just advertised or refuse its ID. Gitregister checks what it received before keeping a transcript on demand. Retry after the remote settles. A moved ref can also leave unreachable objects from an ordinary fetch or sync in the local Git store until the next removal. The commands read and publish the checked references. A missing ref alone cannot establish physical erasure.
+
 ## Signing and automatic sync
 
 Set `register.sign` to `true` to sign published ledger commits with your Git signing setup. Otherwise the default follows `commit.gpgsign`. Configure trusted signers for verification. Use `git register verify --full --require-signed` to inspect the entire history under that trust policy. A local `register.origin.signedFrom` naming a full ledger commit ID exempts that commit and its ancestors for this remote.
