@@ -33,7 +33,7 @@ REQS: REQ-FORGE-003, REQ-QUERY-006
 
 ## Not done / known gaps
 
-Integrated gates pending.
+The isolated baseline `cargo build --locked --offline -p gitregister` was stopped with SIGINT after 111 minutes while still compiling register-core. Its chained `cargo test --locked --offline -p e2e --test check --test reading_check -- --test-threads=2` did not start. The integrated gates supersede this redundant build.
 
 ## Needs a decision
 
