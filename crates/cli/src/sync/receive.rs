@@ -27,6 +27,7 @@ pub use super::received::{Asked, Merge, Outcome, Received};
 use super::state::{Files, Name};
 pub use super::stop::Stop;
 use super::stop::invalid;
+use super::synced::{Base, Origin};
 use super::taken::{Arriving, Merging};
 use super::unfinished::Known;
 use crate::advice;
@@ -432,7 +433,7 @@ impl Run<'_> {
         };
         let is_accepted = decide_with(false, true) == Decision::Replaced;
         let at = (seen, looked, is_accepted);
-        let (merge, has_moved) = self.merge(machine, known, at, theirs, lock)?;
+        let (merge, has_moved) = self.merge(machine, known, at, theirs, lock, None)?;
         let is_noted = known.noted().as_ref() == Some(seen);
         if !is_noted && !self.asked.is_dry {
             self.trust(machine, seen)?;
@@ -467,28 +468,39 @@ impl Run<'_> {
         });
     }
 
-    /// Step 4 for a commit that this clone made and the remote took in the place of `before`, with the ledger in it.
+    /// Step 4 for a commit that this clone made and the remote took in place of `base.commit`.
     pub(super) fn take_pushed(
         &self,
         machine: &mut impl Machine,
-        before: Option<&CommitId>,
+        base: &Base,
         commit: &CommitId,
         ledger: Ledger,
-        origin: super::synced::Origin,
+        origin: Origin,
     ) -> Result<(), Stop> {
         let lock = self.lock(machine)?;
-        if origin != super::synced::Origin::Deletion {
+        if origin != Origin::Deletion {
             self.ledger_taken(machine);
         }
         let take = || {
             let known = self.known(machine)?;
-            if !is_as_left(before, known.trusted().as_ref(), known.kept.as_ref()) {
+            if !is_as_left(
+                base.commit.as_ref(),
+                known.trusted().as_ref(),
+                known.kept.as_ref(),
+            ) {
                 // Another command accepted something meanwhile, or was killed when it had moved one of the two. What it left stands,
                 // and the next run takes this commit from the remote.
                 return Ok(());
             }
             let at = (commit, &Seen::default(), false);
-            self.merge(machine, &known, at, ledger, lock)?;
+            // A completed, non-dry step 4 gives the entire local ledger and its commit.
+            // The draft that went to the remote can have only some of those records.
+            let local =
+                match lock == Locked::Held && !self.asked.is_dry && origin != Origin::Deletion {
+                    true => base.head.as_ref().map(|head| (head, &base.merged)),
+                    false => None,
+                };
+            self.merge(machine, &known, at, ledger, lock, local)?;
             self.trust(machine, commit)
         };
         let taken = take();
@@ -521,6 +533,7 @@ impl Run<'_> {
         (seen, looked, is_accepted): (&CommitId, &Seen, bool),
         theirs: Ledger,
         lock: Locked,
+        local: Option<(&CommitId, &Ledger)>,
     ) -> Result<(Merge, bool), Stop> {
         let of_store = |error| self.of_store(error);
         let at = self.now(machine)?;
@@ -530,17 +543,26 @@ impl Run<'_> {
         for _ in 0..TRIES {
             let mut store = open(machine, self.layout);
             let head = store.ledger_head().map_err(of_store)?;
-            let read = head.as_ref().and_then(|head| self.asked.before?.own(head));
-            let before = match (read, &head) {
-                (Some(read), _) => read,
-                (None, Some(head)) => store.read_ledger(head).map_err(of_store)?,
-                (None, None) => Ledger::new(),
-            };
+            // The push ran without the lock. Check the ref on every try, even
+            // when we still have the validated contents of an earlier commit.
+            let own;
+            let before =
+                if let Some((_, ledger)) = local.filter(|(id, _)| head.as_ref() == Some(*id)) {
+                    ledger
+                } else {
+                    let read = head.as_ref().and_then(|head| self.asked.before?.own(head));
+                    own = match (read, &head) {
+                        (Some(read), _) => read,
+                        (None, Some(head)) => store.read_ledger(head).map_err(of_store)?,
+                        (None, None) => Ledger::new(),
+                    };
+                    &own
+                };
             let left = match self.asked.is_dry {
                 true => Some(self.with_left(machine, before.clone())?),
                 false => None,
             };
-            let merged = left.as_ref().unwrap_or(&before).merge(&theirs);
+            let merged = left.as_ref().unwrap_or(before).merge(&theirs);
             let merged = merged.map_err(|error| {
                 // Two contents with one hash. One of the two sides is damaged.
                 invalid(format!("{}.", error.for_program(self.asked.program)))
@@ -550,7 +572,7 @@ impl Run<'_> {
             }
             let mut plan = StorePlan::merge(head.clone(), at, seen.clone(), &theirs);
             let mut store = open(machine, self.layout);
-            let mut cleaned = self.clean(&mut store, &mut plan, &before, &merged)?;
+            let mut cleaned = self.clean(&mut store, &mut plan, before, &merged)?;
             let is_unfinished = known.is_unfinished(seen);
             let mut arriving = Arriving::default();
             let applied = match self.asked.is_dry {
@@ -565,7 +587,7 @@ impl Run<'_> {
                     arriving = self.arriving(
                         machine,
                         &Merging {
-                            before: &before,
+                            before,
                             theirs: &theirs,
                             is_new: kept.as_ref() != Some(seen),
                             is_accepted,
@@ -606,8 +628,8 @@ impl Run<'_> {
                     let has_moved = moves.ledger.is_some();
                     let merge = Merge {
                         head: moves.ledger.or(head),
-                        arrived: arrived(&before, &merged),
-                        conflicts: new_conflicts(&before, &merged),
+                        arrived: arrived(before, &merged),
+                        conflicts: new_conflicts(before, &merged),
                         removed_here: cleaned.removed(&merged, &left),
                         kept_older: cleaned.kept_older,
                         merged,

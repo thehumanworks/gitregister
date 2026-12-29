@@ -145,7 +145,7 @@ impl Run<'_> {
         let theirs = open(machine, self.layout).read_ledger(&copy);
         let theirs = theirs.map_err(|error| self.of_store(error))?;
         let at = (&copy, &Seen::default(), false);
-        let (mut merge, _) = self.merge(machine, &known, at, theirs, lock)?;
+        let (mut merge, _) = self.merge(machine, &known, at, theirs, lock, None)?;
         merge.notes.insert(0, WAS_CUT_SHORT.to_string());
         Ok(Some(merge))
     }

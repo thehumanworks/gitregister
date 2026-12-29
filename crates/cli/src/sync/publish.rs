@@ -410,13 +410,7 @@ impl Run<'_> {
         }
         done.sent.add(sent);
         done.received.pushed = Some(commit.clone());
-        let taken = self.take_pushed(
-            machine,
-            base.commit.as_ref(),
-            &commit,
-            next.clone(),
-            done.signatures.origin,
-        );
+        let taken = self.take_pushed(machine, base, &commit, next.clone(), done.signatures.origin);
         taken.map_err(here)?;
         Ok(commit)
     }
