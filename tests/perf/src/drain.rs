@@ -104,6 +104,15 @@ pub fn run(bench: &mut Bench) -> Result<(), Error> {
             call_agent_hook(place, &claude, "Stop")
         })
     })?;
+    // A commit with an active marker asks for all the stored session heads
+    // (View::learn_all). Keep the transcript small so parsing rarely dominates.
+    commits(
+        bench,
+        drain("a marked commit, 4 KiB session, learn_all", None),
+        4096,
+        24,
+        Until::Empty,
+    )?;
     rebase(bench)
 }
 
