@@ -69,6 +69,11 @@ pub(crate) enum Lent {
     Nothing,
     /// As its standard input. The file is empty, and the program gets no other input.
     Input(File),
+    /// A complete stream on standard input, with the store lock, when held, on standard error (D31).
+    Import {
+        input: File,
+        lock: Option<File>,
+    },
     /// As its standard error. What the program writes there is lost.
     Errors(File),
     /// As its standard output. What the program writes there is in the file, and nobody waits for others that have it too.
@@ -94,6 +99,11 @@ pub(crate) fn capture_into(
     let (input, output, errors) = match lent {
         Lent::Nothing => (given, Stdio::piped(), Stdio::piped()),
         Lent::Input(file) => (Stdio::from(file), Stdio::piped(), Stdio::piped()),
+        Lent::Import { input, lock } => (
+            Stdio::from(input),
+            Stdio::piped(),
+            lock.map_or_else(Stdio::piped, Stdio::from),
+        ),
         Lent::Errors(file) => (given, Stdio::piped(), Stdio::from(file)),
         Lent::Output(file) => (given, Stdio::from(file), Stdio::piped()),
     };

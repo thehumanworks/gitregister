@@ -399,3 +399,26 @@ fn a_killed_writer_cannot_take_the_name_of_the_next_one() {
         );
     }
 }
+
+// REQ-STORE-007, REQ-NFR-006. The importer gets an open private file at its beginning,
+// with no name at which a second writer could open it or find the transcript.
+#[test]
+fn an_import_has_no_name_and_preserves_every_byte() {
+    let dir = Dir::new();
+    let input = [0, 1, 2, 255, 0, 3].repeat(50_000);
+    let mut open = import_input(&dir.0, &input).unwrap();
+    assert!(dir.names().is_empty());
+    let info = open.metadata().unwrap();
+    assert!(info.is_file());
+    assert_eq!(info.mode() & 0o777, 0o600);
+    assert_eq!(info.nlink(), 0);
+    let mut got = vec![];
+    open.read_to_end(&mut got).unwrap();
+    assert_eq!(got, input);
+    let missing = dir.0.join("absent");
+    assert_eq!(
+        import_input(&missing, &input).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert!(dir.names().is_empty());
+}

@@ -9,7 +9,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -667,6 +667,18 @@ struct Temporary {
     file: File,
 }
 
+/// Complete standard input for `git fast-import`. Git can loop at an EOF in a merge line.
+/// Take the name away while the file is still empty. A kill even earlier leaves only an
+/// empty `tmp_obj_` in the store's objects directory, already recognised by repair.
+/// An error writing or rewinding it stops the import before Git can start.
+pub(crate) fn import_input(objects: &Path, bytes: &[u8]) -> io::Result<File> {
+    let Temporary { path, mut file } = Temporary::unique(objects, "tmp_obj_input", true)?;
+    fs::remove_file(path)?;
+    file.write_all(bytes)?;
+    file.rewind()?;
+    Ok(file)
+}
+
 /// Waits until the content of `file` is on the disk.
 fn flush(file: &File) -> io::Result<()> {
     #[cfg(test)]
@@ -751,11 +763,16 @@ impl Temporary {
 
     /// The same under a unique name, which needs no lock. It stays when this process is killed.
     fn open_apart(at: &Path) -> io::Result<Temporary> {
+        let directory = at.parent().unwrap_or(at);
+        Temporary::unique(directory, TEMPORARY, false)
+    }
+
+    fn unique(directory: &Path, prefix: &str, read: bool) -> io::Result<Temporary> {
         let mut options = OpenOptions::new();
-        options.write(true).create_new(true).mode(0o600);
+        options.read(read).write(true).create_new(true).mode(0o600);
         loop {
             // A process ID and count can come again after a kill, and on another machine.
-            let path = at.with_file_name(unique_name(TEMPORARY));
+            let path = directory.join(unique_name(prefix));
             match options.open(&path) {
                 Ok(file) => return Ok(Temporary { path, file }),
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,

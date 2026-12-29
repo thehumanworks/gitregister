@@ -489,7 +489,14 @@ impl RealHost {
                 }
                 if code_commands::writes(args) {
                     self.end_readers();
-                    if let Some(lock) = self.lock_of_store(&layout)? {
+                    let lock = self.lock_of_store(&layout)?;
+                    if args.contains(&"fast-import") {
+                        let objects = format!("{}/objects", layout.store());
+                        let input = files::import_input(Path::new(&objects), stdin).map_err(
+                            HostError::io("prepare input for git fast-import in", &objects),
+                        )?;
+                        lent = Lent::Import { input, lock };
+                    } else if let Some(lock) = lock {
                         // This one starts no program and reads no input, and why it ended is needed.
                         lent = match args.contains(&"index-pack") && stdin.is_empty() {
                             true => Lent::Input(lock),

@@ -101,11 +101,15 @@ fn everything_that_a_killed_writer_left_is_put_in_order() {
         let ran = planted.verify();
         assert_eq!(results(&ran), ["pass", "pass", "not checked", "fail"]);
         leave_everything(&planted.store);
+        // Killed between creating the importer's empty file and taking its name away.
+        let input = format!("{}/objects/tmp_obj_input.123.0", planted.store);
+        fs::write(&input, b"").unwrap();
 
         let ran = repairs(&planted.fixture, &["repair"]);
+        assert!(!fs::exists(input).unwrap());
         // Git itself takes the `gc.pid` over, which names no process.
         assert!(!fs::exists(format!("{}/gc.pid", planted.store)).unwrap());
-        let removed = "removed 1 temporary ref, 4 locks, 1 crash report, 4 unfinished files, 1 unfinished signature";
+        let removed = "removed 1 temporary ref, 4 locks, 1 crash report, 5 unfinished files, 1 unfinished signature";
         assert_eq!(says(&ran, "leftovers"), removed);
         let completed = "completed 1 capture, which had no entry in the ledger";
         assert_eq!(says(&ran, "captures"), completed);
