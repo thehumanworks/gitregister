@@ -187,7 +187,7 @@ fn what_comes_after_a_repair_counts() {
 fn nothing_is_packed_when_the_note_cannot_be_written() {
     for program in gits() {
         let fixture = Fixture::with_store("sha1");
-        git(&fixture.store(), &["config", "--unset-all", "gc.auto"]);
+        git(fixture.store(), &["config", "--unset-all", "gc.auto"]);
         let config = format!("{}/config", fixture.store());
         let before = fs::read(&config).unwrap();
         let mut machine = weight_changes(&fixture, &program, 102401, 1024);
