@@ -28,6 +28,7 @@ mod machines;
 #[path = "../../../host/tests/store/make.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod make;
+mod man;
 mod measure;
 mod measure_verify;
 mod messages;

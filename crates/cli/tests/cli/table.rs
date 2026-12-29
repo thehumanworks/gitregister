@@ -538,7 +538,9 @@ fn the_usage_line_shows_the_arguments() {
 // REQ-INST-005
 #[test]
 fn the_version_is_that_of_the_package() {
-    let expected = format!("gitregister {}\n", env!("CARGO_PKG_VERSION"));
+    let revision = option_env!("GITREGISTER_REV").filter(|id| !id.is_empty());
+    let extra = revision.map_or_else(String::new, |id| format!(" ({id})"));
+    let expected = format!("gitregister {}{extra}\n", env!("CARGO_PKG_VERSION"));
     for arguments in [vec!["--version"], vec!["status", "--version"]] {
         assert_eq!(explain(&arguments).out, expected);
     }

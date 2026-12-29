@@ -63,6 +63,7 @@ step "no register or hook of ours above the tree"  scripts/qa/own-repo.sh
 
 if [ "$mode" = full ]; then
   step "due requirements have tests"              scripts/qa/req-trace.sh --required docs/plan/required.txt
+  step "offline installation (REQ-TOOL-003)"       scripts/qa/install.sh
   step "model checking (REQ-VER-003)"             scripts/qa/kani.sh
   step "protocol models, all (REQ-VER-007)"       scripts/qa/tla.sh full
   step "mutation testing (REQ-VER-004)"           scripts/qa/mutants.sh

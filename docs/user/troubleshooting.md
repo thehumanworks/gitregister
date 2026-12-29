@@ -1,0 +1,44 @@
+# Troubleshooting
+
+```console
+$ git register doctor --json | jq -r '.checks[0].result'
+ok
+```
+
+Run `git register doctor` without the filter to read **all** the checks and suggested fixes. The first result above is for Git alone. A warning points to something to review, a failed check gives status 1, and a skipped check indicates that a prerequisite was missing.
+
+| Check | What to do |
+| --- | --- |
+| `git` | Put a working Git 2.34 or later on `PATH`. Check the version in the same environment as the hook. |
+| `repository` | Run in a Git repository or pass `-C` with its path. Check any inherited `GIT_DIR` and `GIT_WORK_TREE` settings. |
+| `store` | Run `git register init` for a new register. If a file or symlink blocks the store, inspect and preserve it before moving it aside. |
+| `permissions` | Make the register directory private to its owner. Check ownership, free space and write access in the common Git directory. |
+| `lock` | Let another writer finish. Use a local file system with advisory locks if the current one cannot provide them. |
+| `leftovers` | Read the listed paths. Run `git register repair` after an interruption. |
+| `objects` | Check available space and the reported object or pack. Repair recoverable leftovers. Restore missing content from a trusted copy. |
+| `ledger` | Run `git register verify --full`. Upgrade for a newer record format. Keep a copy before attempting recovery from a trusted ledger. |
+| `binary` | Ensure `gitregister` and `git-register` from the same installation are first on `PATH`. |
+| `git hooks` | Inspect `core.hooksPath` and existing hooks. Preview `init --dry-run` before reinstalling. Preserve other tools’ hooks. |
+| `hook program` | Check that the installed executable still exists and hooks can run it. Rerun `init` after moving an installation. |
+| `claude-code` | Check `CLAUDE_CONFIG_DIR` and the syntax and permissions of `settings.json`. Preview the installer again. |
+| `codex` | Check `CODEX_HOME`, inspect `hooks.json` and review the hooks in `/hooks`. |
+| `antigravity` | Check the user configuration in `~/.gemini/config/hooks.json` and the original location of the conversation logs. |
+| `grok build` | This conditional check addresses compatibility with Claude hooks. Use the [generic transcript](agents.md) for these sessions. |
+| `signing` | Set the named key, `register.sign` or `commit.gpgsign`, to a valid boolean in the reported configuration file. |
+
+## After an interruption
+
+```console
+$ git register repair --json | jq -r '.steps[0].step'
+leftovers
+```
+
+Read the full output for anything that remains. Repair removes abandoned temporary files and retries failed events. It cannot reconstruct missing transcripts. Use `--nothing-running` only after checking that no Git or gitregister process is using this repository or its worktrees. Without working file locks, move the repository to a file system with reliable locks before relying on concurrent operations.
+
+## The agent finished but nothing appeared
+
+Check `git register status` for a pause, waiting events or the last failure. A Codex sandbox can allow edits in the worktree while restricting `.git`. Run the checks from a shell with access to the common Git directory. Review `git register scan --dry-run` before recovering missed sessions. You can also import a known transcript and make a manual link.
+
+## A network operation waits
+
+Check Git’s credentials and the remote URL from a foreground shell. A credential helper can open its own window even if terminal prompts are disabled. Gitregister cannot dismiss that window. Configure a noninteractive helper for automation. If signing needs a passphrase, finish the foreground operation with your signing agent available.

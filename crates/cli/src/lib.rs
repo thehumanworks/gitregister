@@ -63,6 +63,7 @@ pub mod table;
 mod transcript;
 mod uninstall;
 mod verify;
+mod version;
 mod view;
 mod why;
 mod words;
@@ -87,8 +88,7 @@ use parse::{Request, UsageError, Value, parse};
 use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
 use words::{repeated, without_login};
 
-/// The version of the program.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use version::VERSION;
 
 /// How the program was started.
 pub struct Start<'a> {
@@ -173,7 +173,7 @@ fn answer<M: Machine>(
         let version = Json::String(VERSION.to_string());
         return Answer {
             json: vec![("version".to_string(), version)],
-            ..Answer::done(vec![Safe::escape(&format!("gitregister {VERSION}"))])
+            ..Answer::done(vec![Safe::escape(&version::label())])
         };
     }
     let Some(command) = request.command else {

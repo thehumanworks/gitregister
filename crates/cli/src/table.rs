@@ -958,7 +958,8 @@ pub const COMMANDS: &[Command] = &[
         options: &[POLICY, FETCH],
         json: true,
         help: &[
-            "Give --policy at least once. For example, '{program} check --policy linked --policy transcripts main..HEAD'. In a pipeline run '{program} fetch <remote>' first.",
+            "Give --policy at least once. In a pipeline run '{program} fetch <remote>' first.",
+            "Example: {program} check --policy linked --policy transcripts main..HEAD",
             "linked requires a recorded link for every session named by an Agent-Session line and every commit marked by an agent address. Add addresses with register.check.agent.",
             "transcripts checks every current snapshot of each linked session against the ledger. Only --fetch asks remotes for missing transcripts.",
             "signed checks the whole published history of each remote ledger held here, with your keys and trust. As in verify, a register.<remote>.signedFrom set here leaves out that commit and its ancestors.",
@@ -1259,3 +1260,91 @@ pub const COMMANDS: &[Command] = &[
 pub fn find<'t>(table: &'t [Command], name: &str) -> Option<&'t Command> {
     table.iter().find(|command| command.name == name)
 }
+
+/// The files of a clone. Linked worktrees have one common directory.
+pub const FILES: &[(&str, &str)] = &[
+    (
+        "<git common dir>/register/store.git",
+        "Private bare Git repository with the ledger and the session snapshots.",
+    ),
+    ("<git common dir>/register/events/", "Work queued by hooks."),
+    (
+        "<git common dir>/register/lock",
+        "Serialises changes to the register.",
+    ),
+    (
+        "<git common dir>/register/state/",
+        "Local state, including remote permissions and verification results.",
+    ),
+    (
+        "<git common dir>/register/log",
+        "Failures of background jobs without transcript content.",
+    ),
+];
+
+/// The Git configuration of the code repository (ARCHITECTURE section 4).
+pub const SETTINGS: &[(&str, &str)] = &[
+    (
+        "register.<remote>.share",
+        "What sync may send after consent. Choose none (the default), ledger or all.",
+    ),
+    (
+        "register.<remote>.commits",
+        "The remote whose branches and tags select published commits. Defaults to the same remote.",
+    ),
+    (
+        "register.<remote>.fetch",
+        "Fetch this ledger during sync. Set by share and fetch.",
+    ),
+    (
+        "register.<remote>.auto",
+        "Sync in the background after a push. Off by default.",
+    ),
+    (
+        "register.trailer",
+        "Add an Agent-Session trailer when preparing a commit message. Off by default.",
+    ),
+    (
+        "register.check.agent",
+        "Add an agent email address for the linked policy. Repeat for more addresses.",
+    ),
+    (
+        "register.maxTranscriptBytes",
+        "Limit the size of a transcript in bytes. Defaults to 134217728.",
+    ),
+    (
+        "register.redact.literal",
+        "Remove this literal from transcripts. Repeat for more values.",
+    ),
+    (
+        "register.redact.env",
+        "Remove the value of this environment variable. Repeat for more variables.",
+    ),
+    (
+        "register.exclude",
+        "Exclude sessions by pathspec. Repeat for more paths.",
+    ),
+    (
+        "register.sign",
+        "Sign published ledgers. Defaults to commit.gpgsign.",
+    ),
+    (
+        "register.<remote>.signedFrom",
+        "Leave this ledger commit and its ancestors out of the signature check for this remote.",
+    ),
+    (
+        "register.strict",
+        "Treat capture errors as failures in automation. Hooks still let the user's operation finish.",
+    ),
+    (
+        "register.<remote>.forge",
+        "Choose github, gitlab or none for this remote, overriding register.forge.",
+    ),
+    (
+        "register.forge",
+        "Choose github, gitlab or none instead of automatic detection.",
+    ),
+];
+
+/// The three statuses of the program (ARCHITECTURE section 7.5).
+pub const EXIT_STATUS: &str = "0 means success. 1 means that verify, doctor, check or a redaction check found a failure. 2 means the command could not complete the request.";

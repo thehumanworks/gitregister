@@ -24,6 +24,11 @@
           }
         );
 
+      # On Darwin man is supplied by the operating system. The shell and
+      # tests need a parser for the generated pages on every platform.
+      manualsFor =
+        pkgs: [ pkgs.mandoc ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.man-db ];
+
       # Everything the scripts, the gate and the agents call. Add a tool here,
       # never to a host profile (REQ-TOOL-001).
       toolsFor =
@@ -58,6 +63,7 @@
           pkgs.gnused
           pkgs.gawk
         ]
+        ++ manualsFor pkgs
         # The tests look at processes with `ps` (who is left, who waits for whom). macOS has
         # its own in /bin; a NixOS machine has it only as a part of the system.
         ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.procps ];
@@ -81,8 +87,9 @@
           ./tests
           # Reference vectors: tests read them (docs/spec/FORMATS.md).
           ./docs/spec/vectors
-          # CLI tests check the commands as they appear in the two pipelines.
+          # Tests run the examples in both pipelines and the user guides.
           ./docs/ci
+          ./docs/user
         ];
       };
 
@@ -98,9 +105,57 @@
           ./verification
           ./docs/spec
           ./docs/ci
+          ./docs/user
           ./docs/plan/required.txt
         ];
       };
+
+      # A consumer's overlay can supply its own Rust and Git. Keep one recipe
+      # for that package, the default package and the executable application.
+      packageFor =
+        pkgs:
+        pkgs.rustPlatform.buildRustPackage {
+          pname = "gitregister";
+          version = (lib.importTOML ./Cargo.toml).workspace.package.version;
+          src = rustSources;
+          cargoLock.lockFile = ./Cargo.lock;
+          cargoBuildFlags = [
+            "--package"
+            "gitregister"
+          ];
+          # Plain source archives have no revision. No build script invokes Git.
+          GITREGISTER_REV = self.rev or (self.dirtyRev or "");
+          nativeCheckInputs = [
+            pkgs.git
+            pkgs.jq
+            pkgs.cmark-gfm
+            pkgs.python3
+            pkgs.zstd
+            pkgs.hostname
+            pkgs.openssh
+          ]
+          ++ manualsFor pkgs
+          ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.procps ];
+          postInstall = ''
+            "$out/bin/gitregister-man" "$out/share/man/man1"
+            rm "$out/bin/gitregister-man"
+          '';
+          doInstallCheck = true;
+          installCheckPhase = ''
+            runHook preInstallCheck
+            expected="gitregister $version"
+            if [ -n "$GITREGISTER_REV" ]; then
+              expected="$expected ($GITREGISTER_REV)"
+            fi
+            bash ${./scripts/qa/check-install.sh} "$out" "$expected"
+            runHook postInstallCheck
+          '';
+          meta = {
+            mainProgram = "gitregister";
+            description = "Record local coding-agent sessions and follow their Git commits";
+            platforms = supportedSystems;
+          };
+        };
     in
     {
       packages = forEachSupportedSystem (
@@ -108,35 +163,25 @@
         {
           kani = kaniFor pkgs;
           git-old = gitOldFor pkgs;
+          default = packageFor pkgs;
+        }
+      );
 
-          default = pkgs.rustPlatform.buildRustPackage {
-            pname = "gitregister";
-            version = (lib.importTOML ./Cargo.toml).workspace.package.version;
-            src = rustSources;
-            cargoLock.lockFile = ./Cargo.lock;
-            cargoBuildFlags = [
-              "--package"
-              "gitregister"
-            ];
-            # The end-to-end tests drive real git.
-            nativeCheckInputs = [
-              pkgs.git
-              pkgs.cmark-gfm
-              pkgs.python3
-              pkgs.zstd
-              pkgs.hostname
-              pkgs.openssh
-            ]
-            # `ps` and `kill`, as in the dev shell.
-            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.procps ];
-            # `git register …` finds the tool under this name.
-            postInstall = ''
-              ln -s gitregister "$out/bin/git-register"
-            '';
-            meta.mainProgram = "gitregister";
+      apps = forEachSupportedSystem (
+        { system, ... }:
+        let
+          package = self.packages.${system}.default;
+        in
+        {
+          default = {
+            type = "app";
+            program = "${package}/bin/gitregister";
+            inherit (package) meta;
           };
         }
       );
+
+      overlays.default = final: _prev: { gitregister = packageFor final; };
 
       devShells = forEachSupportedSystem (
         { pkgs, system }:

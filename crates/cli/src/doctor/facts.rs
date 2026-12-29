@@ -15,7 +15,6 @@ use super::checks::{
     self, BinaryFact, Check, GROK_BUILD, Left, NAMES, NoSign, Outcome, SIGNING, StoreFact,
 };
 use super::hooks::Hooks;
-use crate::VERSION;
 use crate::config::entries;
 use crate::machine::Machine;
 use crate::place::{StoreState, in_the_way, list, store_state, there};
@@ -379,5 +378,5 @@ fn binary(host: &mut impl Host) -> BinaryFact {
 }
 
 fn version_line() -> String {
-    format!("gitregister {VERSION}\n")
+    format!("{}\n", crate::version::label())
 }
