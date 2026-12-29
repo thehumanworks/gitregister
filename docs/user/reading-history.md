@@ -8,11 +8,10 @@ $ git register log -n 1 --json | jq -r '.commits[0].id'
 $ git register blame readme.txt --json | jq -r '.path'
 readme.txt
 $ git register why readme.txt:2 --json | jq -r '.result'
-unavailable
+candidate
 $ git register stats HEAD~1..HEAD --json | jq -r '.commits.linked'
 1
 $ git register export HEAD~1..HEAD --format agent-trace | jq -r '.vcs.revision'
-<id>
 ```
 
 Use `git register log --agent-only` to narrow a long history. Inspect a commit with `git register show HEAD`. The link kind tells you what was observed. An agent marker or a matching commit command can link a session as `agent`. File edits can link it as `assisted`. Rewrites and derived commits can inherit links.
@@ -21,13 +20,13 @@ A replacement ref or an entry in `.git/info/grafts` can make ordinary Git show a
 
 Large commit messages can make Git itself use substantial memory while resolving a range. A measurement that includes child processes can report Git's peak. For example, with 40 commits whose first paragraphs were 4 MB each, Git 2.56.1 used about 212 MB to resolve `HEAD~39..HEAD`. Gitregister used about 14 MB in the [same trial](../plan/tasks/M7-5-hardening.md) (item 105).
 
-`blame` associates each line with its commit and sessions. `why` looks for the tool call and prompt behind a line. The example has a prompt but no recorded edit, so the line has no explanation. Treat a candidate as a lead. A shared commit or a matching file is insufficient to prove authorship.
+`blame` associates each line with its commit and sessions. `why` looks for the tool call and prompt behind a line. Here, the only line from the second commit is `two`. It is too short to establish an exact match. The linked session is a candidate, and its transcript contains a prompt but no recorded edit. Treat a candidate as a lead. A shared commit or a matching file is insufficient to prove authorship.
 
 `exact` means a writing call contains the text. A tool can include the old text as well as the new, put the contents of a moved file under the old name, or include a shorter line inside a longer one. Check the patch before relying on the match. When a line and its neighbours give too little text, `why` can stop before opening the transcript. That answer tells you nothing about the condition of the transcript.
 
 To distinguish similar paths, `why` checks the tree of the blamed commit and the tree where the search began. Both can miss an identically named file committed and removed before the blamed commit. During a merge the starting tree for a working copy is `HEAD`. To check the other side, run `git register why MERGE_HEAD path/to/file:12` with the path and line from that side.
 
-`stats` counts commits, including those with only a named session. The Agent Trace export emits one JSON record per linked commit. It includes identifiers and line ranges. Review that metadata before sending it elsewhere.
+`stats` counts commits, including those with only a named session. The last command prints no revision. [The previous step](what-is-recorded.md) marked the only session private, so Gitregister reports the omission on standard error and leaves it out of the export. [Sharing](sharing.md) shows the same command after explicit consent. Agent Trace records include identifiers and line ranges. Review that metadata before sending it elsewhere.
 
 ## Repair a missing link
 

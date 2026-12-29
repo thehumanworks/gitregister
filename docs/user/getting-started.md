@@ -13,7 +13,7 @@ Usage: git register show <commit>... [<options>]
 
 ## Try a local example
 
-Use a disposable repository with two commits. In the second, add a second line to `readme.txt`. The guide follows this example across pages. It uses `jq` to select short answers. Omit `--json` and its pipe for the ordinary text.
+Use a disposable repository with two commits. In the first, create `readme.txt` with one line containing `one`. In the second, append a line containing `two`. The [history example](reading-history.md) depends on how short that line is. The guide uses `jq` to select short answers. Omit `--json` and its pipe for the ordinary text.
 
 ```console
 $ git register init --no-agents --json | jq -r '.store.result'

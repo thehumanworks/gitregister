@@ -86,6 +86,19 @@ fn console(repo: &Repo, page: &str, block: &str, seen: &mut BTreeSet<String>) {
         if expected.contains("<path>") {
             expected = expected.replace("<path>", text(&repo.dir));
         }
+        if expected.contains("<git-result>") {
+            let version = repo.git(&["version"]);
+            let mut parts = version.strip_prefix("git version ").unwrap().split('.');
+            let major = parts.next().unwrap().parse::<u32>().unwrap();
+            let minor = parts.next().unwrap().parse::<u32>().unwrap();
+            assert!((major, minor) >= (2, 34), "unsupported {version}");
+            let git_result = if (major, minor) < (2, 45) {
+                "warn"
+            } else {
+                "ok"
+            };
+            expected = expected.replace("<git-result>", git_result);
+        }
         assert_eq!(out, expected, "{page}: {line}\n{}", result.describe());
         seen.insert((*name).to_string());
     }

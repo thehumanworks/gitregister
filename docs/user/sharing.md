@@ -9,6 +9,8 @@ $ git register share origin --json | jq -r '.level'
 none
 $ git register allow my-agent:docs_01
 my-agent:docs_01 may be shared when sharing is on, also if it would be held back by itself. 'git register private my-agent:docs_01' takes that back.
+$ git register export HEAD~1..HEAD --format agent-trace | jq -r '.vcs.revision'
+<id>
 $ git register share origin ledger --json | jq -r '.level'
 ledger
 $ git register sync origin --dry-run --json | jq -r '.isDryRun'

@@ -1,8 +1,11 @@
 # Troubleshooting
 
+The first check reports on Git itself. Expect `ok` with Git 2.45 or newer.
+Git 2.34 through 2.44 report `warn` because they can skip commits in a partial clone.
+
 ```console
 $ git register doctor --json | jq -r '.checks[0].result'
-ok
+<git-result>
 ```
 
 Run `git register doctor` without the filter to read **all** the checks and suggested fixes. The first result above is for Git alone. A warning points to something to review, a failed check gives status 1, and a skipped check indicates that a prerequisite was missing.
