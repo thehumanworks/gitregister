@@ -48,9 +48,36 @@ CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0 \
   python3 -I docs/plan/kit/trials/drain-sleep.py
 ```
 
+The copy of the trial committed in `f0fd940` passed both sets of
+20 again against the `6c7da97` libraries.
+
+### Concurrent writers and repair
+
+The focused run on the same revision used a separate driver with the
+crate's dev libraries and the unchanged test bodies. All twelve passed.
+They included the eleven fixed cases in `drain::unlocked` and
+`repair::beside::a_killed_drain_is_not_in_the_way_when_nothing_is_running`.
+The two-hook test observed 400 queued events after 200 pairs and
+both pauses completed in all 200 pairs. Repair waited for an active
+drain, left a held one alone and took over a killed one when asked.
+The ordinary lock case made no announcement. The fixed takeover
+trace also passed 20 isolated repeats.
+
+This command selects those cases with Cargo and leaves the generator
+for its own run.
+
+```sh
+cargo test --locked --offline -p gitregister --test cli -- \
+  drain::unlocked a_killed_drain_is_not_in_the_way_when_nothing_is_running \
+  --skip drains_without_locks_in_any_order_lose_no_event
+```
+
 ## Not done / known gaps
 
 The extended schedule run, product mutation and gate results are separate. The model assumes one answer about lock support for this register. It does not cover a register shared by file systems that disagree on that answer.
+
+GATE-BLOCKED: the [integration checks](verification-integration.md)
+record protocol configurations that timed out.
 
 ## Needs a decision
 

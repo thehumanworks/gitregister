@@ -39,6 +39,26 @@ gives the individual Git commands.
 Each run generates fresh timestamps, so the script compares the
 author's bytes with the peer's bytes during that run.
 
+## Workspace build
+
+The same checkout at `6c7da97` built offline with all workspace
+members, including the performance and end-to-end packages.
+
+```sh
+export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0
+CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 cargo build --workspace --offline --locked --keep-going
+sha256sum target/debug/gitregister target/debug/git-register
+```
+
+| Executable | SHA-256 in that build |
+|---|---|
+| `gitregister` | `e0cc2aef0fe6f1ea00c6054053bef9ce8a389313090e80d0ea3d6751d87bab5a` |
+| `git-register` | `274e81d02bbc54ba8c7b1f87a91494224fbac494d0b38666e623e0ebb89cbad0` |
+
+The [two-process trial](M3-22-drains-without-locks.md) used these dev
+libraries, with a separate driver to control the clock and the order
+of Git calls. The ordinary-lock control used the stock binary.
+
 ## Mutation results (REQ-VER-004)
 
 Before `6c7da97`, the wrapper could succeed when the runner timed out
