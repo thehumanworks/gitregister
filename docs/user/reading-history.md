@@ -17,6 +17,8 @@ $ git register export HEAD~1..HEAD --format agent-trace | jq -r '.vcs.revision'
 
 Use `git register log --agent-only` to narrow a long history. Inspect a commit with `git register show HEAD`. The link kind tells you what was observed. An agent marker or a matching commit command can link a session as `agent`. File edits can link it as `assisted`. Rewrites and derived commits can inherit links.
 
+A replacement ref or an entry in `.git/info/grafts` can make ordinary Git show a different parent for a commit. Gitregister follows the original history so that the same commit has the same parents in another clone. It includes changes to submodule commits even if your Git configuration hides them.
+
 `blame` associates each line with its commit and sessions. `why` looks for the tool call and prompt behind a line. The example has a prompt but no recorded edit, so the line has no explanation. Treat a candidate as a lead. A shared commit or a matching file is insufficient to prove authorship.
 
 `stats` counts commits, including those with only a named session. The Agent Trace export emits one JSON record per linked commit. It includes identifiers and line ranges. Review that metadata before sending it elsewhere.

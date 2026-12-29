@@ -17,7 +17,7 @@ use crate::code_commands::{InOwn, OfSignature};
 use crate::discover::{Asked, TIME_TO_LOOK};
 use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
 use crate::forge::{self, Bounds};
-use crate::process::{Ended, Fetch, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
+use crate::process::{Capture, Ended, Fetch, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
 use crate::reader::{Question, Readers};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
@@ -411,7 +411,7 @@ impl RealHost {
         args: &[&str],
         stdin: &[u8],
         late: Option<Late<'_>>,
-        stdout: &mut Vec<u8>,
+        (capture, stdout): (Capture, &mut Vec<u8>),
     ) -> Result<Ended, HostError> {
         code_commands::check(repo, args)?;
         let transport = code_commands::transport(repo, args);
@@ -526,7 +526,7 @@ impl RealHost {
                     && self.environment.automatic.is_none()
                     && File::open("/dev/tty").is_ok(),
             });
-        let ended = capture_into(command, "git", stdin, lent, late, stdout, limit)?;
+        let ended = capture_into(command, "git", stdin, lent, late, (capture, stdout), limit)?;
         drop(part);
         if let Some(path) = printed {
             *stdout = files::read(Path::new(&path), &path, MAX_OUTPUT_BYTES)?;
@@ -551,9 +551,32 @@ fn counted<'w>(
 }
 
 impl Host for RealHost {
+    fn blame(&mut self, args: &[&str]) -> Result<Output, HostError> {
+        if !code_commands::is_blame(args) {
+            return self.git(Repo::Code, args, b"");
+        }
+        let mut stdout = Vec::new();
+        let ended = self.git_to(Repo::Code, args, b"", None, (Capture::Blame, &mut stdout))?;
+        Ok(ended.with(stdout))
+    }
+
+    fn reflog_actions(&mut self, head: &str, newest: usize) -> Result<Output, HostError> {
+        let count = format!("--max-count={newest}");
+        let args = crate::host::reflog_actions(head, &count);
+        let mut stdout = Vec::new();
+        let ended = self.git_to(
+            Repo::Code,
+            &args,
+            b"",
+            None,
+            (Capture::Actions, &mut stdout),
+        )?;
+        Ok(ended.with(stdout))
+    }
+
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
         let mut stdout = Vec::new();
-        let ended = self.git_to(repo, args, stdin, None, &mut stdout)?;
+        let ended = self.git_to(repo, args, stdin, None, (Capture::All, &mut stdout))?;
         Ok(ended.with(stdout))
     }
 
@@ -569,7 +592,7 @@ impl Host for RealHost {
             after: self.patience,
             tell: waits,
         };
-        let ended = self.git_to(repo, args, stdin, Some(late), &mut stdout)?;
+        let ended = self.git_to(repo, args, stdin, Some(late), (Capture::All, &mut stdout))?;
         Ok(ended.with(stdout))
     }
 
@@ -580,7 +603,7 @@ impl Host for RealHost {
         stdin: &[u8],
         printed: &mut Vec<u8>,
     ) -> Result<i32, HostError> {
-        let ended = self.git_to(repo, args, stdin, None, printed)?;
+        let ended = self.git_to(repo, args, stdin, None, (Capture::All, printed))?;
         Ok(ended.status)
     }
 

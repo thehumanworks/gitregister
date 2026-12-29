@@ -736,7 +736,7 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Prints each line of a file with the commit that 'git blame' names for it, and the sessions of that commit: how many are linked, with their agents; then a ~ with the number of those that only its message names; or - for none. '{program} show <commit>' says more.",
             "Without <rev> it is the file as it is in the working tree, where a line can be 'not committed'. With it, it is the file as that commit has it. A bare repository needs one.",
-            "Git does the work with your settings of blame.*, such as blame.ignoreRevsFile, as your configuration files have them: a setting for one call ('git -c …') does not count. It makes no text conversion, and it does not follow objects that 'git replace' replaced. --json has the numbers of the lines and not their text.",
+            "Git does the work with your settings of blame.*, such as blame.ignoreRevsFile, as your configuration files have them: a setting for one call ('git -c …') does not count. It makes no text conversion, and it does not follow objects that 'git replace' replaced or ancestry from info/grafts. --json has the numbers of the lines and not their text.",
             "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
     },

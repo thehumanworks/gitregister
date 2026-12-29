@@ -121,7 +121,11 @@ impl Environment {
     /// For Git on the code repository: as given, without what ties it to another one.
     pub(crate) fn for_code(&self, command: &mut Command) {
         self.without_repository(command);
-        command.envs(NO_MONITOR).env(OWN_GIT, "1");
+        // Like refs/replace, local grafts change the ancestry without changing a commit's name.
+        command
+            .env("GIT_GRAFT_FILE", "/dev/null")
+            .envs(NO_MONITOR)
+            .env(OWN_GIT, "1");
         // It wins over the options that a patch is asked for with.
         command.env_remove("GIT_DIFF_OPTS");
         for name in PATHS_MEAN {
@@ -235,6 +239,7 @@ impl Environment {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+            .env("GIT_GRAFT_FILE", "/dev/null")
             .env("GIT_ATTR_NOSYSTEM", "1")
             .envs(NO_MONITOR)
             .env(OWN_GIT, "1");

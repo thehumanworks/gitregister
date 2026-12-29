@@ -25,7 +25,7 @@ fn a_fetch_cannot_hold_the_lock_by_holding_or_closing_a_stream() {
             b"",
             Lent::Nothing,
             None,
-            &mut printed,
+            (Capture::All, &mut printed),
             Some(Fetch {
                 time: Duration::from_millis(150),
                 foreground: false,
@@ -55,7 +55,7 @@ fn a_fetch_with_no_time_left_does_not_start() {
         b"",
         Lent::Nothing,
         None,
-        &mut out,
+        (Capture::All, &mut out),
         Some(Fetch {
             time: Duration::ZERO,
             foreground: false,
@@ -85,7 +85,7 @@ fn a_fetch_can_leave_a_foreground_helper_with_both_pipes() {
         b"",
         Lent::Nothing,
         None,
-        &mut out,
+        (Capture::All, &mut out),
         Some(Fetch {
             time: Duration::from_millis(150),
             foreground: true,

@@ -3,6 +3,8 @@
 mod fetch;
 #[cfg(test)]
 mod fetch_tests;
+mod reflog;
+mod summaries;
 
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
@@ -60,7 +62,7 @@ pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<O
         stdin,
         Lent::Nothing,
         None,
-        &mut stdout,
+        (Capture::All, &mut stdout),
         None,
     )?;
     Ok(ended.with(stdout))
@@ -98,6 +100,13 @@ pub(crate) enum Lent {
     Output(File),
 }
 
+/// Only these two Git outputs contain repeated first lines of commit messages that we can discard as we read.
+pub(crate) enum Capture {
+    All,
+    Blame,
+    Actions,
+}
+
 /// The same for a program that is lent a file or can wait for a person, and what it writes takes the place of what is in
 /// `stdout`.
 pub(crate) fn capture_into(
@@ -106,7 +115,7 @@ pub(crate) fn capture_into(
     stdin: &[u8],
     lent: Lent,
     late: Option<Late<'_>>,
-    stdout: &mut Vec<u8>,
+    (capture, stdout): (Capture, &mut Vec<u8>),
     fetch: Option<Fetch>,
 ) -> Result<Ended, HostError> {
     stdout.clear();
@@ -131,7 +140,7 @@ pub(crate) fn capture_into(
         return fetch::run(command, stdin, stdout, bound);
     }
     let mut child = command.spawn().map_err(HostError::io("start", program))?;
-    let ended = converse(&mut child, program, stdin, late, stdout);
+    let ended = converse(&mut child, program, stdin, late, capture, stdout);
     if ended.is_err() {
         // It may have ended already; then there is nothing to do.
         let _ = child.kill();
@@ -147,6 +156,7 @@ fn converse(
     program: &str,
     stdin: &[u8],
     late: Option<Late<'_>>,
+    capture: Capture,
     stdout: &mut Vec<u8>,
 ) -> Result<Ended, HostError> {
     let failed = |operation| HostError::io(operation, program);
@@ -166,12 +176,17 @@ fn converse(
     if let Some(late) = late {
         tell_when_late(child, late).map_err(failed("wait for"))?;
     }
+    let mut count = 0;
     if let Some(pipe) = child.stdout.take() {
-        pipe.take(MAX_OUTPUT_BYTES.saturating_add(1))
-            .read_to_end(stdout)
-            .map_err(failed("read the output of"))?;
+        let mut input = pipe.take(MAX_OUTPUT_BYTES.saturating_add(1));
+        count = match capture {
+            Capture::All => input.read_to_end(stdout),
+            Capture::Blame => summaries::skip(input, stdout),
+            Capture::Actions => reflog::actions(input, stdout),
+        }
+        .map_err(failed("read the output of"))?;
     }
-    if stdout.len() as u64 > MAX_OUTPUT_BYTES {
+    if count as u64 > MAX_OUTPUT_BYTES {
         return Err(HostError::OutputTooLarge {
             program: program.to_string(),
             limit: MAX_OUTPUT_BYTES,

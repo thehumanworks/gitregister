@@ -866,6 +866,7 @@ fn what_differs_from_git_blame_is_in_the_help() {
         for says in [
             "as your configuration files have them: a setting for one call ('git -c …') does not count",
             "it does not follow objects that 'git replace' replaced",
+            "info/grafts",
         ] {
             assert!(help.contains(says), "{help}");
         }
@@ -879,8 +880,18 @@ fn what_differs_from_git_blame_is_in_the_help() {
         ];
         let run = repo.env.register_with(&repo.dir, &args, &once);
         assert_eq!(run.ok().out(), before);
-        // The last commit as if it had no parent.
+        let log = ["log", "--json"];
+        let range = repo.register(&log).ok().out();
+        // The last commit as if it had no parent, first with grafts and then with a replacement.
+        let grafts = repo.git_dir().join("info/grafts");
+        std::fs::create_dir_all(grafts.parent().unwrap()).unwrap();
+        std::fs::write(&grafts, format!("{}\n", repo.git(&["rev-parse", "HEAD"]))).unwrap();
+        assert_ne!(repo.git(&args), by_git);
+        assert_eq!(repo.register(&args).ok().out(), before);
+        assert_eq!(repo.register(&log).ok().out(), range);
+        std::fs::remove_file(grafts).unwrap();
         repo.git(&["replace", "--graft", "HEAD"]);
+        assert_eq!(repo.register(&log).ok().out(), range);
         assert_ne!(repo.git(&args), by_git);
         assert_eq!(repo.register(&args).ok().out(), before);
     });

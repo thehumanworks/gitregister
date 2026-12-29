@@ -162,7 +162,7 @@ const BLAME: [&str; 9] = [
 ];
 
 /// Whether a command is a blame of one file, of which only the lines, the commit and the path are free.
-fn is_blame(args: &[&str]) -> bool {
+pub(crate) fn is_blame(args: &[&str]) -> bool {
     let Some(mut rest) = args.strip_prefix(&BLAME[..]) else {
         return false;
     };

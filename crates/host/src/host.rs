@@ -124,6 +124,11 @@ pub struct Metadata {
 /// never the register itself. When somebody has deleted that, or is deleting it, a write that fails says
 /// [`HostError::NoStore`]. The machine in memory finds no repository, so it creates every directory.
 pub trait Host {
+    /// A porcelain blame by the rules of [`Host::git`]. The text following each `summary ` may be empty.
+    fn blame(&mut self, args: &[&str]) -> Result<Output, HostError> {
+        self.git(Repo::Code, args, b"")
+    }
+
     /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the lock of
     /// the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and what it prints as
     /// errors is lost, but for `index-pack` without an input. A `fetch` and a `push` of [`crate::transport`] keep the lock too.
@@ -160,6 +165,12 @@ pub trait Host {
         printed.clear();
         printed.extend_from_slice(&output.stdout);
         Ok(output.status)
+    }
+    /// The entries of a HEAD reflog the drain needs, newest first. Each line gives a commit name, a space and an
+    /// action. The part after the first `: ` may be omitted. A real host discards it while reading Git's output.
+    fn reflog_actions(&mut self, head: &str, newest: usize) -> Result<Output, HostError> {
+        let count = format!("--max-count={newest}");
+        self.git(Repo::Code, &reflog_actions(head, &count), b"")
     }
     /// Runs another program, such as `ps`.
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
@@ -341,4 +352,19 @@ fn there<T>(answer: Result<T, HostError>) -> Result<Option<T>, HostError> {
         }) => Ok(None),
         answer => answer.map(Some),
     }
+}
+
+/// The exact form guarded by `code_commands::reads_reflog`, also used by the fake host.
+pub(crate) fn reflog_actions<'a>(head: &'a str, count: &'a str) -> [&'a str; 9] {
+    [
+        "log",
+        "-g",
+        "--no-show-signature",
+        "--no-mailmap",
+        "-s",
+        "--format=%H %gs",
+        count,
+        head,
+        "--",
+    ]
 }

@@ -2,7 +2,7 @@
 
 use register_core::ids::CommitId;
 use register_host::transport::is_partial_clone;
-use register_host::{Host, HostError, Repo};
+use register_host::{Host, HostError};
 use register_render::terminal::Safe;
 
 use super::Question;
@@ -42,7 +42,7 @@ pub fn blame(
     args.extend(asked.lines.iter().flat_map(|lines| ["-L", lines]));
     args.extend(rev.map(CommitId::as_str));
     args.extend(["--", path]);
-    match code.machine().git(Repo::Code, &args, b"") {
+    match code.machine().blame(&args) {
         Ok(output) if output.status == 0 => Ok(output.stdout),
         Ok(output) => {
             let ours = why_not(code, asked, rev, path)?;

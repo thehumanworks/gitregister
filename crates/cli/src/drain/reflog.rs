@@ -29,8 +29,8 @@ pub fn reflogs(
 
 fn read(host: &mut impl Host, layout: &Layout, worktree: &str) -> Option<Reflog> {
     let head = head(host, layout, worktree).ok()??;
-    let printed = printed(host, &head, "--format=%H %gs")?;
-    Some(Reflog::parse(&printed))
+    let output = host.reflog_actions(&head, NEWEST).ok()?;
+    (output.status == 0).then(|| Reflog::parse(&output.stdout))
 }
 
 /// The name of the `HEAD` of a worktree. None when there is no such worktree any more.

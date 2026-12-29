@@ -366,6 +366,7 @@ fn a_background_host_never_asks_and_every_host_forbids_fetching() {
         for repo in [Repo::Code, Repo::Store] {
             let seen = environment_of(&mut host, repo);
             let has = |line: &str| seen.iter().any(|seen| seen == line);
+            assert!(has("GIT_GRAFT_FILE=/dev/null"));
             assert!(has("GIT_NO_LAZY_FETCH=1") && has("GIT_NO_REPLACE_OBJECTS=1"));
             assert_eq!(has("GIT_TERMINAL_PROMPT=0"), !asks, "{mode:?} {repo:?}");
             if repo == Repo::Store {
@@ -520,6 +521,24 @@ fn the_configuration_takes_the_hooks_of_gitregister_and_nothing_else() {
     let listed = ask(&mut host, Repo::Code, &HOOK_PROBE, b"");
     assert_eq!(listed, "gitregister-probe\n");
     assert_eq!(fs::read(&config).unwrap(), before);
+}
+
+// REQ-NFR-004, REQ-STORE-004: only the drain omits subjects, with the same command and argument checks.
+#[test]
+fn the_reflog_for_the_drain_keeps_no_subjects() {
+    let (dir, code) = with_repository();
+    let message = dir.at("message");
+    fs::write(&message, "x".repeat(3 << 20)).unwrap();
+    git(&code, &["commit", "-q", "--allow-empty", "-F", &message]);
+    let mut machine = host(&code);
+    let full = git(&code, &["log", "-g", "-1", "--format=%H %gs", "HEAD"]);
+    assert!(full.len() > 3 << 20);
+    let (action, _) = full.split_once(": ").unwrap();
+    let output = machine.reflog_actions("HEAD", 1).unwrap();
+    assert_eq!(output.status, 0);
+    assert_eq!(output.stdout, format!("{action}: \n").as_bytes());
+    assert!(machine.reflog_actions("HEAD", 10_001).is_err());
+    assert!(machine.reflog_actions("--show-signature", 1).is_err());
 }
 
 // REQ-STORE-004 (ARCHITECTURE section 7.1): `log` reads the messages of the reflog of a `HEAD`, in two forms. Whatever else is
