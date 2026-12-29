@@ -59,6 +59,7 @@ fn the_keys_of_records_of_unknown_format_survive_an_insert_and_a_merge() {
     let ours = damaged(&[(&one, "1")]);
     let theirs = damaged(&[(&two, "2"), (&about_session, "3")]);
     let commits = |ledger: &Ledger| {
+        assert!(ledger.has_unknown_keys());
         let known = ["a", "b", "c"].map(|digit| ledger.has_unknown_format_of_commit(&of(digit)));
         (known, ledger.has_unknown_format_of_session(&session))
     };
@@ -69,7 +70,12 @@ fn the_keys_of_records_of_unknown_format_survive_an_insert_and_a_merge() {
     // A record that this version understands is none of them.
     let key = SessionKey::new("codex:a").unwrap();
     let void = Void::new(of("c"), key, Time::new(1).unwrap());
-    assert!(both.insert(Record::new(Body::Void(void)).unwrap()));
+    let record = Record::new(Body::Void(void)).unwrap();
+    let mut known_only = Ledger::new();
+    assert!(!known_only.has_unknown_keys());
+    assert!(known_only.insert(record.clone()));
+    assert!(!known_only.has_unknown_keys());
+    assert!(both.insert(record));
     assert_eq!(commits(&both), ([true, true, false], true));
     let rebuilt = Ledger::new().merge(&both).unwrap();
     assert_eq!(rebuilt, both);

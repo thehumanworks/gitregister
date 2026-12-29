@@ -179,6 +179,11 @@ impl Ledger {
         self.records.values().filter(is_unknown).count()
     }
 
+    /// Whether any commit or session key occurs among records of unknown format.
+    pub fn has_unknown_keys(&self) -> bool {
+        !self.unknown.is_empty()
+    }
+
     /// True when a record of unknown format is about this commit: in the directory of the commit in any class, also one
     /// that this version does not know.
     pub fn has_unknown_format_of_commit(&self, commit: &CommitId) -> bool {
