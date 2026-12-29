@@ -126,6 +126,13 @@
             "--package"
             "gitregister"
           ];
+          # Cargo creates a package cache even for an offline build. A
+          # single-user builder can otherwise create /homeless-shelter
+          # and leave Nix unable to start a second build after a failure.
+          preUnpack = ''
+            export HOME="$TMPDIR/home" CARGO_HOME="$TMPDIR/cargo"
+            mkdir -p "$HOME" "$CARGO_HOME"
+          '';
           # Plain source archives have no revision. No build script invokes Git.
           GITREGISTER_REV = self.rev or (self.dirtyRev or "");
           inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
