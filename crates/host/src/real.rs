@@ -620,27 +620,36 @@ impl Host for RealHost {
         self.written("write", path, done)
     }
 
-    fn create_directory(&mut self,path:&str)->Result<bool,HostError>{
-        self.before_write("create",path)?;
-        let made=files::create_directory(&self.at(path));
-        self.written("create",path,made)
+    fn create_directory(&mut self, path: &str) -> Result<bool, HostError> {
+        self.before_write("create", path)?;
+        let made = files::create_directory(&self.at(path));
+        self.written("create", path, made)
     }
 
-    fn write_from(&mut self,directory:&str,path:&str,bytes:&[u8])->Result<(),HostError>{
+    fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         self.before_content(directory)?;
         self.before_content(path)?;
-        let register=self.register_around(path);
-        let written=files::write_from(&self.at(directory),&self.at(path),bytes,register.as_deref());
-        self.written("write",path,written)
+        let register = self.register_around(path);
+        let written = files::write_from(
+            &self.at(directory),
+            &self.at(path),
+            bytes,
+            register.as_deref(),
+        );
+        self.written("write", path, written)
     }
 
-    fn remove_temporaries(&mut self,directory:&str,age:u64)->Result<u64,HostError>{
+    fn remove_temporaries(&mut self, directory: &str, age: u64) -> Result<u64, HostError> {
         self.before_change(directory)?;
-        let at=self.at(directory);
-        if files::metadata(&at).map_err(HostError::io("look at",directory))?.kind!=EntryKind::Dir{
+        let at = self.at(directory);
+        if files::metadata(&at)
+            .map_err(HostError::io("look at", directory))?
+            .kind
+            != EntryKind::Dir
+        {
             return Ok(0);
         }
-        files::remove_temporaries(&at,self.now(),age).map_err(HostError::io("remove",directory))
+        files::remove_temporaries(&at, self.now(), age).map_err(HostError::io("remove", directory))
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {

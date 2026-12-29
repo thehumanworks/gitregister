@@ -171,7 +171,11 @@ fn a_pause_says_that_a_drain_may_still_run() {
         assert_eq!((ran.status, ran.err.as_str()), (0, ""));
         assert!(ran.out.starts_with("Capture is paused: "), "{}", ran.out);
         assert!(fs::exists(&paused).unwrap());
-        let warning=if without_locks{"A drain or another gitregister command may still be finishing one capture"}else{MAY_RUN};
+        let warning = if without_locks {
+            "A drain or another gitregister command may still be finishing one capture"
+        } else {
+            MAY_RUN
+        };
         (ran.out.contains(warning), machine.pauses)
     };
     assert_eq!(pause(usize::MAX, false), (true, 199));

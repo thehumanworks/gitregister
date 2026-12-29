@@ -215,36 +215,60 @@ pub(crate) fn append(at: &Path, line: &[u8]) -> io::Result<()> {
 }
 
 /// Write through this directory only while it is still there. Nothing creates a missing source directory.
-pub(crate) fn write_from(directory:&Path,to:&Path,bytes:&[u8],register:Option<&Path>)->io::Result<()>{
-    if !fs::symlink_metadata(directory)?.is_dir(){return Err(ErrorKind::NotADirectory.into())}
-    let temporary=Temporary::write_apart(&directory.join(TEMPORARY),bytes)?;
-    rename(&temporary.path,to,register).inspect_err(|_|temporary.remove())
+pub(crate) fn write_from(
+    directory: &Path,
+    to: &Path,
+    bytes: &[u8],
+    register: Option<&Path>,
+) -> io::Result<()> {
+    if !fs::symlink_metadata(directory)?.is_dir() {
+        return Err(ErrorKind::NotADirectory.into());
+    }
+    let temporary = Temporary::write_apart(&directory.join(TEMPORARY), bytes)?;
+    rename(&temporary.path, to, register).inspect_err(|_| temporary.remove())
 }
 
 /// D85. An announcement has only one owner, even if its name was guessed by another writer.
-pub(crate) fn create_directory(path:&Path)->io::Result<bool>{
-    match DirBuilder::new().mode(0o700).create(path){
-        Ok(())=>Ok(true),
-        Err(error) if error.kind()==ErrorKind::AlreadyExists=>Ok(false),
-        Err(error)=>Err(error),
+pub(crate) fn create_directory(path: &Path) -> io::Result<bool> {
+    match DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
+/// Only the exclusive names made by open_apart. A shared lock probe must be left to its writer.
+pub(crate) fn is_private_temporary(name: &OsStr) -> bool {
+    let Some(suffix) = name
+        .to_str()
+        .and_then(|name| name.strip_prefix(TEMPORARY))
+        .and_then(|name| name.strip_prefix('.'))
+    else {
+        return false;
+    };
+    let Some((pid, number)) = suffix.split_once('.') else {
+        return false;
+    };
+    pid.parse::<u32>().is_ok() && number.parse::<u64>().is_ok()
+}
+
 /// The files of a killed writer under names of its own. Do not enter directories or follow links.
-pub(crate) fn remove_temporaries(path:&Path,now:u64,age:u64)->io::Result<u64>{
-    let mut count=0u64;
-    for entry in fs::read_dir(path)?{
-        let entry=entry?;
-        if !is_temporary(&entry.file_name()){continue}
-        let file=entry.path();
-        let info=match metadata(&file){
-            Ok(info)=>info,
-            Err(error) if error.kind()==ErrorKind::NotFound=>continue,
-            Err(error)=>return Err(error),
+pub(crate) fn remove_temporaries(path: &Path, now: u64, age: u64) -> io::Result<u64> {
+    let mut count = 0u64;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if !is_private_temporary(&entry.file_name()) {
+            continue;
+        }
+        let file = entry.path();
+        let info = match metadata(&file) {
+            Ok(info) => info,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         };
-        if info.kind==EntryKind::File && now.saturating_sub(info.modified)>age {
+        if info.kind == EntryKind::File && now.saturating_sub(info.modified) > age {
             remove(&file)?;
-            count=count.saturating_add(1);
+            count = count.saturating_add(1);
         }
     }
     Ok(count)
@@ -731,11 +755,11 @@ impl Temporary {
         options.write(true).create_new(true).mode(0o600);
         loop {
             // A process ID and count can come again after a kill, and on another machine.
-            let path=at.with_file_name(unique_name(TEMPORARY));
-            match options.open(&path){
-                Ok(file)=>return Ok(Temporary{path,file}),
-                Err(error) if error.kind()==ErrorKind::AlreadyExists=>continue,
-                Err(error)=>return Err(error)
+            let path = at.with_file_name(unique_name(TEMPORARY));
+            match options.open(&path) {
+                Ok(file) => return Ok(Temporary { path, file }),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
             }
         }
     }

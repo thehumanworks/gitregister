@@ -32,8 +32,6 @@ pub struct With<H> {
     /// What another program does before a hook creates a file.
     pub before_write: Option<Box<dyn FnMut()>>,
     pub before_call: Option<Before<H>>,
-    /// Keep an event waiting in the queue for the two writers test.
-    pub keep_events:bool,
     /// The commands of Git that are not run, by what stands in them, and what they answer.
     pub instead: Vec<(&'static str, Output)>,
     /// What each buffer had that was given to a Git: how many bytes, and room for how many.
@@ -66,7 +64,7 @@ pub enum Writes {
 }
 
 /// A nested command or a kill at this point of the run.
-pub type Before<H>=Box<dyn FnMut(&mut H,&str)>;
+pub type Before<H> = Box<dyn FnMut(&mut H, &str)>;
 
 /// What happens before a command of Git, given its arguments.
 pub type Meanwhile = Box<dyn FnMut(&[&str])>;
@@ -98,8 +96,7 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         without_locks: false,
         meanwhile: None,
         before_write: None,
-        before_call:None,
-        keep_events:false,
+        before_call: None,
         instead: Vec::new(),
         buffers: Vec::new(),
         most_messages: usize::MAX,
@@ -124,8 +121,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         without_locks: false,
         meanwhile: None,
         before_write: None,
-        before_call:None,
-        keep_events:false,
+        before_call: None,
         instead: Vec::new(),
         buffers: Vec::new(),
         most_messages: usize::MAX,
@@ -180,7 +176,9 @@ pub fn printed(text: &str) -> Result<Output, HostError> {
 
 impl<H: Host> With<H> {
     fn note(&mut self, call: String) -> &mut H {
-        if let Some(before)=&mut self.before_call {before(&mut self.host,&call);}
+        if let Some(before) = &mut self.before_call {
+            before(&mut self.host, &call);
+        }
         self.calls.push(call);
         &mut self.host
     }
@@ -263,8 +261,10 @@ impl<H: Host> Host for &mut With<H> {
         let command = format!("{repo:?}: git {}", args.join(" "));
         let mut instead = self.instead.iter();
         if let Some((_, answer)) = instead.find(|(part, _)| command.contains(part)) {
-            let answer=answer.clone();
-            if let Some(before)=&mut self.before_call{before(&mut self.host,&command);}
+            let answer = answer.clone();
+            if let Some(before) = &mut self.before_call {
+                before(&mut self.host, &command);
+            }
             return Ok(answer);
         }
         let input = String::from_utf8_lossy(stdin).into_owned();
@@ -348,10 +348,6 @@ impl<H: Host> Host for &mut With<H> {
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {
         assert_eq!(self.writes, Writes::Kept, "started {args:?}");
-        if self.keep_events{
-            assert_eq!(args,["drain"]);
-            return Ok(())
-        }
         self.note(format!("start {args:?}")).spawn_detached(args)
     }
 
@@ -364,9 +360,15 @@ impl<H: Host> Host for &mut With<H> {
     }
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
-        assert!(self.writes==Writes::Kept && path.ends_with("/state/paused"),"wrote {path}");
-        if let Some(before_write)=&mut self.before_write{before_write();}
-        self.note(format!("write {path}")).write_file_atomic(path,bytes)
+        assert!(
+            self.writes == Writes::Kept && path.ends_with("/state/paused"),
+            "wrote {path}"
+        );
+        if let Some(before_write) = &mut self.before_write {
+            before_write();
+        }
+        self.note(format!("write {path}"))
+            .write_file_atomic(path, bytes)
     }
 
     fn write_unsynced(&mut self, path: &str, _: &[u8]) -> Result<(), HostError> {
@@ -379,19 +381,21 @@ impl<H: Host> Host for &mut With<H> {
             .replace_unsynced(path, bytes)
     }
 
-    fn create_directory(&mut self,path:&str)->Result<bool,HostError>{
-        assert_eq!(self.writes,Writes::Kept);
+    fn create_directory(&mut self, path: &str) -> Result<bool, HostError> {
+        assert_eq!(self.writes, Writes::Kept);
         self.note(format!("mkdir {path}")).create_directory(path)
     }
 
-    fn write_from(&mut self,directory:&str,path:&str,bytes:&[u8])->Result<(),HostError>{
-        assert_eq!(self.writes,Writes::Kept);
-        self.note(format!("replace {path}")).write_from(directory,path,bytes)
+    fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        assert_eq!(self.writes, Writes::Kept);
+        self.note(format!("replace {path}"))
+            .write_from(directory, path, bytes)
     }
 
-    fn remove_temporaries(&mut self,directory:&str,age:u64)->Result<u64,HostError>{
-        assert_eq!(self.writes,Writes::Kept);
-        self.note(format!("clean {directory}")).remove_temporaries(directory,age)
+    fn remove_temporaries(&mut self, directory: &str, age: u64) -> Result<u64, HostError> {
+        assert_eq!(self.writes, Writes::Kept);
+        self.note(format!("clean {directory}"))
+            .remove_temporaries(directory, age)
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
@@ -456,12 +460,12 @@ impl<H: Host> Host for &mut With<H> {
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
-        assert_eq!(self.writes,Writes::Kept,"removed {path}");
+        assert_eq!(self.writes, Writes::Kept, "removed {path}");
         self.note(format!("remove {path}")).remove_file(path)
     }
 
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
-        assert_eq!(self.writes,Writes::Kept,"removed {path}");
+        assert_eq!(self.writes, Writes::Kept, "removed {path}");
         self.note(format!("remove {path}")).remove_dir(path)
     }
 

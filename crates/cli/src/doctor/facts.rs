@@ -36,7 +36,7 @@ struct Inside {
     permissions: Result<Option<u32>, HostError>,
     lock: Result<Option<Locked>, HostError>,
     no_sign: Option<NoSign>,
-    blocked:Option<String>,
+    blocked: Option<String>,
     binary: BinaryFact,
     hooks: Hooks,
     remotes: remotes::Remotes,
@@ -94,10 +94,13 @@ impl Facts {
             } else {
                 outcomes.push(checks::store(&inside.store, layout, &init, program));
                 outcomes.push(checks::permissions(&inside.permissions, layout));
-                let state=checks::lock(&inside.lock, inside.no_sign.as_ref());
-                outcomes.push(match &inside.blocked{
-                    None=>state,
-                    Some(path)=>checks::warn(format!("a drain cannot remove {path:?}"),format!("check its contents and permissions, then run '{program} repair'")),
+                let state = checks::lock(&inside.lock, inside.no_sign.as_ref());
+                outcomes.push(match &inside.blocked {
+                    None => state,
+                    Some(path) => checks::warn(
+                        format!("a drain cannot remove {path:?}"),
+                        format!("check its contents and permissions, then run '{program} repair'"),
+                    ),
                 });
                 match &inside.content {
                     Some(content) => outcomes.extend([
@@ -167,7 +170,7 @@ fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
             permissions: Ok(None),
             lock: Ok(None),
             no_sign: None,
-            blocked:None,
+            blocked: None,
             binary: binary(host),
             hooks: Hooks::look(host, layout),
             signing: signing(host),
@@ -211,7 +214,7 @@ fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
         permissions,
         lock,
         no_sign,
-        blocked:crate::drain::announce::blocked(host,layout).unwrap_or(None),
+        blocked: crate::drain::announce::blocked(host, layout).unwrap_or(None),
         binary: binary(host),
         hooks: Hooks::look(host, layout),
         signing: signing(host),

@@ -189,12 +189,12 @@ pub trait Host {
     /// After a power cut the file can be missing, empty, cut short, or have its old content.
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
     /// Creates the directory and the parents that are absent, but returns false if the final name is taken.
-    fn create_directory(&mut self,path:&str)->Result<bool,HostError>;
+    fn create_directory(&mut self, path: &str) -> Result<bool, HostError>;
     /// Replaces the file at path from a temporary file in an existing directory. Creates the target's parents
     /// only. A drain whose directory disappeared cannot write a state file (D85).
-    fn write_from(&mut self,directory:&str,path:&str,bytes:&[u8])->Result<(),HostError>;
+    fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError>;
     /// Removes temporary files of gitregister older than the given age from this one directory.
-    fn remove_temporaries(&mut self,directory:&str,age:u64)->Result<u64,HostError>;
+    fn remove_temporaries(&mut self, directory: &str, age: u64) -> Result<u64, HostError>;
     /// Creates a file, or gives false when the name is taken. It is for a hook, which does not wait until the content is on
     /// the disk (DECISIONS D39). Other processes see a whole file or none. After a power cut it can be missing, empty or cut
     /// short.

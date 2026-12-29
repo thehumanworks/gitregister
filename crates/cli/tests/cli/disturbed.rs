@@ -626,33 +626,50 @@ impl Host for &mut Disturbed {
         self.whole(|host| host.write_file_atomic(path, bytes))
     }
 
-    fn create_directory(&mut self,path:&str)->Result<bool,HostError>{
-        assert!(self.without_locks && path.contains("/state/drains/"),"created {path}");
+    fn create_directory(&mut self, path: &str) -> Result<bool, HostError> {
+        assert!(
+            (self.without_locks || self.without_locks_from.is_some_and(|n| self.locked >= n))
+                && path.contains("/state/drains/"),
+            "created {path}"
+        );
         self.begin_write(path);
-        self.changes.push(self.calls+1);
-        let created=self.whole(|host|host.create_directory(path));
-        if created==Ok(true){
-            let modified=std::time::UNIX_EPOCH+Duration::from_nanos(self.now);
-            if let Ok(dir)=std::fs::File::open(path) {dir.set_modified(modified).unwrap();}
+        self.changes.push(self.calls + 1);
+        let created = self.whole(|host| host.create_directory(path));
+        if created == Ok(true) {
+            let modified = std::time::UNIX_EPOCH + Duration::from_nanos(self.now);
+            if let Ok(dir) = std::fs::File::open(path) {
+                dir.set_modified(modified).unwrap();
+            }
         }
-        if let Some(announced)=&mut self.announced {announced();}
+        if let Some(announced) = &mut self.announced {
+            announced();
+        }
         created
     }
 
-    fn write_from(&mut self,directory:&str,path:&str,bytes:&[u8])->Result<(),HostError>{
-        assert!(self.without_locks && directory.contains("/state/drains/"),"wrote {path}");
-        if self.unwritten.is_some_and(|part|path.contains(part)){return failed("write",path)}
+    fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        assert!(
+            (self.without_locks || self.without_locks_from.is_some_and(|n| self.locked >= n))
+                && directory.contains("/state/drains/"),
+            "wrote {path}"
+        );
+        if self.unwritten.is_some_and(|part| path.contains(part)) {
+            return failed("write", path);
+        }
         self.begin_write(path);
-        self.changes.push(self.calls+1);
-        let wrote=self.whole(|host|host.write_from(directory,path,bytes));
-        if wrote.is_ok() && let Ok(dir)=std::fs::File::open(directory){
-            dir.set_modified(std::time::UNIX_EPOCH+Duration::from_nanos(self.now)).unwrap();
+        self.changes.push(self.calls + 1);
+        let wrote = self.whole(|host| host.write_from(directory, path, bytes));
+        if wrote.is_ok()
+            && let Ok(dir) = std::fs::File::open(directory)
+        {
+            dir.set_modified(std::time::UNIX_EPOCH + Duration::from_nanos(self.now))
+                .unwrap();
         }
         wrote
     }
 
-    fn remove_temporaries(&mut self,directory:&str,age:u64)->Result<u64,HostError>{
-        self.whole(|host|host.remove_temporaries(directory,age))
+    fn remove_temporaries(&mut self, directory: &str, age: u64) -> Result<u64, HostError> {
+        self.whole(|host| host.remove_temporaries(directory, age))
     }
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
@@ -758,7 +775,9 @@ impl Host for &mut Disturbed {
     }
 
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
-        if let Some(failed)=self.refusal(path){return failed;}
+        if let Some(failed) = self.refusal(path) {
+            return failed;
+        }
         self.whole(|host| host.remove_dir(path))
     }
 

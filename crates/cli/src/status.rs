@@ -64,7 +64,7 @@ struct Facts {
     purging: Notes,
     /// For how many nanoseconds a drain seems to run, where the filesystem has no locks. Elsewhere nothing says it.
     draining: Option<u64>,
-    blocked:Option<String>,
+    blocked: Option<String>,
     last_failure: Option<Failure>,
     disk: Count,
 }
@@ -116,7 +116,7 @@ fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<F
         remotes,
         // Not to know it takes nothing from the rest of the answer.
         draining: drain::running(machine, &layout).unwrap_or(None),
-        blocked:drain::announce::blocked(machine,&layout).unwrap_or(None),
+        blocked: drain::announce::blocked(machine, &layout).unwrap_or(None),
         last_failure: last_failure::read(machine, &register)?,
         disk: disk(machine, &register, MAX_WALK)?,
         layout,

@@ -2,179 +2,251 @@
 //! The directory is also what authorizes each rename. Taking it away stops a writer that slept for an hour.
 //! A repair waits for the announcements from its first look. Every later drain sees the repair (D94).
 
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher,Hasher};
-use std::time::Duration;
-use register_host::{EntryKind,Host,HostError,Layout,MAX_DIR_ENTRIES};
 use crate::machine::Machine;
 use crate::place::there;
+use register_host::{EntryKind, Host, HostError, Layout, MAX_DIR_ENTRIES};
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::time::Duration;
 
-const HOUR:u64=3_600_000_000_000;
-const TRIES:usize=3;
+const HOUR: u64 = 3_600_000_000_000;
+const TRIES: usize = 3;
 
-pub fn directory(layout:&Layout)->String{
-    format!("{}/state/drains",layout.register())
+pub fn directory(layout: &Layout) -> String {
+    format!("{}/state/drains", layout.register())
 }
 
 pub struct Announced {
-    pub name:String,
-    pub age:u64,
-    pub is_directory:bool,
+    pub name: String,
+    pub age: u64,
+    pub is_directory: bool,
 }
 
 impl Announced {
-    pub fn is_running(&self)->bool {self.age<=HOUR}
-
-    /// Files of older versions used their start time. The age of a directory is that of its last change.
-    fn look(host:&mut impl Host,base:&str,name:&str,kind:EntryKind)->Result<Option<Self>,HostError>{
-        let is_directory=kind==EntryKind::Dir;
-        let start=match kind{
-            EntryKind::File=>name.split_once('-').and_then(|(time,_)|time.parse::<u64>().ok()),
-            _=>None,
-        };
-        let changed=match start {
-            Some(at)=>at,
-            None=>match there(host.metadata(&format!("{base}/{name}")))?{
-                Some(info)=>info.modified,
-                None=>return Ok(None),
-            },
-        };
-        Ok(Some(Self{name:name.to_string(),age:host.now().abs_diff(changed),is_directory}))
+    pub fn is_running(&self) -> bool {
+        self.age <= HOUR
     }
 
-    pub fn take(&self,host:&mut impl Host,base:&str)->Result<(),HostError>{
-        let path=format!("{base}/{}",self.name);
-        let removed=if self.is_directory{end(host,&path)}else{host.remove_file(&path)};
-        there(removed).map(|_|())
+    /// Files of older versions used their start time. The age of a directory is that of its last change.
+    fn look(
+        host: &mut impl Host,
+        base: &str,
+        name: &str,
+        kind: EntryKind,
+    ) -> Result<Option<Self>, HostError> {
+        let is_directory = kind == EntryKind::Dir;
+        let start = match kind {
+            EntryKind::File => name
+                .split_once('-')
+                .and_then(|(time, _)| time.parse::<u64>().ok()),
+            _ => None,
+        };
+        let changed = match start {
+            Some(at) => at,
+            None => match there(host.metadata(&format!("{base}/{name}")))? {
+                Some(info) => info.modified,
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(Self {
+            name: name.to_string(),
+            age: host.now().abs_diff(changed),
+            is_directory,
+        }))
+    }
+
+    pub fn take(&self, host: &mut impl Host, base: &str) -> Result<(), HostError> {
+        let path = format!("{base}/{}", self.name);
+        let removed = if self.is_directory {
+            end(host, &path)
+        } else {
+            host.remove_file(&path)
+        };
+        there(removed).map(|_| ())
     }
 }
 
 /// The announcements at the first look. A partial listing cannot authorize a writer.
-pub fn announced(host:&mut impl Host,layout:&Layout)->Result<Vec<Announced>,HostError>{
-    let base=directory(layout);
-    let mut names=Vec::new();
-    let visited=host.visit_dir(&base,&mut |name,kind|{
-        if let Some(name)=name {names.push((name.to_string(),kind));}
-        names.len()<MAX_DIR_ENTRIES
+pub fn announced(host: &mut impl Host, layout: &Layout) -> Result<Vec<Announced>, HostError> {
+    let base = directory(layout);
+    let mut names = Vec::new();
+    let visited = host.visit_dir(&base, &mut |name, kind| {
+        if let Some(name) = name {
+            names.push((name.to_string(), kind));
+        }
+        names.len() < MAX_DIR_ENTRIES
     });
     there(visited)?;
-    let mut all=Vec::new();
-    for (name,kind) in names{
-        all.extend(Announced::look(host,&base,&name,kind)?);
+    let mut all = Vec::new();
+    for (name, kind) in names {
+        all.extend(Announced::look(host, &base, &name, kind)?);
     }
     Ok(all)
 }
 
 /// Nothing recreates this directory. Its private temporary names are taken away with it by remove_dir.
-pub fn end(host:&mut impl Host,path:&str)->Result<(),HostError>{
+pub fn end(host: &mut impl Host, path: &str) -> Result<(), HostError> {
     host.remove_dir(path)
 }
 
-fn begin(host:&mut impl Host,layout:&Layout)->Result<Option<String>,HostError>{
-    let base=directory(layout);
-    for _ in 0..TRIES{
-        let path=format!("{base}/{:020}-{:016x}",host.now(),random());
-        if host.create_directory(&path)?{return Ok(Some(path))}
+fn begin(host: &mut impl Host, layout: &Layout) -> Result<Option<String>, HostError> {
+    let base = directory(layout);
+    for _ in 0..TRIES {
+        let path = format!("{base}/{:020}-{:016x}", host.now(), random());
+        if host.create_directory(&path)? {
+            return Ok(Some(path));
+        }
     }
     Ok(None)
 }
 
-fn neighbours(host:&mut impl Host,layout:&Layout,own:&str)->Result<Vec<Announced>,HostError>{
-    let base=directory(layout);
-    let mut all=announced(host,layout)?;
-    if all.len()>=MAX_DIR_ENTRIES{
-        return Err(HostError::TooManyEntries{path:base,limit:MAX_DIR_ENTRIES});
+fn neighbours(
+    host: &mut impl Host,
+    layout: &Layout,
+    own: &str,
+) -> Result<Vec<Announced>, HostError> {
+    let base = directory(layout);
+    let mut all = announced(host, layout)?;
+    if all.len() >= MAX_DIR_ENTRIES {
+        return Err(HostError::TooManyEntries {
+            path: base,
+            limit: MAX_DIR_ENTRIES,
+        });
     }
-    all.retain(|one|format!("{base}/{}",one.name)!=own);
+    all.retain(|one| format!("{base}/{}", one.name) != own);
     Ok(all)
 }
 
 /// Withdrawing the directory on every exit except a successful start is part of GivesWay in Announce.tla.
-pub fn announce(host:&mut impl Host,layout:&Layout)->Result<Option<String>,HostError>{
-    let Some(own)=begin(host,layout)? else{return Ok(None)};
-    let base=directory(layout);
-    let all=neighbours(host,layout,&own);
-    let giving_way=match &all {
-        Ok(others)=>others.iter().any(|one|one.is_running() || one.take(host,&base).is_err()),
-        Err(_)=>true,
+pub fn announce(host: &mut impl Host, layout: &Layout) -> Result<Option<String>, HostError> {
+    let Some(own) = begin(host, layout)? else {
+        return Ok(None);
     };
-    if giving_way{
-        end(host,&own)?;
+    let base = directory(layout);
+    let all = neighbours(host, layout, &own);
+    let giving_way = match &all {
+        Ok(others) => others
+            .iter()
+            .any(|one| one.is_running() || one.take(host, &base).is_err()),
+        Err(_) => true,
+    };
+    if giving_way {
+        end(host, &own)?;
         all?;
-        return Ok(None)
+        return Ok(None);
     }
     Ok(Some(own))
 }
 
 /// Announce a repair before it changes anything. Wait for those who came before it, for ten seconds at most.
 /// The count is for the report of leftovers. Only --nothing-running can retire the young ones after that wait.
-pub fn for_repair(machine:&mut impl Machine,layout:&Layout,alone:bool)->Result<Option<(String,u64)>,HostError>{
-    let Some(own)=begin(machine,layout)? else{return Ok(None)};
-    let waited=wait(machine,layout,&own,alone);
-    if let Ok(Some(count))=waited{return Ok(Some((own,count)))}
-    end(machine,&own)?;
+pub fn for_repair(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    alone: bool,
+) -> Result<Option<(String, u64)>, HostError> {
+    let Some(own) = begin(machine, layout)? else {
+        return Ok(None);
+    };
+    let waited = wait(machine, layout, &own, alone);
+    if let Ok(Some(count)) = waited {
+        return Ok(Some((own, count)));
+    }
+    end(machine, &own)?;
     waited?;
     Ok(None)
 }
 
-fn wait(machine:&mut impl Machine,layout:&Layout,own:&str,alone:bool)->Result<Option<u64>,HostError>{
-    let base=directory(layout);
-    let mut initial=neighbours(machine,layout,own)?;
-    let mut count=0u64;
+fn wait(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    own: &str,
+    alone: bool,
+) -> Result<Option<u64>, HostError> {
+    let base = directory(layout);
+    let mut initial = neighbours(machine, layout, own)?;
+    let mut count = 0u64;
     for attempt in 0..=200 {
-        let mut waiting=Vec::new();
+        let mut waiting = Vec::new();
         for one in initial {
-            let path=format!("{base}/{}",one.name);
-            let Some(info)=there(machine.metadata(&path))? else{continue};
-            let Some(now)=Announced::look(machine,&base,&one.name,info.kind)? else{continue};
-            if !now.is_running() || alone && attempt==200 {
-                now.take(machine,&base)?;
-                count=count.saturating_add(1);
-            } else {waiting.push(one);}
+            let path = format!("{base}/{}", one.name);
+            let Some(info) = there(machine.metadata(&path))? else {
+                continue;
+            };
+            let Some(now) = Announced::look(machine, &base, &one.name, info.kind)? else {
+                continue;
+            };
+            if !now.is_running() || alone && attempt == 200 {
+                now.take(machine, &base)?;
+                count = count.saturating_add(1);
+            } else {
+                waiting.push(one);
+            }
         }
         if waiting.is_empty() {
-            let held=there(machine.metadata(own))?.is_some_and(|info|info.kind==EntryKind::Dir);
-            return Ok(held.then_some(count))
+            let held =
+                there(machine.metadata(own))?.is_some_and(|info| info.kind == EntryKind::Dir);
+            return Ok(held.then_some(count));
         }
-        if attempt==200{break}
+        if attempt == 200 {
+            break;
+        }
         machine.pause(Duration::from_millis(50));
-        initial=waiting;
+        initial = waiting;
     }
     Ok(None)
 }
 
 /// What a later writer sees. A reader only reports it.
-pub fn running(host:&mut impl Host,layout:&Layout)->Result<Option<u64>,HostError>{
-    let all=announced(host,layout)?;
-    Ok(all.into_iter().filter(Announced::is_running).map(|one|one.age).min())
+pub fn running(host: &mut impl Host, layout: &Layout) -> Result<Option<u64>, HostError> {
+    let all = announced(host, layout)?;
+    Ok(all
+        .into_iter()
+        .filter(Announced::is_running)
+        .map(|one| one.age)
+        .min())
 }
 
 /// D85. Only directories in which the hooks and drains write. Leave an active writer its temporary file.
 /// The private temporaries inside announcements are retired with their own directory.
-pub fn tidy(host:&mut impl Host,layout:&Layout)->Result<u64,HostError>{
-    let mut count=0u64;
-    for relative in ["events","events/failed","state","state/sessions","state/facts","state/captured"]{
-        let path=format!("{}/{relative}",layout.register());
-        let removed=there(host.remove_temporaries(&path,HOUR))?;
-        count=count.saturating_add(removed.unwrap_or_default());
+pub fn tidy(host: &mut impl Host, layout: &Layout) -> Result<u64, HostError> {
+    let mut count = 0u64;
+    for relative in [
+        "events",
+        "events/failed",
+        "state",
+        "state/sessions",
+        "state/facts",
+        "state/captured",
+    ] {
+        let path = format!("{}/{relative}", layout.register());
+        let removed = there(host.remove_temporaries(&path, HOUR))?;
+        count = count.saturating_add(removed.unwrap_or_default());
     }
     Ok(count)
 }
 
 /// No writer can retire an old announcement with unexpected contents. Report the first to a reader,
 /// without trying to remove anything. Hidden temporary files alone are no obstacle.
-pub fn blocked(host:&mut impl Host,layout:&Layout)->Result<Option<String>,HostError>{
-    let base=directory(layout);
-    for one in announced(host,layout)?{
-        if !one.is_directory || one.is_running(){continue}
-        let path=format!("{base}/{}",one.name);
-        let full=match there(host.list_dir(&path)){
-            Ok(None)=>continue,
-            Ok(Some(list))=>list.not_utf8>0 || !list.entries.is_empty(),
-            Err(_)=>true,
+pub fn blocked(host: &mut impl Host, layout: &Layout) -> Result<Option<String>, HostError> {
+    let base = directory(layout);
+    for one in announced(host, layout)? {
+        if !one.is_directory || one.is_running() {
+            continue;
+        }
+        let path = format!("{base}/{}", one.name);
+        let full = match there(host.list_dir(&path)) {
+            Ok(None) => continue,
+            Ok(Some(list)) => list.not_utf8 > 0 || !list.entries.is_empty(),
+            Err(_) => true,
         };
-        if full || [base.as_str(),&path].iter().any(|at|host.metadata(at).is_ok_and(|info|info.mode & 0o300 != 0o300)){
-            return Ok(Some(path))
+        if full
+            || [base.as_str(), &path].iter().any(|at| {
+                host.metadata(at)
+                    .is_ok_and(|info| info.mode & 0o300 != 0o300)
+            })
+        {
+            return Ok(Some(path));
         }
     }
     Ok(None)
@@ -224,7 +296,7 @@ mod tests {
         let (time, random) = name.split_once('-').unwrap();
         assert_eq!((time.len(), time.parse()), (20, Ok(host.now)));
         assert!(random.len() == 16 && random.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        assert_eq!(host.metadata(&own).unwrap().kind,EntryKind::Dir);
+        assert_eq!(host.metadata(&own).unwrap().kind, EntryKind::Dir);
         for (later, is_young) in [(1, true), (HOUR, true), (HOUR + 1, false)] {
             let mut host = host.clone();
             host.now += later;
@@ -281,6 +353,6 @@ mod tests {
         host.write_file_atomic(&format!("{DRAINS}/directory/x"), b"")
             .unwrap();
         assert_eq!(running(&mut host, &layout()), Ok(Some(0)));
-        assert_eq!(announce(&mut host, &layout()),Ok(None));
+        assert_eq!(announce(&mut host, &layout()), Ok(None));
     }
 }

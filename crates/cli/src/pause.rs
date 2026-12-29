@@ -25,8 +25,12 @@ pub fn pause(machine: &mut impl Machine, program: &str) -> Answer {
         // A drain that begins from here on finds the file. One that ran before can be within a capture.
         let rest = match quiet(machine, layout) {
             Ok(()) => "",
-            Err(Uncertain::Lock) => " A drain may still be finishing one capture that it began before; it takes no other.",
-            Err(Uncertain::Announcement) => " A drain or another gitregister command may still be finishing one capture that it began before; it takes no other.",
+            Err(Uncertain::Lock) => {
+                " A drain may still be finishing one capture that it began before; it takes no other."
+            }
+            Err(Uncertain::Announcement) => {
+                " A drain or another gitregister command may still be finishing one capture that it began before; it takes no other."
+            }
         };
         Ok(match is_paused {
             true => {
@@ -39,10 +43,13 @@ pub fn pause(machine: &mut impl Machine, program: &str) -> Answer {
     })
 }
 
-enum Uncertain{Lock,Announcement}
+enum Uncertain {
+    Lock,
+    Announcement,
+}
 
 /// Waits until no drain runs that began before now. Without locks another command may have announced itself.
-fn quiet(machine: &mut impl Machine, layout: &Layout) -> Result<(),Uncertain> {
+fn quiet(machine: &mut impl Machine, layout: &Layout) -> Result<(), Uncertain> {
     let path = layout.lock();
     match wait_for_lock_of_store(machine, layout) {
         // The system releases it when this program ends, if this fails.

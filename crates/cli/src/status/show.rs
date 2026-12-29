@@ -71,10 +71,12 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
         };
         rows.push((
             "",
-            format!("a drain or another gitregister command seems to have been running for {since}"),
+            format!(
+                "a drain or another gitregister command seems to have been running for {since}"
+            ),
         ));
     }
-    if let Some(path)=&facts.blocked{
+    if let Some(path) = &facts.blocked {
         rows.push(("",format!("a drain cannot remove {path:?}. Check its contents and permissions, then run '{program} repair'")));
     }
     if facts.waiting.others.number > 0 {

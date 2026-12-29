@@ -46,9 +46,9 @@ pub use announce::{announced, directory as announcements, running};
 pub(crate) use look::is_only_begun;
 use news::news;
 use queue::{Found, Queue};
-pub use round::MAX_SESSION_STATE;
 pub(crate) use round::Around;
 use round::Given;
+pub use round::MAX_SESSION_STATE;
 use standing::{is_busy, wait_for_ends};
 
 /// The most bytes of `state/tried` (FORMATS section 6).
@@ -269,13 +269,29 @@ fn turn<'l>(
         // Nobody else can be kept away, so a drain that seems to run already is left alone.
         let announced = announce::announce(machine, layout).map_err(of_lock)?;
         let announced = announced.ok_or(Stopped::Busy)?;
-        let done = rounds(machine, &mut around, &mut queue, lock, purpose, before,Some(&announced));
+        let done = rounds(
+            machine,
+            &mut around,
+            &mut queue,
+            lock,
+            purpose,
+            before,
+            Some(&announced),
+        );
         before.around = Some(around);
         // After an hour it counts for nothing, if this fails.
-        announce::end(machine,&announced).map_err(of_lock)?;
+        announce::end(machine, &announced).map_err(of_lock)?;
         return done;
     }
-    let done = rounds(machine, &mut around, &mut queue, lock, purpose, before,None);
+    let done = rounds(
+        machine,
+        &mut around,
+        &mut queue,
+        lock,
+        purpose,
+        before,
+        None,
+    );
     before.around = Some(around);
     // The system releases it when this program ends, if this fails.
     let _ = machine.unlock(&path);
@@ -408,16 +424,18 @@ fn rounds(
         if let Some(new) = &ended.tried {
             if let Some(bytes) = new.encode() {
                 let path = format!("{}/state/tried", layout.register());
-                let written = replace(machine,announced,&path,&bytes);
+                let written = replace(machine, announced, &path, &bytes);
                 written.map_err(|error| Stopped::Host(WRITE, error))?;
             }
             tried = Ok(Parsed::Known(new.clone()));
         }
         for (path, bytes) in &did.cache {
             // Without one of them the transcript is read once more.
-            if let Err(error)=replace(machine,announced,path,bytes)
-                && announced.is_some() && error.is_not_found(){
-                return Err(Stopped::Host(WRITE,error))
+            if let Err(error) = replace(machine, announced, path, bytes)
+                && announced.is_some()
+                && error.is_not_found()
+            {
+                return Err(Stopped::Host(WRITE, error));
             }
         }
         queue.finish(machine, &ended);
@@ -468,10 +486,15 @@ fn rounds(
 
 /// D85. With no lock, only a rename from the announcement can replace state. After a takeover
 /// that rename must fail, including when a new drain has already left again.
-fn replace(host:&mut impl Host,announced:Option<&str>,path:&str,bytes:&[u8])->Result<(),HostError>{
+fn replace(
+    host: &mut impl Host,
+    announced: Option<&str>,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), HostError> {
     match announced {
-        Some(directory)=>host.write_from(directory,path,bytes),
-        None=>host.write_unsynced(path,bytes),
+        Some(directory) => host.write_from(directory, path, bytes),
+        None => host.write_unsynced(path, bytes),
     }
 }
 

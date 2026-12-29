@@ -348,24 +348,30 @@ fn the_mode_of_a_file_with_two_names_stays() {
 // either of them that it has no locks. Both give the probe up, and publish through separate, exclusive names.
 #[test]
 fn two_writers_that_find_no_locks_can_both_finish() {
-    let dir=Dir::new();
-    let at=dir.0.join("event");
-    let barrier=std::sync::Barrier::new(2);
+    let dir = Dir::new();
+    let at = dir.0.join("event");
+    use std::sync::mpsc::{Receiver, Sender, channel};
     for _ in 0..200 {
-        std::thread::scope(|scope|{
-            let write=|name:&str|{
-                let own=Temporary::open(&at,|_|{
-                    barrier.wait();
+        std::thread::scope(|scope| {
+            let write = |name: &str, arrived: Sender<()>, other: Receiver<()>| {
+                let own = Temporary::open(&at, |_| {
+                    arrived.send(()).unwrap();
+                    other
+                        .recv_timeout(std::time::Duration::from_secs(30))
+                        .unwrap();
                     Ok(Locked::Unsupported)
-                }).unwrap();
-                let filled=own.fill(name.as_bytes(), |_| Ok(())).unwrap();
-                let target=dir.0.join(name);
-                assert!(create(filled,&target).unwrap());
-                assert_eq!(fs::read(&target).unwrap(),name.as_bytes());
+                })
+                .unwrap();
+                let filled = own.fill(name.as_bytes(), |_| Ok(())).unwrap();
+                let target = dir.0.join(name);
+                assert!(create(filled, &target).unwrap());
+                assert_eq!(fs::read(&target).unwrap(), name.as_bytes());
                 fs::remove_file(target).unwrap();
             };
-            let other=scope.spawn(move ||write("first"));
-            write("second");
+            let (a, from_a) = channel();
+            let (b, from_b) = channel();
+            let other = scope.spawn(move || write("first", a, from_b));
+            write("second", b, from_a);
             other.join().unwrap();
         });
         assert!(dir.names().is_empty());
@@ -374,19 +380,22 @@ fn two_writers_that_find_no_locks_can_both_finish() {
 
 // REQ-CAPTURE-009. A process ID comes again after the earlier writer died. None of those files is ours.
 #[test]
-fn a_killed_writer_cannot_take_the_name_of_the_next_one(){
-    let dir=Dir::new();
-    let previous=unique_name(TEMPORARY);
-    let (prefix,count)=previous.rsplit_once('.').unwrap();
-    let after=count.parse::<u64>().unwrap()+1;
-    for n in after..after+32{
-        fs::write(dir.0.join(format!("{prefix}.{n}")),b"old").unwrap();
+fn a_killed_writer_cannot_take_the_name_of_the_next_one() {
+    let dir = Dir::new();
+    let previous = unique_name(TEMPORARY);
+    let (prefix, count) = previous.rsplit_once('.').unwrap();
+    let after = count.parse::<u64>().unwrap() + 1;
+    for n in after..after + 32 {
+        fs::write(dir.0.join(format!("{prefix}.{n}")), b"old").unwrap();
     }
-    let target=dir.0.join("event");
-    let own=Temporary::write_apart(&target,b"new").unwrap();
-    assert!(create(own,&target).unwrap());
-    assert_eq!(fs::read(&target).unwrap(),b"new");
-    for n in after..after+32{
-        assert_eq!(fs::read(dir.0.join(format!("{prefix}.{n}"))).unwrap(),b"old");
+    let target = dir.0.join("event");
+    let own = Temporary::write_apart(&target, b"new").unwrap();
+    assert!(create(own, &target).unwrap());
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    for n in after..after + 32 {
+        assert_eq!(
+            fs::read(dir.0.join(format!("{prefix}.{n}"))).unwrap(),
+            b"old"
+        );
     }
 }
