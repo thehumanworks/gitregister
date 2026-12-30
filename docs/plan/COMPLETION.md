@@ -80,7 +80,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
   `6c7da97`. Twelve controlled cases and two real kernel mutations passed
-  the result checks. The full inventory is still due.
+  the result checks. The corrected draft lists 7,326 mutations. All
+  seven exceptions matched. The full run is still due.
 - [x] [D109](reports/MODEL-real-source.md) checked 378 and 4,286 distinct
   states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
   lists 14 focused core checks and two CLI checks. They use a focused
@@ -224,6 +225,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   A repeated push to the same remote counted twice. Only the expired
   marker disappeared in the offline command trial. The corrected
   test passed twice in a focused harness and caught three controls.
+  It also passed alongside the one-hour expiry case under Cargo.
 - [x] [Interrupted scrub](reports/verification-integration.md#the-last-reply-of-a-scrub).
   All 48 interruptions passed in a focused harness and both negative
   controls failed. The combined Cargo checks are pending.
@@ -258,17 +260,22 @@ targets GitHub `main`. No GitLab branch was pushed.
   After a rejection, the remote had two register refs at `949a734`
   and zero at `cfd2aaf`. The next accepted push published both
   refs. All six local upgrade cases and all 54 tests in the `hooks`
-  and `reach` targets passed. [Missing evidence](reviews/integration-2026-12-30.md#unavailable-stored-evidence)
+  and `reach` targets passed. All 109 host and 50 core transport cases
+  passed at `cfd2aaf`. At `bd99338` Cargo passed the 22 hook and
+  configuration cases after both commands finished linking.
+  [Missing evidence](reviews/integration-2026-12-30.md#unavailable-stored-evidence)
   withheld a marker link on both Git versions. Restoring the source
   allowed the waiting capture to finish.
 - [x] [Pause and work in another worktree](reviews/integration-2026-12-30.md#pause-and-work-in-another-worktree).
   The four new cases and two drain properties passed together under
   Cargo at `d7aa756`. The remaining 319 cases passed in a second run,
   covering the entire 325-test drain target before D110.
-- [ ] Repeat the affected checks on the combined changes. No further
-  independent pass is available. M7-5 item 121
-  also has a correction at `97e727d` for a false cleanup warning. See
-  [the concurrent reader case](reports/verification-integration.md#two-readers-of-a-transcript).
+- [x] [Concurrent readers](reports/verification-integration.md#two-readers-of-a-transcript).
+  M7-5 item 121 has a correction at `97e727d` for a false cleanup
+  warning. At `bd99338` both the late reader case and the control
+  for genuinely stranded data passed together under Cargo.
+- [ ] Repeat the remaining affected checks on the combined changes.
+  No further independent pass is available.
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
   Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
 - [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).
