@@ -13,12 +13,13 @@ pub use check::{PARTIAL, is_partial_clone};
 pub use error::{NoAnswer, TransportError, Words};
 pub use fetch::{Fetched, Wanted};
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use register_core::event::RemoteName;
 use register_core::sync::transport::{
     Ask, At, Change, Command, Ending, HookName, READ_SETTINGS, Remote, RemoteRef, Seen, Settings,
-    What, ending, is_taken, read_push, shown_words,
+    What, advertises_update, ending, is_taken, read_push, shown_words,
 };
 
 use crate::{Host, HostError, Layout, Locked, Output, Repo, StoreError};
@@ -109,6 +110,26 @@ impl<'h, H: Host> Transport<'h, H> {
         }
         let place = self.prepare(remote)?;
         self.look_with(&place, asked)
+    }
+
+    /// Whether the code remote advertises one of this push's exact proposals (D110).
+    pub fn witnessed(
+        &mut self,
+        remote: &RemoteName,
+        updates: &BTreeSet<String>,
+    ) -> Result<bool, TransportError> {
+        let place = self.prepare(remote)?;
+        let Some(endpoint) = place.remote.fetch_urls().first() else {
+            return Ok(false);
+        };
+        if !place.remote.push_urls().contains(endpoint) {
+            return Ok(false);
+        }
+        let output = self.run(&place, What::Look(vec![Ask::Heads]))?;
+        // Git goes by name. A concurrent change of configuration makes the endpoint uncertain.
+        Ok(output.status == 0
+            && self.remote(remote)? == place.remote
+            && advertises_update(remote, endpoint, &output.stdout, updates))
     }
 
     /// Makes the changes at every URL that a push to the remote goes to. Each is made only while the ref has the value that
