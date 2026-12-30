@@ -193,7 +193,8 @@ impl Fixture {
     }
 }
 
-// REQ-QUERY-002, REQ-NFR-005: unreadable links in the first batch cannot be shown as an empty sessions column.
+// REQ-QUERY-002, REQ-QUERY-006, REQ-NFR-005, REQ-NFR-008, FORMATS section 8: unreadable links in the first batch
+// cannot be shown as an empty sessions column.
 #[test]
 fn a_commit_whose_links_alone_exceed_the_limit() {
     let fixture = Fixture::with_store("sha1");
@@ -204,13 +205,34 @@ fn a_commit_whose_links_alone_exceed_the_limit() {
         &fixture.code,
         &["commit", "-q", "--allow-empty", "-m", "later"],
     );
-    for form in [vec!["log"], vec!["log", "--json"]] {
-        let err = fixture.refused(&form);
-        assert!(err.contains("larger than the limit of 536870912"), "{err}");
-        let mut range = form;
-        range.push("HEAD~1..HEAD");
-        assert!(fixture.ok(&range).contains("later"));
-    }
+    let ledger = git_with(&fixture.store(), &["rev-parse", LEDGER_REF], b"");
+    let error = format!(
+        "The tree of {ledger} is larger than the limit of 536870912, so it was not read. Run 'gitregister doctor' to check the register."
+    );
+    let diagnostic = format!("gitregister: {error}\n");
+    assert_eq!(fixture.refused(&["log"]), diagnostic);
+    let ran = fixture.run(&["log", "--json"]);
+    assert_eq!(ran.status, 2);
+    assert_eq!(ran.err, diagnostic);
+    assert_eq!(ran.out, format!("{{\"error\":\"{error}\"}}\n"));
+
+    // The newer commit really has no sessions. Its range needs none of the oversized links.
+    let head = fixture.id("HEAD");
+    let range = "HEAD~1..HEAD";
+    assert_eq!(
+        fixture.ok(&["log", range]),
+        format!("{}  {:22}  later\n", &head[..12], "-")
+    );
+    let ran = fixture.run(&["log", "--json", range]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    let json = ran.json();
+    let commits = json.get("commits").unwrap().as_array().unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].get("id").unwrap().as_str(), Some(head.as_str()));
+    assert_eq!(commits[0].get("subject").unwrap().as_str(), Some("later"));
+    assert_eq!(commits[0].get("sessions"), Some(&Json::Array(vec![])));
+    assert_eq!(json.get("hasMore"), Some(&Json::Bool(false)));
+    assert_eq!(json.get("mayBeIncomplete"), Some(&Json::Bool(false)));
 }
 
 // REQ-NFR-005, REQ-NFR-007, REQ-QUERY-005, REQ-QUERY-006, FORMATS section 8: links that cannot be read are said to be
