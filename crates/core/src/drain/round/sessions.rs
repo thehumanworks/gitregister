@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::commits::Case;
 use super::{About, Captured, Fate, Found, LookAt, Round, States, Unlisted};
 use crate::drain::commits::{CANDIDATE_FOR, MAX_CANDIDATES};
 use crate::drain::{Family, Kind, Operation, Parsed, SessionFacts, SessionState};
@@ -111,8 +112,12 @@ impl Begun {
             round.fold(&queued.event);
             let state = round.states.get(session);
             let is_outside = is_known && state.is_some_and(SessionState::is_outside);
-            if (queued.event.phase != Phase::Start || is_outside) && !round.is_paused {
-                to_capture.insert(session.clone());
+            if queued.event.phase != Phase::Start || is_outside {
+                if round.is_paused {
+                    round.carried.paused_work.insert(session.clone());
+                } else {
+                    to_capture.insert(session.clone());
+                }
             }
             round.batch.sessions.push(queued);
         }
@@ -128,6 +133,56 @@ pub struct Folded {
 }
 
 impl Round {
+    /// The same bounded set for direct evidence and for work a pause leaves unknown.
+    fn work_targets(&self) -> BTreeSet<&AbsolutePath> {
+        let targets: BTreeSet<_> = self
+            .batch
+            .commits
+            .iter()
+            .map(|queued| &queued.event.worktree)
+            .collect();
+        targets
+            .into_iter()
+            .take(MAX_CANDIDATES)
+            .filter(|tree| self.worktrees.contains(tree))
+            .collect()
+    }
+
+    /// A queued capture or a marker search can first disclose work in another checkout
+    /// (D104, D106). Keep the decision, never infer a candidate from the pause itself.
+    pub(super) fn awaiting_work(
+        &self,
+        cases: &[Case],
+        unsearched: impl Fn(&Case) -> bool,
+    ) -> BTreeSet<EventName> {
+        if self.worktrees.len() < 2 {
+            return BTreeSet::new();
+        }
+        let last = self
+            .carried
+            .paused_work
+            .iter()
+            .filter_map(|session| self.states.get(session))
+            .filter(|state| !state.has_more_directories())
+            .map(SessionState::last);
+        // A successful search folds a start at the time of the naming commit.
+        let searches = cases
+            .iter()
+            .filter(|case| self.is_paused && unsearched(case));
+        let Some(latest) = last.chain(searches.map(|case| case.event.at)).max() else {
+            return BTreeSet::new();
+        };
+        let targets = self.work_targets();
+        let until = latest.seconds().saturating_add(CANDIDATE_FOR);
+        cases
+            .iter()
+            .filter(|case| {
+                case.event.at.seconds() <= until && targets.contains(&case.event.worktree)
+            })
+            .map(|case| case.name)
+            .collect()
+    }
+
     /// Only worktrees with commits this round matter. A path with no absolute, unambiguous location
     /// names none. Neither this lookup nor the paths it examines are written to a state file.
     pub(super) fn infer_work(&mut self, session: &SessionKey, facts: &SessionFacts) {
@@ -135,21 +190,12 @@ impl Round {
             return;
         }
         let trees: Vec<_> = self.worktrees.iter().map(AbsolutePath::as_str).collect();
-        let targets: BTreeSet<_> = self
-            .batch
-            .commits
-            .iter()
-            .map(|queued| &queued.event.worktree)
-            .collect();
-        let found = targets.into_iter().take(MAX_CANDIDATES).filter(|tree| {
-            if !self.worktrees.contains(tree) {
-                return false;
-            }
+        let found = self.work_targets().into_iter().filter(|tree| {
             let place = Place::new(tree.as_str(), &trees);
             facts.work_paths().any(|path| place.below(path).is_some())
         });
-        self.inferred
-            .insert(session.clone(), found.cloned().collect());
+        let found = found.cloned().collect();
+        self.inferred.insert(session.clone(), found);
     }
 }
 

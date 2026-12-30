@@ -451,13 +451,23 @@ impl Applied {
         round.has_settled = is_new;
     }
 
-    /// The same for the start of a session. It asks for no capture, but where one was made for it, that is written.
+    /// A start normally asks for no capture. A known conversation that went outside
+    /// needs a mixed snapshot even when a pause begins after the round has started.
     fn outcome_of_start(&self, main: &SessionKey) -> Result<Fate, Failure> {
         if let Some(failure) = self.unsaved(main) {
             return Err(failure);
         }
         let to_store = self.round.to_store.contains(main);
         let family = self.round.families.get(main).filter(|_| to_store);
+        if family.is_some_and(Family::is_paused)
+            && self
+                .round
+                .states
+                .get(main)
+                .is_some_and(|state| state.is_outside())
+        {
+            return Ok(Fate::Kept);
+        }
         Ok(match family.is_some_and(Family::has_no_room) {
             true => Fate::Postponed,
             false => Fate::Settled,

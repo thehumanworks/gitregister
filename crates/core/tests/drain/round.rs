@@ -813,6 +813,40 @@ fn a_start_waits_for_its_snapshot() {
     assert!(world.queue.is_empty() && world.are_outside.is_empty() && world.log.is_empty());
 }
 
+// REQ-PRIV-004, REQ-CAPTURE-008. A pause during a Start must not retire
+// the only queued request to correct the scope of a captured conversation.
+// model: Drain.NoEventIsLost
+#[test]
+fn a_start_keeps_its_scope_change_through_a_pause() {
+    for meanwhile in [false, true] {
+        let mut world = a_talk();
+        world.add(1, told(150, Phase::Stop, false));
+        world.drain();
+        assert_eq!(current(&world, TALK), [Scope::Repo]);
+        world.reads.clear();
+        world.add(2, told(160, Phase::Start, true));
+        world.is_paused = !meanwhile;
+        world.is_paused_meanwhile = meanwhile;
+        let round = world.round(Carried::default());
+        assert!(world.has_event(2) && world.reads.is_empty(), "{meanwhile}");
+        assert!(!round.is_unread && !round.more);
+        assert_eq!(world.tries(&name(2)), 0);
+        world.is_paused = false;
+        world.is_paused_meanwhile = false;
+        world.drain();
+        assert!(world.queue.is_empty());
+        assert_eq!(current(&world, TALK), [Scope::Mixed]);
+    }
+
+    // An ordinary first Start asks for no capture, even if a transcript exists.
+    let mut world = a_talk();
+    world.add(1, told(150, Phase::Start, true));
+    world.is_paused_meanwhile = true;
+    world.drain();
+    assert!(world.queue.is_empty() && world.are_outside.is_empty());
+    assert!(world.reads.is_empty() && world.scopes().is_empty());
+}
+
 // REQ-PRIV-004 (ARCHITECTURE section 5.3, step 3): what a damaged state said is not known, so it counts as one that said
 // `outside`, for an agent whose hook can say that.
 #[test]

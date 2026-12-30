@@ -361,6 +361,12 @@ impl Round {
             let count = family.subs.left_out();
             self.lines.left_out(session.id().clone(), count);
         }
+        // A pause can begin during capture, or defer a look for another commit.
+        if family.main == super::Looked::Paused {
+            self.carried.paused_work.insert(session.clone());
+        } else {
+            self.carried.paused_work.remove(session);
+        }
         if let Some(facts) = family.main.facts() {
             self.infer_work(session, facts);
         }

@@ -48,6 +48,9 @@ pub struct Carried {
     /// state file that cannot be written. This turn does not look at the event again, and while the transcript cannot be read no
     /// commit that the session can have made is decided without it.
     pub(super) asking: BTreeMap<EventName, SessionKey>,
+    /// Queued captures a pause prevented in this turn. Even if capture resumes between rounds,
+    /// those events stay until the next turn, when their facts can show work in another worktree.
+    pub(super) paused_work: BTreeSet<SessionKey>,
     /// The events in the queue of sessions whose state file could not be read, also in a round that did not take the event. Nobody
     /// knows where these sessions work, so no commit is decided while there are any.
     pub(super) unread_states: BTreeSet<EventName>,
