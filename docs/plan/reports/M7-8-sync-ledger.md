@@ -47,6 +47,22 @@ sync sent just the late record. `verify --full` checked structure and
 history for all three records in the first case and four in the second.
 These races used no transcripts and did not require signatures.
 
+Batch 317 was the first to use the offline release build of
+`git-register` at `2d1ddc2` (SHA-256
+`e74041217f65013cdb085e9ab376845a924013d8abf38eba88306c4f8eb9a104`).
+The generator and the original preview were unchanged. The same
+200-link comparison passed in both orders on fresh copies. Both
+producers published the 200 paths and verified 1,202 records, 12
+commits and two transcripts. The command that resolved the 200 links
+took 0.911 and 0.813 CPU seconds with optimisation level one, 0.624
+and 0.726 with the release, including child processes. The wall
+times did not give a consistent winner.
+
+In the one-link comparison both programs made 40 Git calls, read each
+ledger once, and published tree `1cc3282e4c82286f2dc1484204e1e759e20a9bba`
+in one try. Both verified 1,003 records, 12 commits and two transcripts.
+These checks used Git 2.56.1 without required signatures.
+
 ### Initial command trial
 
 The small command trial uses a new code repository, one empty commit, a local bare origin and `git register init --no-agents`. After `git register share origin ledger`, link HEAD to `perf-agent:initial`, sync, then link HEAD to `perf-agent:sync-1`. Count the Git calls made by `git register sync origin --json`. A full read begins with `ls-tree -r -z -l <tree>` and requests the records. The two `ls-tree -r -z <commit>` calls only compare paths to find a cut merge and remain necessary for recovery.

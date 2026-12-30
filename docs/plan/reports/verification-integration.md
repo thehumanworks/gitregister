@@ -116,6 +116,66 @@ build. With the same test and an optimisation-level-one CLI it passed
 in 210.18 s overall. The limit applies to each wait. The latter build
 overlapped edits, so that diagnostic run cannot certify a revision.
 
+## Performance fixture on Linux
+
+The first offline release install was from `2d1ddc2`, before the review
+fixes. Both Git versions passed `scripts/qa/check-install.sh` with the
+two installed commands and 36 generated pages. The [manual trial](M7-2-man-pages.md)
+explains the index notice. The offline demo also passed on Git 2.56.1.
+The tested `gitregister` had SHA-256
+`096eefde9ab2cef8c289584ea6f09c7b8677d5debe64619827fb885f32f476e3`.
+
+The expanded [performance program](../../../tests/perf/) built three
+small fixtures with that executable and Git 2.56.1. The SHA-1 and
+SHA-256 repositories each had 100 commits, 1,000 links, 200 sessions,
+two transcripts and 11 ledger commits including two merges. The third
+fixture had the links but none of the linked commits. Reproduce with a
+fresh directory and the release build in the pinned shell.
+
+```sh
+cargo build --locked --offline --release -p perf -p gitregister
+trial=$(mktemp -d)
+target/release/perf fixture "$trial" --part 100
+for op in hooks ledger drain
+do
+  target/release/perf "$op" "$trial" --runs 1 --warm-ups 1 --seconds 1
+done
+```
+
+The hook and ledger exercises completed. The load average ranged
+from 14.51 to 20.50 at their start and end. These are individual
+observations on the small SHA-1 fixture. The count of Git processes
+comes from a separate invocation.
+
+| Command | Elapsed | Git processes |
+|---|---:|---:|
+| `stats` | 2,395 ms | 12 |
+| Export ten commits as Agent Trace | 3,012 ms | 15 |
+| Check links on ten commits | 1,393 ms | 11 |
+| Preview a scan of one 1 MiB session | 1,463 ms | 13 |
+| Purge one local session with a remote on disk | 5,174 ms | 22 |
+| `why` with a linked parent and 99 children | 20,328 ms | 215 |
+| Sync one new link | 5,652 ms | 40 |
+
+For [item 93](M7-5-history.md), 105 of the calls in `why` were
+`for-each-ref` and 103 were `ls-tree`. The fixture checks that the
+parent has all 99 children before timing the lookup. It has no
+matching edit. The measurement says nothing about which call wins
+when several transcripts have matching edits.
+
+The drain exercise timed out waiting for a process to exit after
+the unchanged 30 MiB case. The capture of a new answer in a 30 MiB
+session took 68,682 ms and the import took 51,326 ms. Both missed
+the two-second target. A separate diagnostic invoked just the last
+two benchmark cases on a fresh copy. The marked 4 KiB commit
+(`learn_all`) took 5,153 ms with 25 Git processes. The rebase of
+100 commits took 5,822 ms with 14. This isolates those cases from
+the earlier large sessions. The full sequence remains unverified.
+
+The [earlier report](../../perf/REPORT.md) uses the reference size.
+REQ-NFR-004 and REQ-NFR-005 still need the complete workload and
+repeated measurements on an idle machine.
+
 ## Mutation results (REQ-VER-004)
 
 Before `6c7da97`, the wrapper could succeed when the runner timed out
