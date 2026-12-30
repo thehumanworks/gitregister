@@ -528,6 +528,55 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=2 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
   cargo test --offline --locked --no-fail-fast -p register-host --test store
 ```
 
+### What Git removes during collection
+
+The executable at `92e03ee` passed 16 of the 17 new CLI repair tests.
+The failure at `repair.rs:3097` expected a damaged loose copy to
+remain after a plain repair without locks. It failed on Git 2.34.8
+and 2.56.1. Refusing only the non-pruning collection made the original
+check pass on both.
+
+In separate bare stores, both Gits discarded the damaged loose copy
+on `git gc --prune=never` when a pack already held that object.
+An unrelated damaged file stayed and `git cat-file blob` returned the
+original bytes. The [store model](../../../verification/models/store/Store.tla)
+already removes loose copies by name in `GcDropsIndexes`. The distinction
+is now explicit in [D96, points 6 and 7](../../spec/DECISIONS.md).
+
+At `e8390a4` the [first test](../../../crates/cli/tests/cli/repair.rs)
+refuses collection, checks the damaged bytes are still present and
+requires explicit repair to remove them. The second lets Git run
+and checks the duplicate just before collection, the unrelated file
+afterwards and every byte of the original transcript. Both passed in
+53.46 s in a focused Rust harness with the `92e03ee` libraries.
+Four negative controls failed as expected. They deleted the file early,
+omitted `--nothing-running`, removed the duplicate at entry to collection
+or deleted the session ref before reading the transcript.
+
+In the [purge fixture](../../../crates/cli/tests/cli/purge/lockless/settling.rs),
+`objects/pack/tmp_pack_late` appeared **before** `git gc --prune=now`.
+The CLI returned success twice where the test expected an open removal.
+On both Gits, `git prune --expire now` and a separate `git gc --prune=now`
+with the store settings deleted that temporary pack and left
+`fast_import_crash_456`. At `72d42f7` the test creates each file when
+the real collector has succeeded and before gitregister gets its answer.
+This first correction exposed a second cleanup. A trace showed the
+temporary pack still present during the inventory. The command
+returned status 2 and named the file. After the push, updating the
+local copy of the remote ledger tidied the store again. The file was
+gone while the outstanding local removal was still recorded.
+
+To repeat the three cases from `72d42f7` in Cargo, run
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
+  CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 \
+  cargo test --offline --locked -p gitregister --test cli -- --exact \
+  repair::a_file_that_is_no_object_waits_for_the_word \
+  repair::a_lockless_gc_takes_only_the_duplicate \
+  purge::lockless::settling::a_file_left_by_git_during_the_gc_keeps_the_removal_open
+```
+
 ## Policy and forge commands
 
 The end-to-end run at `6c7da97` used the dev executable above. Four
@@ -1031,3 +1080,21 @@ lists unchanged. All three commands exited 124.
 | `Drain.files.cfg` | 77,757 | 4,932 | Generating states |
 
 An empty queue alone gives no verdict on the temporal properties.
+
+### Drain runs with a longer diagnostic limit
+
+At the same revision, a diagnostic at normal scheduling priority used
+two workers and a four-hour limit per configuration. The model files,
+configured properties, state thresholds and gate runner were unchanged.
+For example, to repeat the first run, use
+
+```sh
+TLA_WORKERS=2 _JAVA_OPTIONS=-Xmx1536m TLA_TIMEOUT=14400 \
+  scripts/qa/tla.sh one verification/models/drain/Drain.tla Drain.news.cfg
+```
+
+`Drain.news.cfg` finished in 1 h 10 min. TLC generated 142,575 states
+and found 61,819 distinct states at depth 94, exceeding the 43,000
+minimum. The queue was empty. All three branches of the temporal
+properties completed in 39 min 5 s. TLC reported no error. This run
+exceeded the small gate's 180-second limit.
