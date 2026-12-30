@@ -591,7 +591,9 @@ Four negative controls failed as expected. They deleted the file early,
 omitted `--nothing-running`, removed the duplicate at entry to collection
 or deleted the session ref before reading the transcript.
 
-In the [purge fixture](../../../crates/cli/tests/cli/purge/lockless/settling.rs),
+The same executable passed 14 of 15 selected purge cases, including
+an interruption at each write of the final repair. In the failing
+[fixture](../../../crates/cli/tests/cli/purge/lockless/settling.rs),
 `objects/pack/tmp_pack_late` appeared **before** `git gc --prune=now`.
 The CLI returned success twice where the test expected an open removal.
 On both Gits, `git prune --expire now` and a separate `git gc --prune=now`
@@ -604,7 +606,21 @@ returned status 2 and named the file. After the push, updating the
 local copy of the remote ledger tidied the store again. The file was
 gone while the outstanding local removal was still recorded.
 
-To repeat the three cases from `72d42f7` in Cargo, run
+At `a4ccbbc` the test denies removal of that one file until the retry.
+It requires the diagnostic to name the file, the remote list to be
+empty, the local removal to remain open and the file to contain the
+original marker without disclosing it in either output stream. The
+retry must finish the removal and leave no file.
+
+The exact revised test passed in 362.63 s in a focused harness using
+the `92e03ee` libraries. It covered both files on both Gits. A separate
+control used the earlier Cargo executable with a Git wrapper and a
+temporary restriction on the fixture directory. Protecting the file
+through the ledger update passed on both versions (184.95 s and
+211.48 s). Without that protection both failed the file check.
+Only the test changed.
+
+To repeat the three cases from `a4ccbbc` in Cargo, run
 
 ```sh
 GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
@@ -823,6 +839,27 @@ exceeded its two-minute wait for an empty queue on the unoptimised
 build. With the same test and an optimisation-level-one CLI it passed
 in 210.18 s overall. The limit applies to each wait. The latter build
 overlapped edits, so that diagnostic run cannot certify a revision.
+
+### Core selection on a long chain
+
+At `c596b24` the standard test profile ran four more core targets.
+All four event properties, 23 planning cases and 43 verification cases
+passed. Sync passed 235 of 236 cases. Cargo exited 101.
+
+In the [20,000-session case](../../../crates/core/tests/sync/walk.rs)
+all checks of the result passed. The walk asked about a single commit,
+selected 40,000 records, held 40,000 records when the root was private
+and held 20,001 when the root had pending work. The final assertion at
+line 376 measured 387.299 s for the selections on this loaded host.
+The bound is 60 s.
+
+```sh
+export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 GITREGISTER_TESTS=whole RUST_TEST_THREADS=1
+cargo test --locked --offline -p register-core --no-fail-fast \
+  --test plan --test sync --test verify --test event_properties
+cargo test --locked --offline -p register-core --test sync -- \
+  --exact walk::a_chain_of_twenty_thousand_sessions_is_selected_in_one_pass --nocapture
+```
 
 ## Performance fixture on Linux
 

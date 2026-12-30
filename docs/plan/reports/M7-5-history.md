@@ -67,6 +67,26 @@ cargo test --offline --locked -p register-host --test transport -- \
   --exact signatures::a_history_that_is_not_whole_is_not_read
 ```
 
+### Complete transport rerun
+
+At `bab3bd2` the signature case passed under Cargo in 20.54 s.
+The other 108 transport cases passed in 4,311.65 s, including the
+three environment failures at `6c7da97`. The two selections together
+covered all 109 tests and ignored none. Both used the same executable.
+The Git programs were 2.56.1 and 2.34.8.
+
+```sh
+export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0
+export CARGO_PROFILE_TEST_DEBUG=0 RUST_TEST_THREADS=1 GITREGISTER_TESTS=whole
+name=signatures::a_history_that_is_not_whole_is_not_read
+cargo test --offline --locked --no-fail-fast -p register-host --test transport -- --exact "$name"
+cargo test --offline --locked --no-fail-fast -p register-host --test transport -- --skip "$name"
+```
+
+The only subsequent change to this test at `e024437` borrowed the
+expected verdict for the first assertion. This removed a Clippy
+warning. The host code and both expected verdicts stayed the same.
+
 ## Memory and time
 
 * **75, 103.** Git repeats the first line of each distinct commit in porcelain metadata. A dedicated host method drops only the payload of a `summary ` line while reading, using an 8 KiB buffer. File lines start with a tab. The reader still charges every raw byte against the 256 MiB limit. Ordinary `Host::git` returns all bytes. The same capture selection serves the separate reflog reader for item 76. Both unit tests failed with the previous `read_to_end` and passed under pinned `rustc --edition 2024 --test`. One tries every split in a stream containing invalid UTF-8, a summary-like file line and an unterminated record. The other checks a 4 MiB subject and retained capacity.
