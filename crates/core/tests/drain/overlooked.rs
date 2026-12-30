@@ -269,24 +269,11 @@ fn no_link_is_overlooked() {
 // model: Drain.NoLinkIsOverlooked, SessionEvidence.EveryCaseIsDecided
 #[test]
 fn an_edit_seen_in_another_worktree_requires_a_link() {
-    use crate::events::{commit, commit_id, name, session};
-    use crate::format::{edit, header, moment};
-    use crate::properties::OTHER;
+    use crate::events::name;
 
-    let mut before = World::new(200);
-    before.worktrees.push(OTHER.to_string());
-    before.write(ONE, &(header(ONE, None) + &edit(107, "a") + &moment(150)));
-    let id = commit_id('a', 2);
-    before.made(&id, 140, &["a"]);
-    let made = commit(140, &id, &[]);
+    let (mut before, made) = work_elsewhere(140);
     before.add(1, Body::Commit(made.clone()));
-    before.add(
-        2,
-        Body::Session(event::Session {
-            cwd: path(OTHER),
-            ..session(150, ONE, Phase::Stop)
-        }),
-    );
+    before.add(2, elsewhere(Phase::Stop));
     let mut after = before.clone();
     after.round(Default::default());
     assert!(!after.has_event(1));
@@ -303,4 +290,111 @@ fn an_edit_seen_in_another_worktree_requires_a_link() {
 #[test]
 fn no_event_leaves_unfolded() {
     whatever_fails(assert_folded);
+}
+
+/// Only a look at the transcript in OTHER can reveal that the session edited the file in HERE.
+fn work_elsewhere(at: u64) -> (World, event::Commit) {
+    use crate::events::{commit, commit_id};
+    use crate::format::{edit, header, moment};
+    use crate::properties::OTHER;
+
+    let mut world = World::new(at + 60);
+    world.worktrees.push(OTHER.to_string());
+    world.write(ONE, &(header(ONE, None) + &edit(107, "a") + &moment(150)));
+    let id = commit_id('a', 2);
+    world.made(&id, at, &["a"]);
+    (world, commit(at, &id, &[]))
+}
+
+fn elsewhere(phase: Phase) -> Body {
+    Body::Session(event::Session {
+        cwd: path(crate::properties::OTHER),
+        ..crate::events::session(150, ONE, phase)
+    })
+}
+
+// REQ-PRIV-004, REQ-LINK-008, REQ-CAPTURE-008 (D104, D106). The pause can
+// begin before or during the round. Another round in the same turn can see
+// the commit for the first time after the pause kept the session's event.
+// model: Drain.NoEventIsLost, SessionEvidence.EveryCaseIsDecided
+#[test]
+fn a_commit_waits_for_work_in_another_worktree_while_paused() {
+    use crate::events::name;
+
+    for (meanwhile, later) in [(false, false), (true, false), (false, true)] {
+        let (mut world, made) = work_elsewhere(140);
+        world.add(2, elsewhere(Phase::Stop));
+        world.is_paused = !meanwhile;
+        world.is_paused_meanwhile = meanwhile;
+        let mut carried = Default::default();
+        if later {
+            carried = world.round(carried).carried;
+            world.is_paused = false;
+        }
+        world.add(1, Body::Commit(made));
+        let round = world.round(carried);
+        assert!(
+            world.has_event(1) && world.has_event(2),
+            "{meanwhile} {later}"
+        );
+        assert!(!round.more && !round.is_unread);
+        assert!(world.reads.is_empty() && world.links().is_empty());
+        assert_eq!(world.tries(&name(1)), 0);
+        assert!(world.tried.is_empty() || !world.tried().is_decided(&name(1)));
+        world.is_paused = false;
+        world.is_paused_meanwhile = false;
+        world.drain();
+        assert!(world.queue.is_empty());
+        assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
+    }
+}
+
+// REQ-PRIV-004, REQ-LINK-008. The shell leaves marker discovery unanswered
+// during a pause. Its eventual answer can nominate the same session in HERE.
+// model: Drain.NoEventIsLost (NamedPaused), SessionEvidence.EveryCaseIsDecided
+#[test]
+fn a_paused_search_in_another_worktree_can_supply_direct_evidence() {
+    use crate::events::{commit, commit_id, name};
+    use register_core::record::Evidence;
+
+    let (mut world, made) = work_elsewhere(140);
+    world.add(1, Body::Commit(made));
+    let there = commit_id('b', 1);
+    world.made(&there, 141, &[]);
+    world.add(
+        2,
+        Body::Commit(event::Commit {
+            worktree: path(crate::properties::OTHER),
+            ..commit(141, &there, &[ONE])
+        }),
+    );
+    world.is_paused = true;
+    world.search_fails = true;
+    world.drain();
+    assert!(world.has_event(1) && world.has_event(2));
+    assert!(world.reads.is_empty() && world.links().is_empty());
+    assert_eq!([1, 2].map(|n| world.tries(&name(n))), [0, 0]);
+    world.is_paused = false;
+    world.search_fails = false;
+    world.drain();
+    assert!(world.queue.is_empty());
+    let pair = world.ledger.pair(&commit_id('a', 2), &key(ONE));
+    assert_eq!(pair.links()[0].evidence(), [Evidence::Files(1)]);
+}
+
+// REQ-PRIV-004, REQ-LINK-008. An ordinary start asks for no capture. A
+// session whose last activity is over 30 days old cannot be nominated.
+#[test]
+fn a_pause_in_another_worktree_only_holds_possible_candidates() {
+    use crate::events::DAY;
+
+    for (phase, at) in [(Phase::Start, 140), (Phase::End, 151 + 30 * DAY)] {
+        let (mut world, made) = work_elsewhere(at);
+        world.add(1, Body::Commit(made));
+        world.add(2, elsewhere(phase));
+        world.is_paused = true;
+        world.drain();
+        assert!(!world.has_event(1) && world.has_event(2));
+        assert!(world.reads.is_empty() && world.links().is_empty());
+    }
 }

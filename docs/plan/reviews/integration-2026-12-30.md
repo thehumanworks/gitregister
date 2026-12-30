@@ -37,3 +37,25 @@ runs. The 48 scrub interruptions had been checked in isolation. The
 combined runs and scan results were still incomplete at review time.
 [Verification](../reports/verification-integration.md) distinguishes
 the command results from the missing release evidence.
+
+## Pause and work in another worktree
+
+In a reduced test of the reviewed code the paused round retained the
+stop in one worktree and settled the markerless commit in the other.
+The two new cases in [overlooked.rs](../../../crates/core/tests/drain/overlooked.rs)
+also failed with the previous library. They cover a queued stop and a
+marker search that has to wait for resume. A start without a capture
+and a session beyond the 30-day window did not hold the commit.
+
+The correction uses the existing kept-event outcome while the facts
+are unavailable. A pause supplies no link evidence. A later round
+in the same turn remembers the missing look. After resume, only
+the direct evidence in the transcript can supply the link.
+
+A related test for a repeated Antigravity start failed before the
+change. It concerned a known session that had expanded outside the
+repository, requiring a mixed snapshot. A pause between folding and
+reading let the start retire with the old scope. The
+[scope regression](../../../crates/core/tests/drain/round.rs) checks
+that the start waits and the snapshot becomes mixed after resume.
+A first start alone still requests no capture.

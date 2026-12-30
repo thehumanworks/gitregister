@@ -228,6 +228,7 @@ impl<'l> Matched<'l> {
             cases.filter_map(|case| Some((case.event.worktree.clone(), failed_for(case)?)));
         let unsearched: BTreeMap<AbsolutePath, Fault> = unsearched.collect();
         let asked = round.asked();
+        let awaiting = round.awaiting_work(&self.cases, |case| failed_for(case).is_some());
         self.cases.retain_mut(|case| {
             // The session that nobody could look for can have made each commit there.
             let there = unsearched.get(&case.event.worktree).copied();
@@ -244,8 +245,10 @@ impl<'l> Matched<'l> {
                 round.leave_without(case, kind);
                 return false;
             }
-            let Some(fate) = round.fate_undecided(case, is_awaited) else {
-                return true;
+            let fate = match round.fate_undecided(case, is_awaited) {
+                Some(fate) => fate,
+                None if awaiting.contains(&case.name) => Fate::Kept,
+                None => return true,
             };
             round.fates.insert(case.name, fate);
             false
