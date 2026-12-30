@@ -220,6 +220,31 @@ fn only_a_witness_starts_auto() {
     }
 }
 
+// REQ-SYNC-008, D110. A match counts only when the entire advertisement is valid.
+#[test]
+fn a_matching_ref_cannot_authorize_a_malformed_advertisement() {
+    use register_core::event::RemoteName;
+    use register_core::sync::transport::{advertises_update, proposed_updates};
+
+    let remote = RemoteName::new("origin").unwrap();
+    let proposal = format!("HEAD {HEAD} refs/heads/main {TAG}\n");
+    let updates = proposed_updates(&remote, b"url", proposal.as_bytes()).unwrap();
+    let digests = updates.as_slice().iter().cloned().collect();
+    let accepts = |listing: &str| advertises_update(&remote, "url", listing.as_bytes(), &digests);
+    let matching = format!("{HEAD}\trefs/heads/main\n");
+    let other = format!("{TAG}\trefs/heads/other\n");
+    assert!(accepts(&format!("{matching}{other}")));
+    for invalid in [
+        format!("{}\trefs/heads/other\n", "a".repeat(64)),
+        format!("{}\trefs/heads/other\n", "g".repeat(40)),
+        format!("{TAG}\trefs/heads/../bad\n"),
+        format!("{other}{other}"),
+    ] {
+        assert!(!accepts(&format!("{matching}{invalid}")), "{invalid:?}");
+        assert!(!accepts(&format!("{invalid}{matching}")), "{invalid:?}");
+    }
+}
+
 // REQ-SYNC-008, REQ-CAPTURE-008. A valid first line never authorizes an ambiguous stream.
 #[test]
 fn a_proposal_set_is_complete_or_absent() {
