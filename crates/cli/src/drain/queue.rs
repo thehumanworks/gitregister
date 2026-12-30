@@ -10,7 +10,7 @@ use register_core::drain::{
     Tried, batch, candidates, is_due, resting,
 };
 use register_core::event::{self, AbsolutePath, Body, Commit, EventName, Parsed, Rewrite};
-use register_core::ids::{SessionId, SessionKey, Time};
+use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::record::Rewrite as How;
 use register_host::{Host, HostError, Layout, MAX_DIR_ENTRIES};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -293,8 +293,22 @@ impl Queue {
             }
             return;
         }
-        let Some(content) = content.or_else(|| self.read(host, &name)) else {
-            return;
+        let content = match content {
+            Some(content) => content,
+            None => {
+                let Some(content) = self.read(host, &name) else {
+                    return;
+                };
+                // When an earlier look kept only a class, retire the event
+                // according to the bytes given to this round. A failed read
+                // must not erase a known prerequisite.
+                if matches!(content, Content::Bytes(_))
+                    && let Some(cached) = self.classes.get_mut(&name)
+                {
+                    *cached = class_of(&content);
+                }
+                content
+            }
         };
         let is_new = !self.given.contains(&name);
         kept.found.is_new |= is_new;
@@ -367,8 +381,9 @@ impl Queue {
         }
     }
 
-    /// The worktree for a failed removal, or for a rebase that has to wait for one.
-    fn worktree(&self, host: &mut impl Host, name: &str) -> Option<AbsolutePath> {
+    /// Recover the dependencies of a failed removal or a rebase that might have to wait for it.
+    fn retiring(&self, host: &mut impl Host, name: &str) -> Option<event::Event> {
+        EventName::parse(name)?;
         let read;
         let content = match self.files.get(name) {
             Some(content) => content,
@@ -383,11 +398,7 @@ impl Queue {
         let Parsed::Known(event) = event::parse(bytes).ok()? else {
             return None;
         };
-        match event.body() {
-            Body::Commit(commit) => Some(commit.worktree.clone()),
-            Body::Rewrite(rewrite) => Some(rewrite.worktree.clone()),
-            _ => None,
-        }
+        Some(event)
     }
 
     /// Whether an event is there, as far as the last look was told of it.
@@ -572,24 +583,17 @@ impl Queue {
                 })
             )
         });
-        let mut failed = BTreeSet::new();
-        let mut unknown = false;
+        let mut failed = FailedRemovals::default();
         for (is_rebase, files) in [(false, ordinary), (true, rebases)] {
             for (name, aside, class) in files {
                 // An earlier event we can no longer classify could itself be
                 // a rebase. Leave it, and any evidence it might depend on.
                 let Some(class) = class else {
-                    unknown = true;
+                    failed.unknown = true;
                     self.staying.insert(name);
                     continue;
                 };
-                if is_rebase
-                    && (unknown
-                        || (!failed.is_empty()
-                            && self
-                                .worktree(host, &name)
-                                .is_none_or(|tree| failed.contains(&tree))))
-                {
+                if is_rebase && failed.needs(|| self.retiring(host, &name)) {
                     self.staying.insert(name);
                     continue;
                 }
@@ -600,24 +604,74 @@ impl Queue {
                     host.remove_file(&path)
                 };
                 if result.is_err() {
-                    if matches!(
-                        class,
-                        Class::Commit
-                            | Class::Rewrite {
-                                how: How::Amend,
-                                ..
-                            }
-                    ) {
-                        if let Some(tree) = self.worktree(host, &name) {
-                            failed.insert(tree);
-                        } else {
-                            unknown = true;
-                        }
+                    if !failed.unknown
+                        && matches!(
+                            class,
+                            Class::Commit
+                                | Class::Rewrite {
+                                    how: How::Amend,
+                                    ..
+                                }
+                        )
+                    {
+                        failed.record(self.retiring(host, &name));
                     }
                     self.staying.insert(name);
                 }
             }
         }
+    }
+}
+
+/// D105 keeps the rebases of a failed prerequisite's worktree. D109 also
+/// keeps any rebase that proves an amended source real, across worktrees.
+#[derive(Default)]
+struct FailedRemovals {
+    worktrees: BTreeSet<AbsolutePath>,
+    amended: BTreeSet<CommitId>,
+    unknown: bool,
+}
+
+impl FailedRemovals {
+    fn record(&mut self, event: Option<event::Event>) {
+        match event.as_ref().map(event::Event::body) {
+            Some(Body::Commit(commit)) => {
+                self.worktrees.insert(commit.worktree.clone());
+            }
+            Some(Body::Rewrite(amend)) if amend.how == How::Amend => {
+                self.worktrees.insert(amend.worktree.clone());
+                for (old, new) in amend.pairs.as_slice() {
+                    if old == new || self.amended.contains(old) {
+                        continue;
+                    }
+                    // Earlier rounds can join this one. Beyond one batch of
+                    // distinct sources, conservatively leave the rebases.
+                    if self.amended.len() == MAX_PAIRS {
+                        self.unknown = true;
+                        return;
+                    }
+                    self.amended.insert(old.clone());
+                }
+            }
+            _ => self.unknown = true,
+        }
+    }
+
+    fn needs(&self, read: impl FnOnce() -> Option<event::Event>) -> bool {
+        if self.unknown || self.worktrees.is_empty() {
+            return self.unknown;
+        }
+        let event = read();
+        let Some(Body::Rewrite(rebase)) = event.as_ref().map(event::Event::body) else {
+            return true;
+        };
+        rebase.how != How::Rebase
+            || self.worktrees.contains(&rebase.worktree)
+            || rebase
+                .pairs
+                .as_slice()
+                .iter()
+                .any(|(old, _)| self.amended.contains(old))
     }
 }
 
@@ -665,7 +719,6 @@ mod tests {
     use register_core::drain::Standing;
     use register_core::drain::round::{LookedAt, Opening, Searched, Written, begin};
     use register_core::event::{Event, Pairs, Phase, Pushed, RemoteName, Session};
-    use register_core::ids::CommitId;
     use register_core::marker::Markers;
     use register_host::fake::FakeHost;
 
@@ -736,11 +789,20 @@ mod tests {
     fn rewrite(worktree: &str, how: How, at: u64, pairs: usize) -> Vec<u8> {
         let id = |digit: &str, number| CommitId::new(&format!("{digit}{number:039x}")).unwrap();
         let pairs = (0..pairs).map(|number| (id("a", number), id("b", number)));
+        rewrite_pairs(worktree, how, at, pairs.collect())
+    }
+
+    fn rewrite_pairs(
+        worktree: &str,
+        how: How,
+        at: u64,
+        pairs: Vec<(CommitId, CommitId)>,
+    ) -> Vec<u8> {
         let rewrite = Rewrite {
             at: Time::new(at).unwrap(),
             worktree: AbsolutePath::new(worktree).unwrap(),
             how,
-            pairs: Pairs::new(pairs.collect()).unwrap(),
+            pairs: Pairs::new(pairs).unwrap(),
         };
         Event::new(Body::Rewrite(rewrite))
             .unwrap()
@@ -770,7 +832,8 @@ mod tests {
     #[test]
     fn a_lost_worktree_protects_both_rebases_only_for_a_known_amend() {
         for damaged in [true, false] {
-            let other = rewrite("/other", How::Rebase, 3, 1);
+            let id = CommitId::new(&"c".repeat(40)).unwrap();
+            let other = rewrite_pairs("/other", How::Rebase, 3, vec![(id.clone(), id)]);
             let rebase = rewrite("/w", How::Rebase, 1, 1);
             let second = if damaged {
                 vec![0]
@@ -791,25 +854,49 @@ mod tests {
         }
     }
 
-    // REQ-LINEAGE-001, REQ-CAPTURE-009 (D105). Even when its name comes first,
-    // the rebase file must not vanish before the amend moves to failed/.
+    // REQ-LINEAGE-001, REQ-CAPTURE-009 (D105, D109). Keep a rebase in the
+    // same worktree or one that names the amended source in another tree.
     // model: RealSource.AmendHasWitness, RealSource.EveryAmendDecided
     #[test]
     fn a_failed_amend_move_keeps_its_rebase_in_the_queue() {
-        let rebase = rewrite("/w", How::Rebase, 1, 1);
-        let amend = rewrite("/w", How::Amend, 2, 1);
-        let other = rewrite("/other", How::Rebase, 3, 1);
-        let mut host = host([(1, rebase.clone()), (2, amend.clone()), (3, other)]);
+        let id = |digit: &str| CommitId::new(&digit.repeat(40)).unwrap();
+        let amend = rewrite_pairs("/w", How::Amend, 2, vec![(id("a"), id("b"))]);
+        let other = rewrite_pairs("/other", How::Rebase, 3, vec![(id("c"), id("c"))]);
+        for (tree, pairs) in [
+            ("/w", vec![(id("d"), id("e"))]),
+            ("/other", vec![(id("a"), id("a"))]),
+            ("/other", vec![(id("d"), id("e")), (id("a"), id("f"))]),
+        ] {
+            let rebase = rewrite_pairs(tree, How::Rebase, 1, pairs);
+            for earlier in [false, true] {
+                check_failed_move(&rebase, &amend, &other, earlier);
+            }
+        }
+    }
+
+    fn check_failed_move(rebase: &[u8], amend: &[u8], other: &[u8], earlier: bool) {
+        let mut host = host([
+            (1, rebase.to_vec()),
+            (2, amend.to_vec()),
+            (3, other.to_vec()),
+        ]);
         let mut queue = Queue::at("/e".to_string(), PIECE);
+        // A cached class cannot override the actual event given to core.
+        queue.classes.insert(name(1), Class::Commit);
         assert!(look(&mut queue, &mut host));
+        if earlier {
+            // Previous round, one file beyond the class cache.
+            queue.files.clear();
+            queue.classes.remove(&name(1));
+        }
         let aside = |n| format!("/e/{FAILED}/{}", name(n));
         let live = |n| format!("/e/{}", name(n));
         assert!(host.create_directory(&aside(2)).unwrap());
         let mut ended = moving_a_chain_aside();
         queue.finish(&mut host, &ended);
         assert!(host.file(&live(3)).is_none());
-        assert_eq!(host.file(&live(2)), Some(amend.as_slice()));
-        assert_eq!(host.file(&live(1)), Some(rebase.as_slice()));
+        assert_eq!(host.file(&live(2)), Some(amend));
+        assert_eq!(host.file(&live(1)), Some(rebase));
         assert!(host.file(&aside(1)).is_none());
 
         host.remove_dir(&aside(2)).unwrap();
@@ -818,8 +905,8 @@ mod tests {
         ended.settled.clear();
         queue.finish(&mut host, &ended);
         assert!(host.file(&live(1)).is_none() && host.file(&live(2)).is_none());
-        assert_eq!(host.file(&aside(1)), Some(rebase.as_slice()));
-        assert_eq!(host.file(&aside(2)), Some(amend.as_slice()));
+        assert_eq!(host.file(&aside(1)), Some(rebase));
+        assert_eq!(host.file(&aside(2)), Some(amend));
     }
 
     // REQ-LINEAGE-001, REQ-CAPTURE-009: as many rewrites as a round takes, counted by their pairs, and one more.
