@@ -85,6 +85,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   Six library targets passed 177 tests and eight core targets passed 128.
   All 303 fixed drain cases passed with the D106 fixtures at `fc3df08`.
   The 17 generated drain tests are separate.
+- [ ] [Additional core targets](reports/verification-integration.md#core-selection-on-a-long-chain).
+  At `c596b24` 305 of 306 cases passed. The remaining case got the
+  expected selections for 20,000 sessions and missed the 60 s time bound.
 - [x] [Cross-worktree evidence](reports/verification-integration.md#an-edit-in-another-worktree).
   Both new fixed cases passed at `fc3df08`. The test harness now accounts
   for the edit disclosed by the other event at seed 1. All four affected
@@ -115,6 +118,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   file. Three negative controls caught the old or altered settings.
   Both Gits also found the [unsigned ancestor](reports/M7-5-history.md#an-unsigned-ancestor-behind-a-local-graft)
   hidden from the plain Git control. The two altered controls failed.
+  At `bab3bd2` all [109 transport tests](reports/M7-5-history.md#complete-transport-rerun)
+  passed under Cargo, including all four earlier failures.
 - [x] [Oversized ledger](reports/verification-integration.md#an-oversized-ledger-in-text-and-json).
   The focused driver for `949a734` checked both output formats,
   the 512 MiB limit and the readable narrow range. Four controls
@@ -134,8 +139,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   At `56156f1`, all 207 tests passed, including the twelve earlier failures.
 - [x] [Git collection and CLI repair](reports/verification-integration.md#what-git-removes-during-collection).
   Both Gits discarded a loose duplicate during non-pruning collection
-  and an unfinished pack during immediate pruning. The repair cases
-  passed in a focused harness. Four negative controls failed as expected.
+  and an unfinished pack during immediate pruning. Two repair cases
+  and the late purge case passed in focused harnesses. The latter
+  checked that the remote finished while the local removal stayed
+  open through the ledger update. Four repair controls and the
+  unprotected file on both Gits all failed as expected.
   A combined Cargo run with the late purge fixture is pending.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
