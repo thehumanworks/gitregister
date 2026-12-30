@@ -63,6 +63,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   `d7aa756`, `873a09b` and `9c14e9c`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
   passed on `6ee3c98` and `8ae5e4f`.
+- [x] `cargo check --workspace --all-targets --locked --offline --keep-going`
+  passed in a separate checkout at `9c14e9c`. Cargo 1.99.0 checked all
+  targets without optimisation in 89 min 14 s.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
   passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
   clone in the single-remote signature assertion. Using a borrowed slice
@@ -265,7 +268,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   configuration cases after both commands finished linking.
   [Missing evidence](reviews/integration-2026-12-30.md#unavailable-stored-evidence)
   withheld a marker link on both Git versions. Restoring the source
-  allowed the waiting capture to finish.
+  allowed the waiting capture to finish. The seven drain and seven scan
+  exclusion tests passed in one Cargo invocation at `bd99338`.
 - [x] [Pause and work in another worktree](reviews/integration-2026-12-30.md#pause-and-work-in-another-worktree).
   The four new cases and two drain properties passed together under
   Cargo at `d7aa756`. The remaining 319 cases passed in a second run,
@@ -286,6 +290,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   All 23 have a result without errors. Thirteen came from the Nix
   check, nine from separate diagnostics with longer limits and one
   from the [push model](reports/MODEL-push-witness.md).
+- [ ] [Eight changed full configurations](reports/verification-integration.md#changed-full-configurations).
+  Both lockless on-demand checks passed. The three scan and three drain
+  checks reached the one-hour limit on this run.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small

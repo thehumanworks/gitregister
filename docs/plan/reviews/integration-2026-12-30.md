@@ -126,6 +126,12 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
 The first command built the executable used for the synthetic
 replays. The second selects the corresponding in-tree regressions.
 
+At `bd99338` all seven scan and seven drain exclusion tests passed
+together under Cargo. The same invocation included two push-hook
+checks. The 16 cases took 721.14 s with one test thread and
+optimisation off. These include the withheld marker, damaged
+evidence, unresolved stop and first-pass workspace overflow cases.
+
 ## A push with an older record waiting
 
 The two new real Git cases both failed on the dev binary from
