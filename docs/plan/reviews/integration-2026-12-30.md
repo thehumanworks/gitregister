@@ -1,0 +1,39 @@
+# Integration review, 30 December 2026
+
+**Decision at review time: blocked.** This was the second and final
+independent pass. A fresh GPT-6.3 Astra reviewer with high reasoning
+and no implementation role inspected `c90b674..5b75be1`. That tree
+(`09975dac7f21bbbcf8589b89a6458edc91f36792`) was also the head of
+[draft #1](https://github.com/thehumanworks/gitregister/pull/1)
+at `7d957d7`. The reviewer read code, tests and results, ran no
+checks and changed no files. The review sampled the 562-file diff.
+
+GATE-BLOCKED: Four findings at this revision. The complete milestone
+gates still lack a passing result. The two-pass limit is exhausted.
+Any later corrections are the implementation team's responsibility.
+They have no separate review verdict.
+
+## Findings
+
+| Priority | Contract | Failure the reviewer identified | Required check |
+|---|---|---|---|
+| High | REQ-SYNC-008, §5.5 | An already published commit can have records awaiting sync. A dry run or rejected push of another commit can publish them when the worker sees Git exit. | First push the linked commit with `--no-verify`. Refuse the next code update or dry-run it. No register ref may move. Then allow the push and verify publication. |
+| High | REQ-PRIV-004, §5.3 | When the original and the stored transcript are unavailable, cached facts can omit an unfinished write to an excluded path. A marker can still give the session a new link. | Keep the ledger and facts. Lose or damage the local ref. Check the drain and the preview and execution of a scan, including a read error. |
+| Major | REQ-LINK-008, REQ-PRIV-004, §5.2 | A pause can let a markerless commit retire before a queued stop in a different worktree reveals the edit. | Pause before the first round. Check that the round reads no transcript, then resume and recover the link. |
+| Major | REQ-LINEAGE-001, D109 | A failed move of an amend can leave it live while the rebase proving its source moves to `failed/` in a different worktree. | Block the amend's move. Preserve the rebase with the same source and let a different source retire. |
+
+## Earlier corrections and evidence
+
+The reviewer found the specific [first-pass](integration-2026-12-29.md)
+overflow and pause regressions addressed. The revised
+[scrub test](../reports/verification-integration.md#the-last-reply-of-a-scrub)
+distinguishes a completed scrub from a later clean fetch and retains
+the loss and old-byte checks. The review identified no material weakening
+in the sampled recovery, clock, stall, packing, hook or mutation tests.
+
+The reviewer checked the two drain results (2 and 319 passes) and the
+two demonstration logs for `949a734`. The demonstrations were earlier
+runs. The 48 scrub interruptions had been checked in isolation. The
+combined runs and scan results were still incomplete at review time.
+[Verification](../reports/verification-integration.md) distinguishes
+the command results from the missing release evidence.

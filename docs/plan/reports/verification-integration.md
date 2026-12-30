@@ -300,6 +300,24 @@ cargo test --offline --locked -p register-core --test drain -- --skip "$x" --ski
 The first command passed both tests at `c596b24` with Cargo's
 standard optimised test profile. The full 3,000 inputs, including
 seed 1114, and the fixed regression took 320.09 s in total.
+The second command passed all 319 other tests in 11,443.64 s. Neither
+group ignored a test. Together they cover the 321 cases at this
+revision, before the [second review](../reviews/integration-2026-12-30.md).
+
+A further eight targets at the same commit passed all 133 cases.
+The ledger targets accounted for 32, links for 60, markers for four,
+record links and properties for 16, and the session tree for 21.
+The previous and following runs both used one build job and disabled
+incremental compilation.
+
+```sh
+export GITREGISTER_TESTS=whole RUST_TEST_THREADS=1
+export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0
+cargo test --locked --offline -p register-core --no-fail-fast \
+  --test ledger --test ledger_properties --test marker --test link \
+  --test record_links --test record_properties \
+  --test session_tree --test session_tree_properties
+```
 
 ### A squash interrupted during retirement
 
