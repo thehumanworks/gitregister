@@ -36,6 +36,12 @@ maps the properties to executable tests. All seven transport cases
 passed in an isolated Rust harness. Substituting an unrelated endpoint
 in a scratch copy failed two cases, including the admission property.
 
+Under Cargo, the four core targets below passed at `8ab2b8d`.
+There were 16 event tests, four event properties, four vector tests
+and 45 installation tests. At `873a09b` the seven transport listing
+tests passed, including the bounded proposal set and the requirement
+for a witness. These runs used the unoptimised test profile.
+
 At `949a734`, on both Gits a bare remote refused the second code
 push exactly once. The push exited 1 and the earlier commit stayed
 on `main`, yet a ledger and a session appeared. The

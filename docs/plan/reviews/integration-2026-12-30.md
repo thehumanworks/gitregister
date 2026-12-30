@@ -60,6 +60,10 @@ reading let the start retire with the old scope. The
 that the start waits and the snapshot becomes mixed after resume.
 A first start alone still requests no capture.
 
+All four cases passed in isolation with the corrected core at
+`170f466`. These tests used the earlier failing fixtures, including
+the control for events that must not hold a commit.
+
 ## Unavailable stored evidence
 
 On the Linux binary at `949a734`, a synthetic Claude session attempted
@@ -77,6 +81,26 @@ for the retry counter and log. Treating it as a proven exclusion
 would have retired a pending capture. The [drain cases](../../../crates/cli/tests/cli/drain/excluded_since.rs)
 and [scan cases](../../../crates/cli/tests/cli/scan/excluded.rs)
 cover the missing evidence and controls where a link remains valid.
+
+The four command-line replays passed at `d7aa756` on Git 2.34.8
+and 2.56.1. A missing ref and a damaged tree produced no link.
+For the two excluded scan cases, both preview and scan still
+examined two commits and added zero links. A pending stop and
+its commit stayed queued. Restoring the source with a new line
+allowed the next drain to capture it and link the commit. A marker
+with no exclusion rule still worked even with a missing ref.
+An unrelated exclusion also allowed the link when the stored
+transcript was available to check.
+
+```sh
+cargo build --locked --offline -p gitregister --bin gitregister
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --locked --offline -p gitregister --test cli -- \
+  scan::excluded:: drain::excluded_since::
+```
+
+The first command built the executable used for the synthetic
+replays. The second selects the corresponding in-tree regressions.
 
 ## A push with an older record waiting
 

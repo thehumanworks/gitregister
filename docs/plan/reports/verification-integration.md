@@ -448,6 +448,49 @@ cargo test --locked --offline -p gitregister --test cli -- --exact \
   sync::meanwhile::links::when_the_tombstone_has_just_arrived_the_ref_is_still_there
 ```
 
+At `949a734`, two further Cargo runs with the unoptimised test
+profile, incremental compilation and a single test thread passed
+10 cases in 623.25 s and 20 in 1,290.23 s. The first included the
+stalled fetch and oversized ledger cases below, five packing checks,
+the round with room for all events, squash ordering under a clock
+change and purging a waiting observation. The second repeated
+the [first review selection](../reviews/integration-2026-12-29.md#combined-cargo-run).
+These overlap with earlier runs. On the same build, `cargo test
+--locked --offline -p gitregister --lib --bins` passed all 122 library
+tests in 1,433.37 s. The three binary test targets had no cases.
+
+### A capture note during an interrupted scan
+
+At `92e03ee` the interrupted scan check failed at operation 171 in
+the scan group and again in isolation (1,852.50 s). Seed 2, size 3
+left two commits waiting. The test used the presence of an older
+capture note to infer that the newest transcript had been announced.
+
+In a synthetic replay, the first drain had advanced the two session
+refs. Both capture notes still named the earlier snapshots. Their
+ledger lengths and digests matched the prefixes without the commits.
+Four events remained queued. A drain from that state found both
+tool calls, linked the commits and advanced the capture notes. A
+further scan left the links unchanged.
+
+[Scan.tla](../../../verification/models/drain/Scan.tla) distinguishes
+`CapturedMeansTold` during a scan from `NoNewsIsHidden` after a drain.
+At `bd99338` the [test world](../../../crates/cli/tests/cli/scan/world.rs)
+resolves the exact captured snapshot against the ledger and the bytes
+in the store. This fixture only appends bytes. Missing evidence fails
+the test. After the drain it still checks the whole stored transcript.
+The [control](../../../crates/cli/tests/cli/scan/steps.rs) removes an
+announcement and checks that the two assertions detect it according
+to the snapshot each covers. The product and model are unchanged.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --offline --locked -p gitregister --test cli -- --exact \
+  scan::steps::only_the_snapshot_named_by_captured_has_been_announced \
+  scan::steps::a_scan_that_ends_anywhere_hides_no_news \
+  scan::steps::what_a_scan_captures_is_told_to_the_commits_that_wait
+```
+
 ### The last reply of a scrub
 
 The selection at `92e03ee` passed 17 of the 18 scrub tests.
@@ -1304,7 +1347,8 @@ over all four crates is still due.
 
 ## Protocol checks (REQ-VER-007)
 
-The [catalogue](../../../verification/models.txt) contains 48 fast and
+Before the [additional push model](#the-additional-push-model), the
+[catalogue](../../../verification/models.txt) contained 48 fast and
 33 additional full configurations across 19 models. A consistency
 check accounted for every configuration, found each named property
 in the configuration and found no disabled deadlock check. The
@@ -1448,3 +1492,7 @@ faults in separate copies. Counting each configuration separately,
 the 23 fast results cover 2,565,977 states, including all 17 new or
 edited configurations of the changed modules. Nine runs used longer
 diagnostic limits. The gate with its original limits remains open.
+
+The current catalogue has 20 models, 49 fast configurations and 33
+additional full configurations. The two sets require at least 6,715,072
+and 74,350,300 distinct states respectively.
