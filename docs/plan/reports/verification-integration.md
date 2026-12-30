@@ -4,7 +4,7 @@ This record accompanies the [completion checklist](../COMPLETION.md).
 The reference is [the verification layer](../../spec/PRODUCT.md)
 and the exit conditions in the [roadmap](../ROADMAP.md).
 
-GATE-BLOCKED: Both gate runs timed out on small protocol models.
+GATE-BLOCKED: The full, Nix and fast gates timed out on small protocol models.
 Kani verified 10 of 82 required harnesses. The checks below give
 the scope and revision of each result.
 
@@ -121,6 +121,27 @@ second session. The private blob was absent on the bare remote.
 The viewer checked its key. The read-only local stand-in accepted a
 preview of one comment. Purge removed the shared ref, the peer's
 next fetch failed and all three Git stores passed `fsck`.
+
+### Repeat on the corrected draft
+
+The same commands at `45bdfe03b896a68ed3fd1aaf11ca4741175760db`
+used the GitHub tree `01142d757f2ffb92a87507c11e23ac9edd5e8c92`.
+It matched the source at `9d6fdd2`, including the four corrections
+from the review, the concurrent-reader change and the scan test.
+The offline workspace build finished in 65 min 12 s. The binaries
+reported the draft commit. The SHA-256 of `gitregister` was
+`58dbd25b7365ae841dbb503715dbcd300a588296c1f361f19fca305ee79f5fad`.
+
+| Git | Elapsed | Tool commit | Amended commit |
+|---|---:|---|---|
+| 2.56.1 | 150.828 s | `2e63fe2cb2` | `5627824593` |
+| 2.34.8 | 145.062 s | `95f6f6a4fd` | `ebf401972f` |
+
+Each run used new synthetic commits and its own bare Git remote.
+Both repeated the attribution, private refusal, consent for a
+different session, 14,998-byte comparison, policy checks, loopback
+viewer, local comment preview, purge and three integrity checks.
+Neither contacted a forge or posted a comment.
 
 ## Installed release binaries
 
@@ -859,7 +880,10 @@ gone while the outstanding local removal was still recorded.
 The Cargo run at `72d42f7` reproduced the missing file at
 `settling.rs` line 105. The preceding assertions on exit 2 and an
 open local removal passed. Both repair tests passed in this run.
-The three tests together took 105.45 s.
+The three tests together took 105.45 s. A further 16 repair cases
+passed in 636.87 s. The host transport test for rejecting an
+incomplete signed history also passed in 17.41 s. These results
+leave the earlier purge failure in the record.
 
 At `a4ccbbc` the test denies removal of that one file until the retry.
 It requires the diagnostic to name the file, the remote list to be
@@ -1570,3 +1594,20 @@ diagnostic limits. The gate with its original limits remains open.
 The current catalogue has 20 models, 49 fast configurations and 33
 additional full configurations. The two sets require at least 6,715,072
 and 74,350,300 distinct states respectively.
+
+### Repeat with all 49 fast configurations
+
+At `873a09b` the small-model step of `scripts/gate fast` failed.
+It reported 19 successful configurations and 30 timeouts at the
+original 180-second limit. Six results came from the runner's cache
+(97,440 states). The 13 fresh successes accounted for 127,937 distinct
+states. These included `PushWitness.cfg` with 7,134 states in 44 s.
+There was no counterexample in the step's report. A timeout gives
+no result for that configuration.
+
+```sh
+unset TLA_FAST_TIMEOUT TLA_TIMEOUT GATE_ALLOW_SKIP GITREGISTER_TESTS
+GATE_TAIL=150 RUST_TEST_THREADS=1 CARGO_BUILD_JOBS=1 \
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 \
+  _JAVA_OPTIONS=-Xmx1280m scripts/gate fast
+```
