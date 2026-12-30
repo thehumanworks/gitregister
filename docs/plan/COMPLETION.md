@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-all 198 original commits through `8ae5e4f` were pushed to the separate
+the first 205 original commits through `9c14e9c` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`8ae5e4f` had the same tree as draft head `2f1f293`. The pull request
+`9c14e9c` had the same tree as draft head `de89878`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -59,7 +59,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `5205e35`.
+  format checks and `nixfmt --check flake.nix` passed on `5205e35`,
+  `d7aa756`, `873a09b` and `9c14e9c`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
   passed on `6ee3c98` and `8ae5e4f`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
@@ -71,6 +72,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   With the late purge test at `a4ccbbc` it passed in 6 min 38 s.
   At `25d63af` it passed with the scrub and push tests in 12 min 59 s.
   The updated hook diagnostic at `5205e35` passed in 10.25 s.
+  At `d7aa756` the check passed in 49 min 32 s. The workspace with
+  all four product fixes and the concurrent-reader change passed
+  at `873a09b` in 116 min 42 s. At `9c14e9c` the incremental run
+  with the revised scan assertion passed in 4 min 10 s.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -252,9 +257,13 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Direct rejection and hook upgrades](reports/M4-5c-push-outcome.md#evidence).
   After a rejection, the remote had two register refs at `949a734`
   and zero at `cfd2aaf`. The next accepted push published both
-  refs. All six local upgrade cases passed. [Missing evidence](reviews/integration-2026-12-30.md#unavailable-stored-evidence)
+  refs. All six local upgrade cases and all 54 tests in the `hooks`
+  and `reach` targets passed. [Missing evidence](reviews/integration-2026-12-30.md#unavailable-stored-evidence)
   withheld a marker link on both Git versions. Restoring the source
   allowed the waiting capture to finish.
+- [x] [Pause and work in another worktree](reviews/integration-2026-12-30.md#pause-and-work-in-another-worktree).
+  The four new cases and two drain properties passed together under
+  Cargo at `d7aa756`.
 - [ ] Repeat the affected checks on the combined changes. No further
   independent pass is available. M7-5 item 121
   also has a correction at `97e727d` for a false cleanup warning. See
