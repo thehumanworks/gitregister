@@ -79,9 +79,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   optimisation level zero. Both executable digests are in the
   [integration report](reports/verification-integration.md).
 - [x] [Drain and library tests](reports/verification-integration.md#drain-and-library-tests).
-  Six library targets passed 177 tests. All 301 fixed drain cases
-  passed with the D106 fixture at `c1e2d16`. The 17 generated drain
-  tests are separate.
+  Six library targets passed 177 tests and eight core targets passed 128.
+  All 301 fixed drain cases passed with the D106 fixture at `c1e2d16`.
+  The 17 generated drain tests are separate.
 - [x] [Cross-worktree evidence](reports/verification-integration.md#an-edit-in-another-worktree).
   Both new fixed cases passed at `fc3df08`. The test harness now accounts
   for the edit disclosed by the other event at seed 1. All 3,000 inputs
@@ -91,7 +91,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
   and 200 pairs of pauses. All [100,000 simulated schedules](reports/M3-22-drains-without-locks.md#extended-schedule-trial)
   passed, with seeds 0 through 99,999.
-- [ ] Integrated suites and offline installation.
+- [ ] Integrated suites and offline installation. The first complete
+  [end-to-end package](reports/verification-integration.md#end-to-end-suite)
+  at `6c7da97` passed 702 of 710 integration tests and one documentation
+  test. Two fixtures were corrected later. Six cases timed out.
 - [x] [Small fixtures](reports/verification-integration.md#performance-fixture-on-linux).
   All three built. The hooks and ledger commands finished.
   The drain sequence timed out. The earlier release executable, load

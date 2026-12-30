@@ -49,6 +49,15 @@ note includes a note that has never been written. The time is the
 elapsed time of Git's `gc` in seconds. The last column counts log
 lines since the trial began.
 
+The first trial of the driver used `7b852c5` and the earlier installed
+release binary from `2d1ddc2` on Git 2.56.1. In the damaged store, turns
+4 and 8 reached weights of 122,668 and 247,604 KiB. Each attempted
+one `gc`, with exit 128 and a single new log line. No other turn tried
+to pack. All ten session updates arrived. The final store used 309,884
+KiB and the note still said 247,604 KiB. The driver writes compact JSON
+so that capture's whitespace removal cannot bring a 30 MiB input below
+the intended size.
+
 ## Not done / known gaps
 
 Integrated tests and the two growing-session trials with each Git are pending.
