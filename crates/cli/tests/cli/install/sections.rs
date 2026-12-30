@@ -230,3 +230,27 @@ fn a_section_that_is_put_right_keeps_its_place() {
     assert_eq!(lines(&world.ok(&init), "updated").len(), 1);
     assert_eq!(read(&config), whole);
 }
+
+// REQ-INST-001, REQ-INST-004, REQ-SYNC-008. Existing config hooks used to discard push input.
+#[test]
+fn init_replaces_an_older_pre_push_command_once() {
+    let world = World::new();
+    let args = ["init", "--hooks", "config", "--no-agents"];
+    world.ok(&args);
+    let key = "hook.gitregister-pre-push.command";
+    let command = |key| {
+        crate::git(world.code(), &["config", "--get", key])
+            .trim_end()
+            .to_string()
+    };
+    let current = command(key);
+    let previous = command("hook.gitregister-post-commit.command")
+        .replace("hook post-commit ", "hook pre-push ");
+    assert_ne!(current, previous);
+    world.git(&["config", key, &previous]);
+    world.ok(&args);
+    assert_eq!(command(key), current);
+    assert_eq!(lines(&world.ok(&args), "in place").len(), 4);
+    world.ok(&["uninstall"]);
+    assert!(!read(&world.dir.at("code/.git/config")).contains("gitregister-pre-push"));
+}
