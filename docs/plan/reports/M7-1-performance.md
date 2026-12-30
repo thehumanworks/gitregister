@@ -1,5 +1,11 @@
 # M7-1-performance, first pass (2026-12-28)
 
+The [30 December trials](verification-integration.md#full-size-hook-and-ledger-trials)
+cover the expanded hook and ledger commands on the full SHA-1 fixture.
+They include the [reporting correction](verification-integration.md#how-the-report-describes-a-short-run)
+for short samples and separately built binaries. The first pass below
+describes an older checkout.
+
 `tests/perf` builds the fixture and measures; `docs/perf/REPORT.md` has the numbers of the last run of each command. `sha1` was run more than once: the first runs, at a load of 9 to 13, missed the bound of most hooks and once that of `link` (112 ms), and were replaced when the load fell. **The run is not quiet** (the load average was between 3 and 12, on 4 cores that other checks shared). It is on Linux, on the cloud container. The run on a quiet machine is still owed.
 
 ## Commands

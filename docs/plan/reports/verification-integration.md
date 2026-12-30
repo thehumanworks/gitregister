@@ -808,6 +808,83 @@ The [earlier report](../../perf/REPORT.md) uses the reference size.
 REQ-NFR-004 and REQ-NFR-005 still need the complete workload and
 repeated measurements on an idle machine.
 
+### Full-size hook and ledger trials
+
+On 30 December, `perf hooks` and `perf ledger` ran on copies of
+the [100,000-link SHA-1 fixture](M7-8-sync-ledger.md#completed-sha-1-fixture).
+The measured program was the [installed release](#installed-release-binaries)
+at `b26d14d` on Linux x86-64 with Git 2.56.1. The `perf` executable
+had SHA-256 `99551ce373f64124c5f732b822531479fc56905e0e1c30cb6a632b00b071bf00`.
+These runs used the short options below. Both reports said
+**quiet: no**. A quiet machine would have load at most two.
+
+```sh
+# Set fixture to the parent of the completed sha1 directory.
+# Set program to the path of the installed gitregister executable.
+target/release/perf hooks "$fixture" --format sha1 --program "$program" \
+  --runs 3 --warm-ups 1 --seconds 1
+target/release/perf ledger "$fixture" --format sha1 --program "$program" \
+  --runs 1 --warm-ups 1 --seconds 1
+target/release/perf report "$fixture"
+```
+
+The hooks run began at load 12.85 and ended at 17.12. With three
+timed samples per row the 95th percentile is the maximum. Each of
+the nine hook measurements missed the 20 ms bound. For comparison,
+plain `git rev-parse HEAD` had a median of 68.6 ms and a maximum of
+172 ms. Startup alone matters under this load.
+
+| Hook and input | Median (ms) | Maximum (ms) | Git processes |
+|---|---:|---:|---:|
+| Post-commit, person | 126 | 177 | 1 |
+| Post-commit, agent | 271 | 280 | 1 |
+| Post-rewrite, one pair | 566 | 638 | 1 |
+| Post-rewrite, one pair with an agent | 345 | 428 | 1 |
+| Post-rewrite, 1,000 pairs | 233 | 567 | 1 |
+| Pre-push | 212 | 231 | 2 |
+| Pre-push with an agent | 145 | 203 | 2 |
+| Prepare-commit-msg, person | 97.8 | 97.9 | 0 |
+| Prepare-commit-msg, agent with trailer | 196 | 317 | 2 |
+
+The ledger run began at load 21.79 and ended at 13.10. It took
+91 min 30.67 s. Each time below is one sample. The Git process
+counts come from separate invocations. All five measurements with
+bounds missed them. These results cannot establish idle performance.
+
+| Operation | Elapsed (ms) | Bound (ms) | Git processes |
+|---|---:|---:|---:|
+| Show one commit | 1,214 | 100 | 8 |
+| Show one commit with a local transcript | 1,589 | 100 | 8 |
+| Record one link | 1,620 | 100 | 10 |
+| Verify 100 new ledger commits | 2,485 | 1,000 | 10 |
+| Verify the entire ledger | 197,186 | 60,000 | 9 |
+| Sync one new link to disk | 288,671 | — | 40 |
+| Stats | 171,768 | — | 60 |
+| Export ten commits as Agent Trace | 36,627 | — | 15 |
+| Check ten linked commits | 837 | — | 11 |
+| Preview scanning one 1 MiB session | 58,786 | — | 13 |
+| Purge one local session with a remote | 136,381 | — | 22 |
+| Explain a line with a linked parent and 99 children | 85,816 | — | 215 |
+
+### How the report describes a short run
+
+The old explanation promised at least three samples even for
+`--runs 1`. It also called the checkout of the performance program
+“source”. That checkout was at `42ed008` during the ledger run and
+`bab3bd2` during the hooks run. Both measured the same release binary.
+
+At `da16a5f` the [renderer](../../../tests/perf/src/report.rs)
+explains that the three-run minimum governs the time limit, while
+the explicit count can stop sampling earlier. The machine table
+distinguishes the measured program's version from the checkout
+at measurement time. The saved input format is unchanged.
+
+The old renderer reproduced the two original reports byte for byte.
+After the change, comparing both reports without the explanation and
+with the two labels normalised gave identical results, including all
+21 ledger rows and 16 hook rows. Controls caught the incorrect
+sampling floor and the ambiguous label. No timing or threshold changed.
+
 ## Kernel proofs (REQ-VER-003)
 
 The full `scripts/qa/kani.sh` run exited 1. Kani 0.69.0 and CBMC

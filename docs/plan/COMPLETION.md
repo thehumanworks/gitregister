@@ -59,11 +59,12 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `0b80f46`.
+  format checks and `nixfmt --check flake.nix` passed on `e024437`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
-  passed at `0b80f46` in 135 min 58 s. This includes the cross-worktree
-  correction, process cleanup, interrupted store operations, durable
-  purge and stalled fetch checks.
+  passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
+  clone in the single-remote signature assertion. Using a borrowed slice
+  at `e024437` kept the same expected value. The incremental workspace
+  check passed in 59.32 s.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -160,6 +161,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   On identical inputs the two builds published the same tree. The release
   read the local ledger once and the preview twice. Both full checks
   passed for 100,201 records, 521 ledger commits and 200 transcripts.
+- [x] [Full-size performance observations](reports/verification-integration.md#full-size-hook-and-ledger-trials).
+  The 16 hook and 21 ledger measurements finished. The nine hook
+  and five ledger measurements with bounds all missed them under load.
+  The report now identifies the actual sample count and the checkout
+  used to collect facts separately from the measured program's version.
 - [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97` and `949a734`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
