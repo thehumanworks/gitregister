@@ -76,7 +76,7 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [D109 mutation replay](reports/M3-25-real-source.md#d109-mutation-replay).
   All 49 baseline tests passed. Two new tests caught the four previous
   survivors. The fifth mutation was a control and was caught again.
-- [x] Offline workspace build at `6c7da97` with the dev profile at
+- [x] Offline workspace builds at `6c7da97` and `949a734` with the dev profile at
   optimisation level zero. Both executable digests are in the
   [integration report](reports/verification-integration.md).
 - [x] [Drain and library tests](reports/verification-integration.md#drain-and-library-tests).
@@ -90,8 +90,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   expected.
 - [x] [Unwritten marker across worktrees](reports/verification-integration.md#a-marker-kept-for-an-unwritten-state).
   The previous library failed seed 1114 and the reduced case. Both
-  passed with 13 controls at `c596b24`. The complete generated test
-  is part of the separate integrated run.
+  passed with 13 controls at `c596b24`. The complete 3,000-input
+  property and the fixed regression also passed together under Cargo.
 - [x] [Squash recovery](reports/verification-integration.md#a-squash-interrupted-during-retirement)
   and [growing transcripts](reports/verification-integration.md#packing-and-command-counts).
   All seven failures reproduced in the earlier CLI suite. The corrected
@@ -160,12 +160,12 @@ targets GitHub `main`. No GitLab branch was pushed.
   On identical inputs the two builds published the same tree. The release
   read the local ledger once and the preview twice. Both full checks
   passed for 100,201 records, 521 ledger commits and 200 transcripts.
-- [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97`
+- [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97` and `949a734`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
   preview, purge and all three `git fsck` checks passed. The [trial
-  record](reports/verification-integration.md) gives the revision, binary
-  digest and commands.
+  record](reports/verification-integration.md) gives the revisions, binary
+  digests and commands.
 - [x] [Reader cleanup](reviews/integration-2026-12-29.md) passed the
   original two-clone test on both Gits. Seven scrub tests, three ledger
   tests and two lockless drain tests passed in the focused CLI run.
