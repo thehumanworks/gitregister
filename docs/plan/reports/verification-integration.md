@@ -222,6 +222,35 @@ retry that still failed intermittently and two focused regressions at
 without a controlling terminal and hook discovery. The original
 foreground wait limits are unchanged.
 
+### Killed writers and a missing index
+
+Two `register-host` store tests at `6c7da97` failed before they could
+exercise their intended checks. The [import trial](M7-5-1.md#when-the-reader-of-gits-diagnostics-dies)
+isolated a write to a dead diagnostic pipe and checked all bytes of the
+recovered transcript. The other failure concerned
+[`a_damaged_pack_goes_only_when_every_ref_can_be_walked`](../../../crates/host/tests/store/index.rs).
+
+D72 keeps the ledger ref loose through a person's `git gc`. When its
+pack had already lost its index, `git pack-refs --all` exited zero with
+a diagnostic about an invalid object and left the loose ref in place.
+Removing a line from `packed-refs` could then have no effect on that
+ref. This happened on Git 2.34.8 and 2.56.1 with SHA-1 and SHA-256.
+All four controls packed the ref when the index still existed.
+The test now verifies both the absence of the loose ref and the exact
+ledger entry it later removes. A successful no-op in place of
+`pack-refs` failed the new check.
+
+The two corrected tests at `900712e` passed together in 89.99 s in a
+focused Rust test harness with the integrated dev libraries. To run
+them with Cargo in the pinned shell, use
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --offline --locked -p register-host --test store -- --exact \
+    import::a_git_whose_writer_died_gets_the_whole_merge \
+    index::a_damaged_pack_goes_only_when_every_ref_can_be_walked
+```
+
 ## Policy and forge commands
 
 The end-to-end run at `6c7da97` used the dev executable above. Four
