@@ -11,6 +11,40 @@ REQ-QUERY-002, REQ-QUERY-003, REQ-QUERY-004, REQ-QUERY-006, REQ-LINK-008, REQ-NF
 * **74.** The log test in tests/e2e checks `--agent-only -n 3` with only filtered commits left and requires `hasMore=false`. The blame tests exercise positive and invalid forms of `-L` in `the_numbers_of_the_lines` and `what_cannot_be_blamed_is_said`. Extended `the_log_of_a_shallow_clone` with a one-commit range inside a shallow history (`rangeIsCut=true` describes the clone). Added `a_commit_whose_links_alone_exceed_the_limit`. One commit over the 512 MiB limit in the first batch refuses that batch and stops the walk with status 2. The newer range alone still reads. For a later failure `log::run` preserves previously written pages and reports the break.
 * **85, 100.** Kept D79 and D84. The generic format has no durable repository root at edit time or guarantee of separate old/new content. The guide now names old text, moves, partial lines, short lines and files deleted before both trees. A short block can skip searching the transcripts altogether. With both pinned Gits, a synthetic uncommitted two-parent merge gave a line from MERGE_HEAD and a line from the common ancestor in `git blame --porcelain --no-textconv -- f`. HEAD still referred to the first parent. The guide explains how to ask about the other tree. No real sessions were used. A transcript cannot establish authorship beyond the documented evidence.
 
+## Original ancestry during transfers
+
+At `6c7da97` three host transport tests failed. Both Git versions
+treated the deliberately empty `GIT_GRAFT_FILE=/dev/null` as a graft
+file to convert. A successful push could leave two copies of the
+advice in its diagnostic text. The test that records every variable
+also expected the old environment from before items 21 and 25.
+
+At `49194fc`, [the transport environment](../../../crates/host/src/environment.rs)
+keeps the empty file and the disabled file-system monitor. For fetch
+and push it adds `advice.graftFileDeprecated=false` as a second
+setting. [The tests](../../../crates/host/tests/transport/environment.rs)
+provide a caller's graft path, check the exact path and settings for
+each Git and retain the checks for empty diagnostics and absent traces.
+
+Eight tests passed in 344.80 s in a focused harness compiled with the
+pinned Rust compiler and the new host against the earlier dev core and
+kernel libraries. All dual-version cases used Git 2.56.1 and 2.34.8.
+The test for invalid command forms uses the Git on PATH. To run that
+selection in Cargo, use
+
+```sh
+RUST_TEST_THREADS=1 cargo test --offline --locked -p register-host \
+  --test transport -- environment:: push::a_remote_that_moved \
+  fetch::a_remote_that_cannot
+```
+
+The new settings check failed against the preceding host. Re-enabling
+the advice and omitting the observed graft variable separately failed
+the two corresponding tests. In a separate local `file://` trial
+on both Git versions, a rejecting receiver kept its own advice
+setting and inherited no graft path. The hook message and rejection
+status reached the client. Its configuration file was unchanged.
+
 ## Memory and time
 
 * **75, 103.** Git repeats the first line of each distinct commit in porcelain metadata. A dedicated host method drops only the payload of a `summary ` line while reading, using an 8 KiB buffer. File lines start with a tab. The reader still charges every raw byte against the 256 MiB limit. Ordinary `Host::git` returns all bytes. The same capture selection serves the separate reflog reader for item 76. Both unit tests failed with the previous `read_to_end` and passed under pinned `rustc --edition 2024 --test`. One tries every split in a stream containing invalid UTF-8, a summary-like file line and an unterminated record. The other checks a 4 MiB subject and retained capacity.
