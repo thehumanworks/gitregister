@@ -121,6 +121,13 @@ session and refused the private one. Each ended with a verified
 withdrawal and three successful integrity checks. The clean-target
 check for REQ-TOOL-003 uses `scripts/qa/install.sh` separately.
 
+At `7bf2aeff3ebfbab1dca08128fe031097f2050530` the latter script
+passed in 500 min 55 s with Cargo 1.99.0 and Git 2.56.1. The script
+used an empty Cargo home and target, installed all three programs
+offline outside the checkout and generated the manual pages. Both
+command names and all three help checks passed. Mandoc again warned
+about the index. This run predates the final review fixes.
+
 ## Drain and library tests
 
 At `6c7da97` all 177 library tests in the following selection passed
@@ -513,6 +520,31 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
   scrub::steps::the_redacted_transcript_is_always_somewhere \
   sync::auto::status_counts_every_push_even_when_the_remotes_repeat
 ```
+
+### Two readers of a transcript
+
+At `92e03ee` the set of 61 CLI tests passed 58 and failed three.
+Two were the scrub and push-count fixtures above. The third was
+`transcript::schedules::a_reader_that_finishes_late_does_not_undo_a_second_reader`.
+The lockless schedule generator immediately before it completed all
+160 schedules with each Git version.
+
+The late reader case failed again in 145.15 s when run alone on
+the same executable. The local copy still held the old state. During
+the first reader's look a second reader kept a newer state. The
+first reader preserved the new ref and printed the new content, but
+exited 2 with advice to run `repair --nothing-running`. The expected
+status was 0. The earlier assertion on the retained ref passed.
+
+At `97e727d` the reader distinguishes a stale look at an already
+local commit from an interrupted transfer. When locks are unavailable,
+replacing a remote state or yielding a local copy to a concurrent
+reader now checks the actual objects of the register. Only a clean
+result can omit the warning. A failed look at those objects, a previous
+warning, a failed fetch or a scrub keeps the conservative path.
+The [new control](../../../crates/cli/tests/cli/transcript/schedules.rs)
+drops the local ref before the replacement. It requires the warning
+and status 2 if this leaves an object. Combined verification is pending.
 
 ### A reader during a stalled fetch
 
@@ -1371,7 +1403,7 @@ finished in 11 min 18 s, and TLC reported no error.
 
 ### Other configurations of the changed models
 
-The integration changed twelve TLA+ modules relative to `c90b674`.
+Through `6ee3c98` the integration changed twelve TLA+ modules relative to `c90b674`.
 The catalogue has 22 fast configurations for those modules, of which
 16 are new or changed. The other six exercise an updated model using
 the existing settings. The Nix check at `a3f2700` passed 13 of the 22
@@ -1405,3 +1437,14 @@ changed configurations. TLC found 2,558,843 distinct states summed
 across those runs. Each configuration contributes its own count.
 This does not establish the time limit for the fast gate or a result
 for any of the full configurations.
+
+### The additional push model
+
+At `40c3487` the [push model](MODEL-push-witness.md) added a
+thirteenth module with one fast configuration. The prior twelve
+modules, their configurations and the TLC runner are unchanged.
+The new run found 7,134 distinct states and caught nine deliberate
+faults in separate copies. Counting each configuration separately,
+the 23 fast results cover 2,565,977 states, including all 17 new or
+edited configurations of the changed modules. Nine runs used longer
+diagnostic limits. The gate with its original limits remains open.

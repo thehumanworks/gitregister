@@ -9,8 +9,10 @@ in [ROADMAP.md](ROADMAP.md).
 
 On 30 December the [final independent review](reviews/integration-2026-12-30.md)
 blocked `5b75be1` on automatic publication, unavailable transcripts and
-two cases of lost evidence across worktrees. See the checklist for the
-disposition of each finding and the latest test results.
+two cases of lost evidence across worktrees. All four have changes in
+the tree. The independent verdict applies to the reviewed revision.
+The [checklist](COMPLETION.md) distinguishes the checks still running
+from earlier results.
 
 - **Local capture and recovery (M1–M3).** The drain termination fix was
   already on main. This branch adds scan recovery, rewrite and squash

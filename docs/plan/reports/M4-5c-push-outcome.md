@@ -1,0 +1,75 @@
+PACKET: M4-5c-push-outcome
+STATUS: partial
+REQS: REQ-SYNC-008, REQ-SYNC-002, REQ-SYNC-004, REQ-INST-001, REQ-INST-004, REQ-CAPTURE-008, REQ-PRIV-001
+
+## What changed
+
+[Review two](../reviews/integration-2026-12-30.md#a-push-with-an-older-record-waiting)
+found that the worker took the end of a process as permission to
+publish older records. [D110](../../spec/DECISIONS.md#d110-an-automatic-sync-needs-evidence-of-a-code-update-2026-12-30)
+requires a proposed update to appear at the code remote first.
+
+- `e8d6275` adds the [local event](../../spec/FORMATS.md). A version 1
+  marker still counts in status. It cannot establish an update.
+- `8ab2b8d` lets Git supply its proposals to the hook. Rerun
+  `git register init` to update an earlier hook. A chained file hook
+  still gets its input and its exit status decides the push. Its shell
+  wrapper replays the whole input, as for post-rewrite. The Rust hook
+  keeps at most 65,537 bytes, including one byte to detect overflow.
+- `5169c25` compares the code remote, its endpoint, the full destination
+  ref and its new object ID. A peeled tag cannot prove that the tag
+  object moved. Only digests are saved in the marker and passed to the
+  worker. No network round trip runs in the hook.
+- `d155b30` checks evidence before automatic recovery, signing or
+  publication. The first round uses its own proposals. A further
+  round uses only new markers since a complete look. Repair combines
+  reminders without copying evidence. A manual sync needs no witness.
+- `cfd2aaf` checks the code remote again at publication and under the
+  signing lock. A settings change cannot switch a witnessed push to
+  a different code remote.
+
+## Evidence
+
+[PushWitness](MODEL-push-witness.md) found 7,134 distinct states.
+Nine controlled faults all failed. The [model index](../../../verification/models/README.md)
+maps the properties to executable tests. All seven transport cases
+passed in an isolated Rust harness. Substituting an unrelated endpoint
+in a scratch copy failed two cases, including the admission property.
+
+At `949a734`, on both Gits a bare remote refused the second code
+push exactly once. The push exited 1 and the earlier commit stayed
+on `main`, yet a ledger and a session appeared. The
+[reach tests](../../../tests/e2e/tests/reach.rs) added at `2031b92`
+also reproduced the dry-run failure. The [worker tests](../../../crates/cli/tests/cli/sync/auto.rs)
+at `8ae5e4f` cover old reminders, a read failure, blind waiting,
+a second round and [signing races](../../../crates/cli/tests/cli/sync/auto/races.rs).
+
+Run in the pinned shell with both Git versions. Build into the same
+target directory that the end-to-end tests use.
+
+```sh
+export GITREGISTER_TESTS=whole RUST_TEST_THREADS=1
+cargo build --locked --offline --workspace
+cargo test --locked --offline -p register-core --test event --test event_properties --test event_vectors --test install
+cargo test --locked --offline -p register-core --test sync -- transport::listing
+cargo test --locked --offline -p gitregister --test cli -- sync::auto:: hook::inside::
+cargo test --locked --offline -p e2e --test reach --test hooks
+```
+
+## Not done / known gaps
+
+The result of each combined check belongs in the [integration record](verification-integration.md).
+If another writer publishes the very same update, the remote shows a
+match. A ref that moves again before the look can require a manual
+sync. The [user guide](../../user/sharing.md#signing-and-automatic-sync)
+explains when to check status.
+
+## Needs a decision
+
+None.
+
+## Out-of-scope observations
+
+None.
+
+GATE-BLOCKED: Combined checks and milestone gates still need a passing result.
