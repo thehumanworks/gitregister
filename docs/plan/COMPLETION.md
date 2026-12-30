@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-all 125 original commits through `c1e2d16` were pushed to the separate
-branch `codex/gitregister-original-history-1229`. In a new bare repository
+all 128 original commits through `eef8594` were pushed to the separate
+branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`c1e2d16` had the same tree as draft head `c531773`. The pull request
+`eef8594` had the same tree as draft head `0ca84c9`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -59,10 +59,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `c1e2d16`.
+  format checks and `nixfmt --check flake.nix` passed on `eef8594`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
-  passed at `c1e2d16`, including the reader cleanup, late-rebase cases and
-  the corrected waiting-child tests.
+  passed at `eef8594`, including the reader cleanup, late-rebase cases,
+  waiting children, queued captures and partial clones.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -78,6 +78,10 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] Offline workspace build at `6c7da97` with the dev profile at
   optimisation level zero. Both executable digests are in the
   [integration report](reports/verification-integration.md).
+- [x] [Drain and library tests](reports/verification-integration.md#drain-and-library-tests).
+  Six library targets passed 177 tests. All 301 fixed drain cases
+  passed with the D106 fixture at `c1e2d16`. The 17 generated drain
+  tests are separate.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks

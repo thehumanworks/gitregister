@@ -62,6 +62,47 @@ The [two-process trial](M3-22-drains-without-locks.md) used these dev
 libraries, with a separate driver to control the clock and the order
 of Git calls. The ordinary-lock control used the stock binary.
 
+## Drain and library tests
+
+At `6c7da97` all 177 library tests in the following selection passed
+with the unoptimised test profile. The counts were 122 CLI, 35 host,
+15 core, two render, two serve and one adapter. This selection excludes
+the kernel, integration targets and end-to-end package.
+
+```sh
+CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  GITREGISTER_TESTS=whole RUST_TEST_THREADS=2 \
+  cargo test --locked --offline --no-fail-fast --workspace --lib \
+    --exclude register-kernel --exclude e2e
+```
+
+The drain suite had one failure among 300 fixed cases at `6c7da97`.
+The [waiting-child test](../../../crates/core/tests/drain/failures.rs)
+expected a child to remain active after a marker at time 100 and a
+parent end at time 160. Under [D106](M7-5-106-107.md), that end closes
+the child. The expectation also failed in the full drain executable.
+
+`c1e2d16` changes only the fixture and assertions. A parent stop at 160
+or end at 95 must leave both events queued through two idle drains
+with no transcript reads or Git queries. An end at 160 must close
+the child and clear the queue. Both repeated and distinct commit IDs
+are exercised. Clearing the record of earlier attempts in a scratch
+trial triggered four Git queries. Substituting a stop for the later
+end left the child open. Both changes failed the checks.
+
+The corrected run used `rustc --test` on the drain target with the
+unchanged core and kernel test libraries from `6c7da97`. All 301 fixed
+cases passed in 4,237.58 s with one test thread. The 17 generated tests
+were excluded from this count. The generated property
+`held_up::no_event_is_held_up` failed in the Cargo run at `6c7da97`
+and in isolation at `c1e2d16`. Seed 1 shrank to size 1, input
+`(13274060131603364635, 1)`. Run the entire target with Cargo using
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --locked --offline -p register-core --test drain
+```
+
 ## Policy and forge commands
 
 The end-to-end run at `6c7da97` used the dev executable above. Four
@@ -294,3 +335,17 @@ scripts/qa/tla.sh fast`. Eleven of the 37 configurations in that list
 completed (634,189 distinct states in total). Twenty-six timed out.
 The run took 615 minutes and 56 seconds. Both the list and some models
 changed during the run, so these passes cannot be added to the 15 above.
+
+At `6c7da97` five configurations that timed out in the Nix gate were
+run separately with `scripts/qa/tla.sh one`, two workers and its default
+1,800-second limit. The three drain counts below are the last progress
+reports before the timeouts. They are lower bounds on the work already
+done and give no verdict about the properties.
+
+| Configuration | Distinct states | Outcome |
+|---|---:|---|
+| `OnDemand.readers.unlocked.cfg` | 33,711 | Passed at depth 28 in 2 min 30 s |
+| `Scan.cfg` | 268,287 | Passed at depth 34 in 23 min 25 s |
+| `Drain.news.cfg` | 36,134 | Timed out |
+| `Drain.cfg` | 57,753 | Timed out |
+| `Drain.files.cfg` | 55,474 | Timed out |
