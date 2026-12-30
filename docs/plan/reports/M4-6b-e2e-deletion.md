@@ -8,6 +8,12 @@ passed. The run at `dd33fbf` had 19 passes and five failures. The
 explains the D103 refusal, local transport, dry-run and reader cleanup
 changes. The reader case also passed separately on both pinned Gits.
 
+The later sharing run exposed a weakness in the queued event used by
+`a_purged_session_cannot_come_back`. In the 24-case run the event
+could be refused even without the purge. The [stronger case](verification-integration.md#queued-captures-and-partial-clones)
+first demonstrates that the same session reaches the remote. It passed
+on both Gits with the fixture from `760698a`.
+
 This is the selection for repeating just that suite. The integration
 run used the same dev binary as the [offline demonstration](verification-integration.md)
 and ran the whole end-to-end package with `--no-fail-fast`.

@@ -87,6 +87,49 @@ the permissions of a real token, the behaviour of a hosted pipeline or
 the rendering of a posted comment. The [earlier GitLab trial](../reviews/M5-9-real-gitlab-trial.md)
 covered sync on an older revision.
 
+## Queued captures and partial clones
+
+The two failures below reproduced at `6c7da97`. They came from the
+parked acceptance tests. They also appear in the [earlier sync
+report](M4-2c-sync.md). Both fixes change only the tests.
+
+* `sync --dry-run` consumed a queued event but recorded no snapshot.
+  The generic import file was outside the folders a hook can read.
+  `760698a` uses a synthetic Claude Code session in the agent's project
+  folder. The dry run must capture it locally, publish nothing and
+  predict the subsequent sync. Moving just the file outside the agent
+  folder in a scratch copy reproduced the missing snapshot.
+* In a partial clone Git 2.34.8 stopped with exit 2. The old test
+  expected a successful send. [Architecture §7.3](../../spec/ARCHITECTURE.md)
+  requires the refusal because that Git could download missing code.
+  `b8fc903` requires a new remote link to arrive, the local link to stay
+  here and the message to name Git 2.45. A receive hook, refs, missing
+  objects and object counts check the limits. Omitting the incoming
+  link made the test fail on `unchanged` instead of `merged`.
+
+The same queued event had made the deletion check inconclusive.
+The [purge case](../../../tests/e2e/tests/deletion.rs) now demonstrates
+capture and publication **before** deletion. After deletion it checks
+the grown native file and explicit generic imports in both clones.
+The partial clone must still publish on Git 2.56.1 and the shallow
+clone must publish with either Git.
+
+All four cases passed on Git 2.56.1 and 2.34.8. The runs used separate
+copies of `c1e2d16` with the respective changes above, the same dev
+executable as the [demonstration](#two-clones-on-linux), and one test
+thread. To repeat both selections together at `b8fc903` or later, use
+the pinned shell.
+
+```sh
+export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+cargo build --offline --locked -p gitregister --bins
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 cargo test --locked --offline \
+  -p e2e --no-fail-fast --test sharing --test deletion --test transport -- \
+  --exact a_dry_run_takes_in_what_waits a_purged_session_cannot_come_back \
+  a_partial_clone_reads_and_shares a_shallow_clone_reads_and_shares --nocapture
+```
+
 ## Timing-sensitive tests
 
 At `6c7da97` the unoptimised kernel run passed 85 of 86 tests. The
