@@ -370,6 +370,44 @@ GITREGISTER_TESTS=whole cargo test --offline --locked -p gitregister \
   --test cli -- --exact drain::waiting::a_purge_removes_the_observations_of_its_session
 ```
 
+### Combined checks of recovery and sharing
+
+Cargo at `1fadf49` passed 41 cases in 2,918.43 s. They included the
+[twenty earlier cases](../reviews/integration-2026-12-29.md#combined-cargo-run),
+nine command counts, ten packing cases and the two squash recoveries.
+The complete CLI executable had 1,748 tests. Only the stated selection
+ran.
+
+At `92e03ee` the watched-session purge case passed in 8.47 s.
+The next selection passed all 52 cases in 3,307.76 s. Together the two
+selections include all 41 above and every test in `drain::waiting`.
+The 53 distinct names can be selected in one command. Leave out the
+last filter to repeat the earlier 41.
+
+```sh
+export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_DEV_OPT_LEVEL=0
+export RUST_TEST_THREADS=1 GITREGISTER_TESTS=whole
+cargo test --locked --offline -p gitregister --test cli -- \
+  workspace_overflow a_paused_ a_watch_cannot_open_a_session_or_override_a_pause \
+  scrub::remotes sync::ledger a_drain_that_was_taken_over_replaces_nothing \
+  drains_without_locks_in_any_order_lose_no_event drain::counted:: drain::due:: \
+  drain::rewrites::a_squash drain::rewrites::the_squash drain::waiting::
+```
+
+Three more CLI cases passed at `92e03ee` in 545.13 s, bringing the
+total to 56 distinct tests. They check that a capture survives a cut
+between ref transactions, cleanup after a lockless removal leaves no
+copy of the session and a fetch can resume after the tombstone lands
+while the old session ref is still present. With the same settings, run
+
+```sh
+cargo test --locked --offline -p gitregister --test cli -- --exact \
+  interrupted::a_capture_killed_between_its_transactions_has_a_snapshot_but_no_new_entry \
+  purge::lockless::settling::what_ends_a_removal_left_nothing_of_the_session \
+  sync::meanwhile::links::when_the_tombstone_has_just_arrived_the_ref_is_still_there
+```
+
 ### A reader during a stalled fetch
 
 At `6c7da97` the [stalled upload-pack test](../../../crates/cli/tests/cli/fetch/stalled.rs)

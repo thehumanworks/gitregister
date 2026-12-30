@@ -100,6 +100,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases, a second squash case and both full packing and counting files
   passed in focused harnesses. The CLI also confirmed the one-minute
   wait and original commit ID.
+- [x] [Combined recovery and sharing checks](reports/verification-integration.md#combined-checks-of-recovery-and-sharing).
+  All 41 selected CLI cases passed under Cargo at `1fadf49`. At
+  `92e03ee` the same cases and fifteen additional tests passed,
+  including durable removal of the purged session from the watch file,
+  interrupted capture, lockless removal and recovery after a tombstone.
 - [x] [Host cleanup](reports/M7-5-143.md). At `8921437` both focused
   regressions passed two series of twenty repetitions. Dropping the
   retry and the background worker failed both. The Cargo repeat passed

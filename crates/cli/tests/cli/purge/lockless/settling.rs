@@ -99,9 +99,16 @@ exec '{git}' "$@"
             late = path.replace('\'', "'\\''"),
         );
         crate::support::put_program(one.dir.at("counted/git"), script, 0o755);
+        // Updating the copy of the remote's ledger tidies the store again.
+        // Keep this file through that write, until the retry on a fresh machine.
+        machine.keeps = Some(name);
         let ran = run_on(&["purge", SESSION], &mut machine);
         assert_eq!(ran.status, 2, "{name}: {ran:?}");
-        assert!(one.is_open_here(), "{ran:?}");
+        assert!(ran.err.contains(name), "{ran:?}");
+        assert!(
+            one.is_open_here() && one.waits(SESSION).is_empty(),
+            "{ran:?}"
+        );
         assert_eq!(fs::read(&path).unwrap(), MARKER.as_bytes());
         assert!(!ran.out.contains(MARKER) && !ran.err.contains(MARKER));
         two.purge(one, 0);
