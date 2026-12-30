@@ -156,13 +156,21 @@ pub fn report(dir: &Path) -> Result<String, Error> {
 }
 
 const HOW: &str = "
-Each number is the wall time of the built program, started as a process: the start of the program and of every Git that it
-starts is in it. A hook is the file that `init` wrote, called as Git calls it. What happens after a hook is the time from
-its start until its work is done: the ledger has the new link, or nothing is left in the queue. Runs that do not count come first, up to 20. Then there are 200 runs, or as
-many as fit in the time that a measurement may take, and never fewer than three; the column `Runs` says how many. With
-fewer than 20 the 95th percentile is the slowest run. A bound is kept when the 95th percentile is below it. `Git` is the
-number of processes of Git that the program itself starts in one run, and `Memory` is the most that the program had in
-memory at once, without its Gits; both come from one more run that does not count.
+Wall times include starting the program and its Git processes. A hook is the file that `init` wrote, called as Git
+calls it. Post-hook work is timed from the start of the hook until the ledger has the new link or the queue is empty.
+
+By default `perf` runs up to 20 warm-ups (`--warm-ups`) followed by up to 200 timed runs (`--runs`). The time limit
+(`--seconds`, default 20) applies to each measurement. Warm-ups stop after exceeding a fifth of that limit. The clock
+then restarts. The time limit can end sampling only after at least three timed runs. A `--runs` limit of one or two
+still takes precedence.
+
+`Runs` gives the actual sample count for each row. Saved results omit the configured limits and the warm-up count.
+With fewer than 20 samples the 95th percentile is the slowest run. A bound is met when the 95th percentile is below it.
+One extra run outside the sample provides the Git process count (`Git`) and the program's peak memory excluding Git
+(`Memory`).
+
+The machine table gives the measured program's `--version`. The checkout row shows the revision in the `perf` source
+directory at measurement time. The measured binary's build commit may differ.
 ";
 
 /// Every number of the requirements, with a line that says so when it was not measured.
@@ -214,7 +222,12 @@ fn facts(found: &[(Kind, &str, Results)]) -> Vec<Vec<String>> {
     let mut lines: Vec<Vec<String>> = Vec::new();
     for (kind, command, results) in found {
         for (name, value) in &results.facts {
-            let line = vec![name.clone(), value.clone()];
+            let label = match name.as_str() {
+                "gitregister" => "measured gitregister version",
+                "source" => "perf checkout at measurement time",
+                other => other,
+            };
+            let line = vec![label.to_string(), value.clone()];
             // Two values for one name mean that the commands did not run with the same programs. Both are shown.
             if !lines.contains(&line) {
                 lines.push(line);

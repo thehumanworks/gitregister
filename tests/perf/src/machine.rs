@@ -61,7 +61,7 @@ fn file_system(place: &Place) -> String {
     kind.unwrap_or("not known").to_string()
 }
 
-/// The commit that the sources of this program are at. The product is assumed to be built from the same tree.
+/// The checkout at the perf manifest path when facts are collected. Either binary may have been built elsewhere.
 fn source() -> String {
     let mut command = Command::new("git");
     command.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")));
