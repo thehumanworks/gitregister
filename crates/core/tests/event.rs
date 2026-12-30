@@ -56,6 +56,7 @@ fn examples() -> [(&'static str, Body); 4] {
         is_outside: false,
     };
     let pushed = Pushed {
+        updates: None,
         pusher: None,
         at: at(),
         remote: RemoteName::new("origin").unwrap(),
@@ -219,11 +220,15 @@ fn a_session_event_can_say_that_there_was_a_place_outside() {
 #[test]
 fn a_newer_version_and_an_unknown_type_are_told_from_damage() {
     let next = [COMMIT, REWRITE, SESSION, PUSHED].map(|text| {
-        let v = if text == SESSION { 3 } else { 2 };
+        let v = if matches!(text, SESSION | PUSHED) {
+            3
+        } else {
+            2
+        };
         with(text, "\"v\":1", &format!("\"v\":{v}"))
     });
     let others = [
-        r#"{"t":"pushed","v":2}"#,
+        r#"{"t":"pushed","v":3}"#,
         r#"{"extra":[true],"t":"commit","v":9007199254740991}"#,
         r#"{"t":"tag","v":1}"#,
         r#"{"t":"session-state","v":1}"#,
@@ -510,4 +515,28 @@ fn only_a_whole_set_of_workspaces_is_an_event() {
     assert_eq!(Event::new(Body::Session(group)), Err(EventError::TooLarge));
     let future = with(GROUP, "\"v\":2", "\"v\":3");
     assert_eq!(parse(future.as_bytes()), Ok(Parsed::Newer));
+}
+
+// REQ-SYNC-008, REQ-CAPTURE-009: no unchecked or partial evidence in a reminder.
+#[test]
+fn proposed_updates_are_nonempty_bounded_and_in_strict_order() {
+    use register_core::event::Updates;
+    let ids: Vec<_> = (0..=256).map(|n| format!("{n:064x}")).collect();
+    assert!(Updates::new(ids.clone()).is_none());
+    let updates = Updates::new(ids[..256].to_vec()).unwrap();
+    let Body::Pushed(mut pushed) = examples()[3].1.clone() else {
+        unreachable!()
+    };
+    pushed.updates = Some(updates);
+    let event = Event::new(Body::Pushed(pushed)).unwrap();
+    assert_eq!(parse(event.encode()), Ok(Parsed::Known(event)));
+    for invalid in [
+        vec![],
+        vec![ids[1].clone(), ids[0].clone()],
+        vec![ids[0].clone(); 2],
+        vec!["a".repeat(63)],
+        vec!["A".repeat(64)],
+    ] {
+        assert_eq!(Updates::new(invalid), None);
+    }
 }

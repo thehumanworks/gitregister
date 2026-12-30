@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use register_core::event::{
     AbsolutePath, Body, Commit, Event, EventName, Pairs, Parsed, Phase, Pushed, RemoteName,
-    Rewrite, Session, parse,
+    Rewrite, Session, Updates, parse,
 };
 use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::marker::Markers;
@@ -92,6 +92,16 @@ fn body(rng: &mut Rng, size: usize) -> Body {
             is_outside: rng.below(2) == 0,
         }),
         _ => Body::Pushed(Pushed {
+            updates: if rng.below(2) == 0 {
+                None
+            } else {
+                let mut ids: Vec<_> = (0..1 + rng.below(4))
+                    .map(|_| commit(rng, 64).as_str().to_string())
+                    .collect();
+                ids.sort();
+                ids.dedup();
+                Some(Updates::new(ids).unwrap())
+            },
             pusher: std::num::NonZeroU32::new(rng.below(10) as u32),
             at,
             remote: RemoteName::new(&word(rng, &['a', 'Z', '0', '_'], 64)).unwrap(),

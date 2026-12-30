@@ -22,6 +22,7 @@ fn rewrite() -> event::Rewrite {
 
 fn pushed() -> Vec<u8> {
     bytes(Body::Pushed(Pushed {
+        updates: None,
         pusher: None,
         at: time(5),
         remote: RemoteName::new("origin").unwrap(),

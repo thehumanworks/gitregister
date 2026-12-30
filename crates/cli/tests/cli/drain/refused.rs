@@ -297,6 +297,7 @@ fn events_of_pushes_are_left_alone() {
     fixture.queue(
         2,
         Body::Pushed(Pushed {
+            updates: None,
             at,
             remote,
             pusher: None,

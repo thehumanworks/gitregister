@@ -33,6 +33,7 @@ fn marker_at(a: &Fixture, n: u64, remote: &str, at: u64, pusher: Option<u32>) {
     a.queue(
         n,
         Body::Pushed(Pushed {
+            updates: None,
             at: Time::new(at).unwrap(),
             remote: RemoteName::new(remote).unwrap(),
             pusher: pusher.and_then(std::num::NonZeroU32::new),

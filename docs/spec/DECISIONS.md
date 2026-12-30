@@ -1516,3 +1516,40 @@ could move the proof to `failed/` before the amend had a place.
 `SourceBatches` checks both orders. Defer the connected work before
 spending a try. A waiting event frees its place on the next look. It
 does not force an unrelated event to wait for the whole queue to fit.
+
+## D110. An automatic sync needs evidence of a code update (2026-12-30)
+
+REQ-SYNC-008 covers records that were ready to send before a push.
+Suppose a developer pushes code with `--no-verify` and leaves a link
+and a transcript in the local store. The next push is a dry run. Git
+exits and the remote still advertises the first commit. Waiting for
+Git and asking only which commits are reachable would publish both
+records. A refusal by the server has the same effect.
+
+Keep the D103 reminders and add evidence of the proposed changes.
+The hook sees Git's old and proposed object IDs. It records digests
+of changed branches and tags, with the identity of the code remote,
+the endpoint, the full destination ref and the new object ID. The
+background worker looks for one of those exact updates after the wait.
+An unrelated ref at the right commit, an unchanged ref and another
+endpoint cannot start the sync. The hook does no network work.
+
+An initial run needs a match from this invocation. A further round
+under D103 needs a match from the newly ended pushes, even when the
+first round was a manual sync. An older matching marker cannot turn a
+failed attempt into permission to send. An ordinary foreground sync
+still follows the user's instruction. The other rules on consent,
+signing, reachability and what is private remain in force.
+
+Git supplies neither a post-push hook nor an exit status to this
+worker. A simultaneous push of exactly the same change to the same
+endpoint is indistinguishable and counts as an actual update. If a
+ref moves again before the worker looks, it can miss a real push.
+With no positive evidence the worker leaves a reminder for a later
+sync. This can happen with old hooks, divergent fetch and push URLs,
+a deletion-only push, an oversized proposal or a network failure.
+Parsing process command lines would expose private arguments and
+would still miss refusals by the server.
+
+The `PushWitness` model covers admission. `AutoSync` continues to
+cover marker handling, retries and signing when a run is admitted.
