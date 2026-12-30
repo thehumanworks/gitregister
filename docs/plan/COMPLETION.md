@@ -105,6 +105,8 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Reader cleanup](reviews/integration-2026-12-29.md) passed the
   original two-clone test on both Gits. Seven scrub tests, three ledger
   tests and two lockless drain tests passed in the focused CLI run.
+  The [combined Cargo run](reviews/integration-2026-12-29.md#combined-cargo-run)
+  passed all twelve and all eight cases from the first review.
 - [x] [Deletion and withdrawal](reports/M4-6b-e2e-deletion.md). All
   24 deletion cases passed on the integrated dev build at `6c7da97`,
   including the five that failed in the earlier run. See the stronger

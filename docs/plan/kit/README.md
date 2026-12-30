@@ -1,6 +1,8 @@
 # Working kit
 
-The [offline demonstration](demo/DEMO.md) runs with `scripts/demo` from the repository root. The [drain trial](../reports/M3-22-drains-without-locks.md) runs two real processes with different clocks. The historical materials came from a previous worktree on 28 December 2026. See the [integration checklist](../COMPLETION.md) for the disposition of that work.
+The [offline demonstration](demo/DEMO.md) runs with `scripts/demo` from the repository root. The [drain trial](../reports/M3-22-drains-without-locks.md) runs two real processes with different clocks. The [packing trial](../reports/M3-23-packing.md#ten-captures-of-a-growing-session) measures the store after each answer.
+
+The historical materials came from a previous worktree on 28 December 2026. See the [integration checklist](../COMPLETION.md) for the disposition of that work.
 
 | Here | From | What it is |
 |---|---|---|

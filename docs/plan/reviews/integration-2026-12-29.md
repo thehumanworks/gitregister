@@ -117,3 +117,20 @@ cargo test --locked --offline -p gitregister --test cli -- \
   scrub::remotes sync::ledger a_drain_that_was_taken_over_replaces_nothing \
   drains_without_locks_in_any_order_lose_no_event
 ```
+
+### Combined Cargo run
+
+At `6c7da97` Cargo built the full CLI test executable. The eight cases
+for the first two findings and all twelve cases for cleanup, sync and
+unlocked drains passed together in 1,513.85 s. The selection left
+1,728 other tests out. To repeat it in the pinned shell, run
+
+```sh
+CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_DEV_OPT_LEVEL=0 \
+  CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=1 \
+  RUST_TEST_THREADS=1 GITREGISTER_TESTS=whole \
+  cargo test --locked --offline --no-fail-fast -p gitregister --test cli -- \
+    workspace_overflow a_paused_ a_watch_cannot_open_a_session_or_override_a_pause \
+    scrub::remotes sync::ledger a_drain_that_was_taken_over_replaces_nothing \
+    drains_without_locks_in_any_order_lose_no_event
+```
