@@ -1,13 +1,15 @@
 //! A push starts one detached process. It waits for the Git that pushes, then does a sync
 //! for each remote that follows those commits (D83, D103, AutoSync.tla).
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use register_core::event::RemoteName;
+use register_core::event::{RemoteName, Updates};
 use register_core::sync::RemoteError;
 use register_host::log::{self, Entry, Kind};
+use register_host::transport::Transport;
 use register_host::{Host, Layout, Limits, pushing};
 
 use super::markers::{BLIND, Ended, Markers};
@@ -25,6 +27,7 @@ const PROGRAM: &str = "gitregister";
 pub(crate) struct Call {
     pushed: RemoteName,
     pusher: Option<NonZeroU32>,
+    updates: BTreeSet<String>,
 }
 
 pub(crate) fn call(arguments: &[OsString]) -> Option<Call> {
@@ -34,6 +37,14 @@ pub(crate) fn call(arguments: &[OsString]) -> Option<Call> {
     if sync != "sync" || after != "--after-push" {
         return None;
     }
+    let (rest, updates) = match rest {
+        [args @ .., flag, digests] if flag == "--updates" => {
+            let ids = digests.to_str()?.split(',').map(str::to_string).collect();
+            let updates = Updates::new(ids)?;
+            (args, updates.as_slice().iter().cloned().collect())
+        }
+        _ => (rest, BTreeSet::new()),
+    };
     let pusher = match rest {
         [] => None,
         [flag, id] if flag == "--pid" => Some(id.to_str()?.parse().ok()?),
@@ -42,6 +53,7 @@ pub(crate) fn call(arguments: &[OsString]) -> Option<Call> {
     Some(Call {
         pushed: RemoteName::new(name.to_str()?)?,
         pusher,
+        updates,
     })
 }
 
@@ -88,14 +100,31 @@ pub(crate) fn after_push(machine: &mut impl Machine, call: Call) {
     }
     machine.automatic(true);
     let mut markers = Markers::read(machine, &layout);
-    let drained = drain::before_reading(machine);
-    let again = leaving::again(machine, &layout, PROGRAM);
+    let mut prepared = None;
     for remote in remotes {
         if still_there(machine, PROGRAM).is_err() {
             break;
         }
+        if witnessed(machine, &layout, &remote, &call.updates).as_ref() != Some(&call.pushed) {
+            log_end(machine, &layout, None);
+            continue;
+        }
+        let (drained, again) = prepared.get_or_insert_with(|| {
+            (
+                drain::before_reading(machine),
+                leaving::again(machine, &layout, PROGRAM),
+            )
+        });
         let known = markers.take(&remote);
-        let next = round(machine, &layout, &remote, known, drained, &again);
+        let next = round(
+            machine,
+            &layout,
+            &remote,
+            &call.pushed,
+            known,
+            *drained,
+            again,
+        );
         more(machine, &layout, &remote, next);
     }
 }
@@ -112,26 +141,50 @@ pub(super) fn more(
         if still_there(machine, PROGRAM).is_err() {
             break;
         }
+        let Some(code) = witnessed(machine, layout, remote, &known.fresh) else {
+            log_end(machine, layout, None);
+            break;
+        };
         let drained = drain::before_reading(machine);
         let again = leaving::again(machine, layout, PROGRAM);
-        next = round(machine, layout, remote, known, drained, &again);
+        next = round(machine, layout, remote, &code, known, drained, &again);
     }
+}
+
+/// D110: neither signing, deletion nor publication may start without an observed code update.
+/// A remembered refusal suppresses even the look. After it, check again in case settings moved.
+fn witnessed(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    remote: &RemoteName,
+    updates: &BTreeSet<String>,
+) -> Option<RemoteName> {
+    if updates.is_empty() {
+        return None;
+    }
+    let code = allowed(machine, layout, remote)?;
+    let seen = Transport::new(machine, layout).witnessed(&code, updates);
+    matches!(seen, Ok(true)).then_some(code)
+}
+
+fn allowed(machine: &mut impl Machine, layout: &Layout, remote: &RemoteName) -> Option<RemoteName> {
+    let files = Files::find(machine, layout, remote).ok()?;
+    if files.of_other().is_some() || files.link(machine).ok()?.is_some() {
+        return None;
+    }
+    follows(machine, remote, &files)
 }
 
 fn round(
     machine: &mut impl Machine,
     layout: &Layout,
     remote: &RemoteName,
+    code: &RemoteName,
     known: Ended,
     drained: bool,
     again: &leaving::Again,
 ) -> Option<Ended> {
-    let allowed = Files::find(machine, layout, remote).is_ok_and(|files| {
-        files.of_other().is_none()
-            && matches!(files.link(machine), Ok(None))
-            && enabled(machine, remote, &files)
-    });
-    if !allowed {
+    if allowed(machine, layout, remote).as_ref() != Some(code) {
         log_end(machine, layout, None);
         return None;
     }
@@ -154,12 +207,19 @@ fn round(
 
 /// Asked at the beginning and again under the lock, just before making the directory for a key.
 pub(super) fn enabled(host: &mut impl Host, remote: &RemoteName, files: &Files) -> bool {
-    Settings::for_push(host).is_ok_and(|settings| {
-        let set = settings.of(remote);
-        set.is_remote && set.auto
-    }) && files
-        .read(host, Name::Error)
-        .is_ok_and(|file| RemoteError::is_tried_again(file.as_deref()))
+    follows(host, remote, files).is_some()
+}
+
+/// Which code remote a permitted sync follows right now.
+fn follows(host: &mut impl Host, remote: &RemoteName, files: &Files) -> Option<RemoteName> {
+    let set = Settings::for_push(host).ok()?.of(remote);
+    if !set.is_remote
+        || !set.auto
+        || !RemoteError::is_tried_again(files.read(host, Name::Error).ok()?.as_deref())
+    {
+        return None;
+    }
+    Some(set.commits.ok()?.unwrap_or_else(|| remote.clone()))
 }
 
 fn log_end(machine: &mut impl Machine, layout: &Layout, done: Option<&Synced>) {
