@@ -15,8 +15,8 @@ release. The [product requirements](../spec/PRODUCT.md) and
 | [x] | M1, STORE, LEDGER, LINK, REDACT. Data contracts | Kernel and core, [format vectors](../spec/vectors/), [perimeter](../../verification/perimeter.toml). New event and watch vectors accompany D107 and D108. |
 | [x] | M2, local product and repair. Recover a cut capture, keep the only copy through maintenance | [M2-9](reports/M2-9-store-beside-git.md) `19f424f`, [M2-10](reports/M2-10-session-refs-first.md) `932573c`, [doctor and repair](reports/M7-5g-doctor-repair.md) `dec2f34`. See D90, D96, D101 and D102. |
 | [x] | M3, CAPTURE, LINK, INST, LINEAGE. Hooks, scan and drain termination | Existing `2ca5b33` and `e697efc`, scan `4c6f1b4` and `5b46a8f`. [Real session history](../research/agent-hooks.md) is prior evidence for Claude Code and Codex. |
-| [x] | M3-21 through M3-25, queue order, durable news, crashes, packing and silent growth | `d8a49c0`, `4a43c21`, `82f86f5`, `74a9c5a`, `be38001`, `98cf851` and `d41f80e`. [Drain models](../../verification/models/drain/), [D104–D109](../spec/DECISIONS.md), [inference tests](reports/M7-5-106-107.md). [Real sources across turns](reports/M3-25-real-source.md) and [models](reports/MODEL-real-source.md), `90a8cae`, `2d1ddc2` and `3089180`. |
-| [x] | M4, SYNC, PRIV, LEDGER. Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2`, [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6` and [reader cleanup](reviews/integration-2026-12-29.md) `f7673f2`. |
+| [x] | M3-21 through M3-25, queue order, durable news, crashes, packing and silent growth | `d8a49c0`, `4a43c21`, `82f86f5`, `74a9c5a`, `be38001`, `98cf851` and `d41f80e`. [Drain models](../../verification/models/drain/), [D104–D109](../spec/DECISIONS.md), [inference tests](reports/M7-5-106-107.md). [Real sources across turns](reports/M3-25-real-source.md) and [models](reports/MODEL-real-source.md), `90a8cae`, `2d1ddc2`, `3089180` and `3bcaf0a`. |
+| [x] | M4, SYNC, PRIV, LEDGER. Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [evidence of a push](reports/M4-5c-push-outcome.md) through `cfd2aaf`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2`, [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6` and [reader cleanup](reviews/integration-2026-12-29.md) `f7673f2`. |
 | [x] | M5, QUERY, LINEAGE, FORGE. Reading, attribution, export, policy and collaboration | [History](../user/reading-history.md), `0266c92`, `5ec41d6`, `83137c0`, M5-8 and M5-10a on main. [Check](reports/M5-5-check.md) and [acceptance](../../tests/e2e/tests/check.rs) `f76bbcd`. [CI templates](reports/M5-10b-forge-ci.md) `a88d49b`. |
 | [x] | M6, SERVE and additional agent | [Local viewer tests](../../tests/e2e/tests/viewer.rs), [agent setup](../user/agents.md), Antigravity grouped dispatch `6d67bf7` and [import after source removal](../../tests/e2e/tests/capture.rs) `a4d2e3c`. There is no live Antigravity run. |
 | [x] | M7-2, M7-3, M7-6, INST and TOOL. Manual pages, user guides, version and offline install paths | `aeb7961`, [install guide](../user/getting-started.md), [changelog](../../CHANGELOG.md), [release decisions](reports/M7-6-release.md). |
@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-all 186 original commits through `5b75be1` were pushed to the separate
+all 198 original commits through `8ae5e4f` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`5b75be1` had the same tree as draft head `7d957d7`. The pull request
+`8ae5e4f` had the same tree as draft head `2f1f293`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -61,7 +61,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   pipeline examples, repository isolation, README checks, both Rust
   format checks and `nixfmt --check flake.nix` passed on `5205e35`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
-  passed on `6ee3c98`.
+  passed on `6ee3c98` and `8ae5e4f`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
   passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
   clone in the single-remote signature assertion. Using a borrowed slice
@@ -174,8 +174,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   logged exactly two errors at the expected threshold crossings.
 - [x] [Offline release install](reports/verification-integration.md#installed-release-binaries)
   at `b26d14d`. Both Git versions passed the command, help and demo
-  checks. A separate installation with a fresh target is still due.
-- [ ] Integrated suites and clean installation. The first complete
+  checks. At `7bf2aef` the fresh target and temporary home in
+  `scripts/qa/install.sh` also passed with Git 2.56.1.
+- [ ] Integrated suites. The first complete
   [end-to-end package](reports/verification-integration.md#end-to-end-suite)
   at `6c7da97` passed 702 of 710 integration tests and one documentation
   test. Two fixtures were corrected later. Six cases timed out.
@@ -237,17 +238,26 @@ targets GitHub `main`. No GitLab branch was pushed.
   control all passed on the corrected product.
 - [x] [Final independent review](reviews/integration-2026-12-30.md).
   The reviewer blocked `5b75be1` on four findings. This used pass two of two.
-- [ ] Reproduce and correct the two privacy and two worktree findings
-  and repeat the affected checks. No further independent pass is available.
+- [x] Reproduce the four failures and integrate corrections. A queued
+  stop can hold a commit in another worktree (`170f466`). Missing
+  transcript evidence under an exclusion rule withholds a link (`d7aa756`).
+  A failed amend move keeps its rebase evidence across worktrees (`3bcaf0a`).
+  [D110](reports/M4-5c-push-outcome.md) checks an actual ref update
+  before automatic publication (through `cfd2aaf`).
+- [ ] Repeat the affected checks on the combined changes. No further
+  independent pass is available. M7-5 item 121
+  also has a correction at `97e727d` for a false cleanup warning. See
+  [the concurrent reader case](reports/verification-integration.md#two-readers-of-a-transcript).
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
   Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
 - [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).
   `Drain.news.cfg`, `Drain.cfg` and `Drain.files.cfg` completed all three
   temporal branches with 61,819, 78,591 and 121,480 distinct states.
   They needed 70, 63 and 67 minutes under load.
-- [x] [Fast configurations of the twelve changed models](reports/verification-integration.md#other-configurations-of-the-changed-models).
-  All 22 have a result without errors. Thirteen came from the Nix
-  check and nine from separate diagnostics with longer limits.
+- [x] [Fast configurations of the 13 changed models](reports/verification-integration.md#other-configurations-of-the-changed-models).
+  All 23 have a result without errors. Thirteen came from the Nix
+  check, nine from separate diagnostics with longer limits and one
+  from the [push model](reports/MODEL-push-witness.md).
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small

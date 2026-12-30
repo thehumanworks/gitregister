@@ -90,3 +90,28 @@ and a different local tip reproduced the problem in 57.49 s together.
 destination against the later advertisement before any automatic
 sync can send data. The [packet](../tasks/M4-5c-push-outcome.md)
 includes a further round started by a previous sync.
+
+A second pre-fix trial skipped the dry run and refused the next
+branch update directly. On Git 2.56.1 and 2.34.8 the server received
+one attempt and returned a rejection. The branch stayed where it
+was, yet two register refs appeared, including the earlier session.
+Allowing the next update succeeded. The [implementation record](../reports/M4-5c-push-outcome.md)
+lists the changes through `cfd2aaf` and test additions at `8ae5e4f`.
+
+## A rebase in another worktree
+
+On the reviewed queue, an amend could fail to move to `events/failed/`
+while its rebase evidence in a different worktree disappeared from
+the live queue. The reduced regression failed on the previous code.
+The [queue](../../../crates/cli/src/drain/queue.rs) at `3bcaf0a` now
+retains both same-worktree evidence and any rebase naming the same
+old object, even an unchanged pair. Unrelated work can finish.
+Unknown dependencies, or more than one batch of distinct failed
+sources, keep every remaining rebase for retry.
+
+A focused Rust harness built the changed queue against existing
+dependencies. Both targeted cases passed. All 17 queue tests then
+passed in 556.12 s, including previous rounds, stale classifications,
+overflow, a disjoint rebase and a successful retry. Skipping identity
+pairs in a separate copy made the test fail at the assertion that
+the evidence file must still exist. The combined tests are separate.
