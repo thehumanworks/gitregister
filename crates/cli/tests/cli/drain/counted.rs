@@ -284,8 +284,7 @@ fn a_transcript_that_is_read_again_asks_nothing_of_git_for_commits() {
     }
 }
 
-// REQ-NFR-004 (DECISIONS D92): where a round has room for all, the rules for one that has not cost nothing. These are the numbers of
-// the program before it had them: the commands of Git, the files that were read, and those that were only opened.
+// REQ-NFR-004 (D92): when a round has room for all, the rules for a crowded round cost nothing.
 #[test]
 fn a_round_with_room_for_all_asks_for_what_it_needs() {
     let fixture = Fixture::with_store("sha1");
@@ -294,12 +293,20 @@ fn a_round_with_room_for_all_asks_for_what_it_needs() {
     let sub = format!("p/{CLAUDE_ID}/subagents/agent-a1b2c3d4e5f60718.jsonl");
     fixture.place(&sub, CLAUDE_SUB);
     let transcript = fixture.place(&format!("p/{CLAUDE_ID}.jsonl"), CLAUDE);
+    let note = format!("{}/state/packed", fixture.register());
     let mut found = Vec::new();
     let mut drain = |seconds| {
         let mut machine = at(&fixture, seconds);
         fixture.drain_with(&mut machine);
         assert_eq!((fixture.queued(), fixture.log()), Default::default());
-        found.push((machine.git.len(), machine.read.len(), machine.opened.len()));
+        let totals = (machine.git.len(), machine.read.len(), machine.opened.len());
+        let runs = |args: &str| machine.git.iter().filter(|cmd| cmd.ends_with(args)).count();
+        let writes = (
+            runs(" update-ref --stdin"),
+            runs(" count-objects -v"),
+            machine.reads_of(&note),
+        );
+        found.push((totals, writes));
     };
     let stop = |number| {
         let here = &fixture.code;
@@ -316,8 +323,17 @@ fn a_round_with_room_for_all_asks_for_what_it_needs() {
     drain(102);
     stop(5);
     drain(103);
-    let before = [(7, 10, 11), (19, 9, 10), (19, 8, 9), (12, 8, 9)];
-    assert_eq!(found, before);
+    // Only the first round writes. D72 adds a transaction for the session refs before the ledger.
+    // D102 replaces gc --auto with count-objects and adds one open and read of state/packed.
+    assert_eq!(
+        found,
+        [
+            ((8, 11, 12), (2, 1, 1)),
+            ((19, 9, 10), (0, 0, 0)),
+            ((19, 8, 9), (0, 0, 0)),
+            ((12, 8, 9), (0, 0, 0)),
+        ]
+    );
 }
 
 /// The commands of a drain that decides a commit which was amended, beside another rewrite that leads to the new commit.

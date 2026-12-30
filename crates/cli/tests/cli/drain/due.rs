@@ -52,13 +52,17 @@ fn weight_changes(fixture: &Fixture, program: &Path, before: u64, after: u64) ->
     machine
 }
 fn capture(fixture: &Fixture, number: u64, machine: &mut Disturbed) {
-    let extra = another_prompt(&"x".repeat(number as usize));
-    let transcript = fixture.place("p/s.jsonl", [CLAUDE, &extra].concat());
+    // Append complete lines. Rewriting the last prompt makes the session diverge (§5.3).
+    let mut text = CLAUDE.to_string();
+    for turn in 1..=number {
+        text.push_str(&another_prompt(&format!("More {turn}.")));
+    }
+    let transcript = fixture.place("p/s.jsonl", &text);
     let session = claude(CLAUDE_ID);
     fixture.stop(number, &session, &transcript);
     fixture.drain_with(machine);
     assert!(fixture.queued().is_empty(), "{:?}", fixture.logged());
-    assert_eq!(fixture.stored(&session).len(), 1);
+    assert_eq!(fixture.stored(&session), [text]);
 }
 
 // REQ-CAPTURE-008, REQ-NFR-004. Either the single file or a pack made by
