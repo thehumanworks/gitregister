@@ -59,7 +59,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `25d63af`.
+  format checks and `nixfmt --check flake.nix` passed on `5205e35`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
   passed on `6ee3c98`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
@@ -70,6 +70,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   report and repair changes at `e8390a4`. Clippy took 11 min.
   With the late purge test at `a4ccbbc` it passed in 6 min 38 s.
   At `25d63af` it passed with the scrub and push tests in 12 min 59 s.
+  The updated hook diagnostic at `5205e35` passed in 10.25 s.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -93,10 +94,13 @@ targets GitHub `main`. No GitLab branch was pushed.
   The 17 generated drain tests are separate.
 - [x] [Installation and pipeline commands](reports/verification-integration.md#hook-event-counts-under-load).
   All 15 CLI installation tests and the pipeline test passed at `6c7da97`.
-- [ ] [Hook counts](reports/verification-integration.md#hook-event-counts-under-load).
+- [x] [Hook counts on the installed release](reports/verification-integration.md#hook-event-counts-under-load).
   The installed hook case passed twice. The direct hook counts missed
   one rewrite invocation, then one push on repeat. In a separate
   diagnostic one of 200 invocations returned before reading any input.
+  The two cases passed on the installed release with all 800 rewrite
+  events and all 200 pushes. All eight direct hook timings missed the
+  strict bound under load.
 - [ ] [Additional core targets](reports/verification-integration.md#core-selection-on-a-long-chain).
   At `c596b24` 305 of 306 cases passed. The remaining case got the
   expected selections for 20,000 sessions and missed the 60 s time bound.

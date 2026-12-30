@@ -980,6 +980,31 @@ and accepted 800. The diagnostic distinguished the missing group
 from a partial group of three. The discovery deadline, number of
 samples, event counts and timing budgets are unchanged.
 
+The test source at `c04eb0e` was also run against the installed
+`b26d14d` release. Its two cases passed in 518.08 s. Each of the eight
+direct batches made all 200 calls. This includes the 800 rewrite
+events and 200 pushes that previously fell short. The installed hook
+case uses its normal shorter functional sample. To repeat the run,
+set `program` to the absolute path of the installed `gitregister`
+and run from the checkout with the pinned tools.
+
+```sh
+(
+  cd crates/cli
+  trial=$(mktemp -d)
+  CARGO_BIN_EXE_gitregister="$program" rustc --edition 2024 --test \
+    -D warnings tests/speed/main.rs -o "$trial/speed"
+  GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 GIT_ALLOW_PROTOCOL=file \
+    GIT_TERMINAL_PROMPT=0 "$trial/speed" --nocapture
+)
+```
+
+The load average started at 11.43 and ended at 15.79. The 95th
+percentiles were 1,812.4 ms for 1,000 rewrite pairs and 1,532.3 ms for
+a push. All eight direct batches missed the 20 ms target. This was
+a functional check on the installed binary. The strict performance
+check remains open.
+
 ### Core selection on a long chain
 
 At `c596b24` the standard test profile ran four more core targets.
