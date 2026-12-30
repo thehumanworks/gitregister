@@ -126,11 +126,51 @@ The after binary is `87afff4b2f2464035a689f4fa95f6b6b292ae79a3c8d2bd534383041806
 There are other changes between them. Count the full reads separately
 from total calls to isolate this effect.
 
+### One new link on the full fixture
+
+On 30 December the trial used Git 2.56.1 and a disposable copy of
+the [full SHA-1 fixture](#completed-sha-1-fixture). The remote was
+the bare repository on disk. After removing the producer's hooks
+from the copy, the driver prepared the stores with
+
+```sh
+git register init --no-agents
+git register sync origin --json
+first=$(git rev-list --reverse main | sed -n '1p')
+git register link "$first" perf-agent:sync-1
+```
+
+The driver saved both stores and restored them before the second
+program. The input ledger commits were `473aa5f` locally and
+`e4264a9` on the remote. It counted only the Git calls made by
+`git register sync origin --json`, then ran `git register verify --full`.
+The [installed release](verification-integration.md#installed-release-binaries)
+ran first. The preview is the one identified above.
+
+| Binary | Git calls | Local full reads | Remote full reads | Path comparisons | Ref listings | Sync seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| Release at `b26d14d` | 40 | 1 | 1 | 2 | 11 | 505.757 |
+| Earlier preview | 42 | 2 | 1 | 2 | 11 | 1,233.835 |
+
+Each run published exactly one link on the first attempt. The only
+changed path on the remote matched the path in the response. The
+remote ledger's parent was its original tip and the local ledger
+did not change. The local tracking ref matched the new remote tip.
+The responses agreed after excluding the newly created commit ID.
+Both published tree `47e816faec440bf53f5da4758d1ac535002d4416`,
+which differed from the full local tree.
+
+Both full checks passed structure for 100,201 records, history for
+521 local ledger commits and content for 200 transcripts. Signatures
+were not required. The two binaries used different optimisation
+levels and ran under load. Only the read counts and results support
+the comparison.
+
 ## Not done / known gaps
 
-These loaded-host trials establish call counts and results. The
-100,000-link workload and quiet-host timings are separate evidence.
-See the [integration checklist](../COMPLETION.md) for gate results.
+Quiet-host timings remain open. REQ-NFR-005 sets bounds on other
+commands. See the [integration checklist](../COMPLETION.md) for gate
+results.
 
 ## Needs a decision
 
