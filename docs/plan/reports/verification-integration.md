@@ -187,6 +187,28 @@ offline outside the checkout and generated the manual pages. Both
 command names and all three help checks passed. Mandoc again warned
 about the index. This run predates the final review fixes.
 
+### Offline release build after the four corrections
+
+At `8ae5e4f5fba06a0a69f914769da4039ce0b6ad51` the offline installation
+above used an empty Cargo home, a fresh target and a new prefix.
+This invocation set `GITREGISTER_REV` to the full commit ID and
+passed the matching version to `check-install.sh`. Cargo 1.99.0
+installed all three programs in 281 min 33 s. The build includes
+the four review corrections. It predates the [reader warning
+correction](#two-readers-of-a-transcript).
+
+| Installed executable | SHA-256 |
+|---|---|
+| `gitregister` | `f152fa79b70b842b24afcbaf65d2f509dec0e90ff4459559f26ffff0f587f243` |
+| `git-register` | `33369206d1d9444af2d512f1fca2e4075f13e27ab5bfc1e5a60704983c0598a5` |
+
+Both Git versions found both command names and displayed the correct
+manuals despite the outdated index warning. The two-clone demonstration
+took 125.716 s on Git 2.56.1 and 113.698 s on Git 2.34.8. The private
+blob stayed off the remote, the peer fetched the 14,998 redacted bytes
+of the other session, and purge stopped the next fetch. The three
+integrity checks passed in each run.
+
 ## Drain and library tests
 
 At `6c7da97` all 177 library tests in the following selection passed
@@ -919,6 +941,8 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
   purge::lockless::settling::a_file_left_by_git_during_the_gc_keeps_the_removal_open
 ```
 
+The combined command on `bd99338` passed all three in 226.57 s.
+
 ## Policy and forge commands
 
 The end-to-end run at `6c7da97` used the dev executable above. Four
@@ -1079,7 +1103,10 @@ if any deadline was missed. The normal test and its limits are unchanged.
 The store passed its integrity check after 512.411 s. The diagnostic
 exited 101 because of the two late waits. The original test executable
 with the earlier installed release at `b26d14d` passed in 134.49 s
-overall. The command in the failed run had optimisation disabled.
+overall. Substituting the [release build at `8ae5e4f`](#offline-release-build-after-the-four-corrections)
+passed in 95.68 s. The test executable's SHA-256 was identical in
+the three unmodified individual runs. The command in the failed run
+had optimisation disabled.
 [Cargo.toml](../../../Cargo.toml) specifies level one for ordinary
 dev and test builds. To check those profiles together, use
 

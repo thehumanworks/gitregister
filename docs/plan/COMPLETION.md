@@ -171,7 +171,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   checked that the remote finished while the local removal stayed
   open through the ledger update. Four repair controls and the
   unprotected file on both Gits all failed as expected.
-  A combined Cargo run with the late purge fixture is pending.
+  Both repairs and the late purge case passed together in Cargo at `bd99338`.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
@@ -185,6 +185,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   at `b26d14d`. Both Git versions passed the command, help and demo
   checks. At `7bf2aef` the fresh target and temporary home in
   `scripts/qa/install.sh` also passed with Git 2.56.1.
+  [After the review fixes](reports/verification-integration.md#offline-release-build-after-the-four-corrections),
+  both Gits again passed the installation and demo checks at `8ae5e4f`.
 - [ ] Integrated suites. The first complete
   [end-to-end package](reports/verification-integration.md#end-to-end-suite)
   at `6c7da97` passed 702 of 710 integration tests and one documentation
@@ -265,7 +267,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   refs. All six local upgrade cases and all 54 tests in the `hooks`
   and `reach` targets passed. All 109 host and 50 core transport cases
   passed at `cfd2aaf`. At `bd99338` Cargo passed the 22 hook and
-  configuration cases after both commands finished linking.
+  configuration cases after both commands finished linking. All
+  25 automatic sync cases passed in two runs.
   [Missing evidence](reviews/integration-2026-12-30.md#unavailable-stored-evidence)
   withheld a marker link on both Git versions. Restoring the source
   allowed the waiting capture to finish. The seven drain and seven scan
