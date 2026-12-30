@@ -5,7 +5,9 @@
 The [queued capture and partial clone results](verification-integration.md#queued-captures-and-partial-clones)
 cover the two older failures and the reason for each change. Both Git
 versions passed the focused cases, including the shallow clone and
-purge controls. The rounds below describe earlier revisions.
+purge controls. In the [combined repeat](verification-integration.md#combined-sharing-deletion-and-transport-targets)
+at `080c15b`, all 40 sharing and 21 transport cases passed. The
+rounds below describe earlier revisions.
 
 ## Round 2: the decisions of D50
 

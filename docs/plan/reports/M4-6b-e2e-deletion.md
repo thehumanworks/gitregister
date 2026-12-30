@@ -12,7 +12,8 @@ The later sharing run exposed a weakness in the queued event used by
 `a_purged_session_cannot_come_back`. In the 24-case run the event
 could be refused even without the purge. The [stronger case](verification-integration.md#queued-captures-and-partial-clones)
 first demonstrates that the same session reaches the remote. It passed
-on both Gits with the fixture from `760698a`.
+on both Gits with the fixture from `760698a`. The [combined repeat](verification-integration.md#combined-sharing-deletion-and-transport-targets)
+at `080c15b` passed all 24 deletion cases with that fixture.
 
 This is the selection for repeating just that suite. The integration
 run used the same dev binary as the [offline demonstration](verification-integration.md)

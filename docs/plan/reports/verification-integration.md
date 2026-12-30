@@ -571,6 +571,33 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 cargo test --locked --offline \
   a_partial_clone_reads_and_shares a_shallow_clone_reads_and_shares --nocapture
 ```
 
+### Combined sharing, deletion and transport targets
+
+The full selection used the corrected end-to-end tests at `080c15b`
+and the [workspace executable](#workspace-build) from `6c7da97`.
+The product sources and manifests did not change between them. The
+executable's digest was identical before and after the run. It took
+310 min 16.54 s including compilation of the test programs.
+
+```sh
+# With the debug gitregister in target/debug as above
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
+  CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 \
+  cargo test --locked --offline --no-fail-fast -p e2e \
+    --test sharing --test deletion --test transport
+```
+
+| Target | Passed | Failed | Seconds |
+|---|---:|---:|---:|
+| Deletion | 24 | 0 | 6,758.89 |
+| Sharing | 40 | 0 | 8,166.98 |
+| Transport | 21 | 0 | 3,060.53 |
+
+No test was ignored or filtered out. This repeat covers the two
+earlier failures, the stronger purge case and the shallow-clone
+control. The harness uses local repositories and transport fixtures.
+The table below still counts the original eight failures.
+
 ## End-to-end suite
 
 At `6c7da97` the complete end-to-end package ran against the
