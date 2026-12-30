@@ -212,7 +212,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   digests and commands.
 - [x] [Reproduce the demo on the exact reviewed commit](reports/verification-integration.md#demonstration-on-the-reviewed-github-commit).
   Draft `7d957d7` passed on both Git versions, including a fresh
-  second clone and a local comment preview. This predates the four fixes.
+  second clone and a local comment preview. The
+  [corrected draft](reports/verification-integration.md#repeat-on-the-corrected-draft)
+  at `45bdfe0` passed the same checks with all four fixes.
 - [x] [Pending pushes](reports/verification-integration.md#a-pending-push-and-its-clock).
   A repeated push to the same remote counted twice. Only the expired
   marker disappeared in the offline command trial. The corrected
@@ -270,8 +272,11 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small
-  configurations. Fifteen passed, and 33 timed out. Strict Nix
-  sandboxing could not start on this host. [Linux checks](reports/M7-4-linux.md)
+  configurations. Fifteen passed, and 33 timed out. In the
+  [49-configuration fast run](reports/verification-integration.md#repeat-with-all-49-fast-configurations)
+  at `873a09b`, 19 passed including six cached results and 30 timed out.
+  Strict Nix sandboxing could not start on this host.
+  [Linux checks](reports/M7-4-linux.md)
   distinguish evaluation from a build in the sandbox.
 - [ ] External checks. The [compatibility table](../user/compatibility.md)
   separates local evidence from host trials. This environment has no
