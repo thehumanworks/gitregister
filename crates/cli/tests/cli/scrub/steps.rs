@@ -58,6 +58,7 @@ fn resume(one: &Fixture, at: usize) {
 }
 
 // REQ-PRIV-003, REQ-STORE-007
+// REQ-SYNC-002, REQ-SYNC-007
 // model: Scrub.NeverNowhere
 #[test]
 fn the_redacted_transcript_is_always_somewhere() {
@@ -69,16 +70,47 @@ fn the_redacted_transcript_is_always_somewhere() {
             let known = b.refs().contains(&session_name(KEY));
             let there = two.session_on_remote(KEY).is_some();
             assert!(known || there, "lost the transcript after {at}");
-            if has_tombstone(b) {
+            let written = has_tombstone(b);
+            if written {
                 assert!(
                     holds(b, CLEAN) || remotes::there(&two).iter().any(|s| s.contains(CLEAN)),
                     "lost the new snapshot after {at}"
                 );
             }
-            resume(b, at);
+            // After the note's removal the kill lost only the reply. Check the
+            // finished scrub before a separate sync can fetch the session.
+            if written && note(b).is_none() {
+                assert!(!holds(b, SECRET), "the old transcript after {at}");
+            } else {
+                resume(b, at);
+            }
             assert_eq!(holds(b, CLEAN), consent == "none", "after {at}");
+            assert_eq!(b.refs().contains(&session_name(KEY)), consent == "none");
             assert_eq!(two.session_on_remote(KEY).is_some(), consent == "all");
+            if consent == "all" {
+                let texts = remotes::there(&two);
+                assert!(
+                    matches!(texts.as_slice(), [text] if text.contains(CLEAN) && !text.contains(SECRET)),
+                    "wrong replacement on the remote after {at}"
+                );
+            }
         });
+
+        // D86.5. A subsequent sync keeps the clean tree fetched to check for
+        // old snapshots under the remote's ref, never as a local capture.
+        let remote = two.session_on_remote(KEY);
+        let ran = b.run(SYNC);
+        assert_eq!(ran.status, 0, "{ran:?}");
+        let receipt = b
+            .kept()
+            .into_iter()
+            .find(|(name, _)| name == &session_name(KEY))
+            .map(|(_, commit)| commit);
+        assert_eq!(receipt, remote);
+        assert_eq!(two.session_on_remote(KEY), remote);
+        assert_eq!(b.refs().contains(&session_name(KEY)), consent == "none");
+        assert!(note(b).is_none(), "{ran:?}");
+        assert!(holds(b, CLEAN) && !holds(b, SECRET));
     }
 }
 
