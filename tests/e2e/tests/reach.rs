@@ -697,6 +697,65 @@ fn a_push_that_did_not_happen_publishes_nothing() {
     });
 }
 
+// REQ-SYNC-008: the remote may already have a shareable commit. Its presence alone says nothing
+// about the outcome of a push of a later, unrelated commit.
+#[test]
+fn a_push_that_did_not_happen_cannot_publish_earlier_work() {
+    with_each_git(|git| {
+        let scene = Scene::new(git);
+        let (a, shared) = (&scene.a, scene.shared());
+        let (session, commit) = automatic(&scene);
+        a.git(&["push", "--no-verify", "origin", "main"]);
+        let before = shared.refs();
+        assert_eq!(before["refs/heads/main"], commit);
+        assert!(shared_refs(&shared).is_empty());
+        scene.commit(a, "unrelated");
+
+        assert_eq!(push_to_the_end(a, &["--dry-run", "origin", "main"]).0, 0);
+        assert_eq!(shared.refs(), before, "after a dry run");
+        let log = refuse(&scene.remote, "refs/heads/", "no pushes today");
+        let (status, printed) = push_to_the_end(a, &["origin", "main"]);
+        assert_ne!(status, 0);
+        assert!(printed.contains("no pushes today"));
+        assert_eq!(lines(&log), 1);
+        assert_eq!(shared.refs(), before, "after a rejected push");
+        let_in(&scene.remote);
+
+        assert_eq!(push_to_the_end(a, &["origin", "main"]), silent());
+        session.is_on(&shared);
+        assert_eq!(links(&shared), pairs(&[(&commit, &session)]));
+    });
+}
+
+// REQ-SYNC-008, REQ-SYNC-002: the right object on another ref or at a different endpoint
+// cannot establish that the update happened. A real push of an annotated tag can.
+#[test]
+fn a_push_must_update_the_proposed_ref_at_the_pushed_endpoint() {
+    with_each_git(|git| {
+        let scene = Scene::new(git);
+        let (a, shared) = (&scene.a, scene.shared());
+        let (session, _) = automatic(&scene);
+        a.git(&["push", "--no-verify", "origin", "main"]);
+        let before = shared.refs();
+        for target in ["main", "main:refs/heads/copy"] {
+            assert_eq!(push_to_the_end(a, &["--dry-run", "origin", target]).0, 0);
+            assert_eq!(shared.refs(), before, "{target}");
+        }
+        let other = scene.add_remote(a, "other");
+        a.git(&["config", "remote.origin.pushurl", text(&other.dir)]);
+        share(a, "all");
+        assert_eq!(push_to_the_end(a, &["--dry-run", "origin", "main"]).0, 0);
+        assert_eq!(shared.refs(), before);
+        assert!(Store::of_remote(&other).refs().is_empty());
+
+        a.git(&["config", "--unset", "remote.origin.pushurl"]);
+        share(a, "all");
+        a.git(&["tag", "-a", "-m", "new tag", "v1"]);
+        assert_eq!(push_to_the_end(a, &["origin", "v1"]), silent());
+        session.is_on(&shared);
+    });
+}
+
 // REQ-SYNC-005, REQ-SYNC-008: a server that refuses would be asked at every push, for ever. (Scenario 15.)
 #[test]
 fn a_refusal_is_not_tried_again_at_the_next_push() {
