@@ -737,15 +737,30 @@ fn a_paused_round_defers_silent_ancestry() {
     );
 }
 
-// REQ-PRIV-004. The lock protects this replacement of the shared state just as it protects an import.
-// model: Watching.NoPrivateEvidence
+// REQ-PRIV-004, REQ-CAPTURE-008. The lock protects this replacement of the shared state just as it protects an import.
+// model: Watching.NoPrivateEvidence, Watching.RetryCountStays
 #[test]
 fn a_purge_removes_the_observations_of_its_session() {
     let (fixture, _, _, _) = behind();
     let session = codex(CODEX_ID);
     fixture.drain_with(&mut at(&fixture, 12));
-    assert!(fixture.tried().contains(session.id().as_str()));
+    let tried = fixture.tried();
+    assert!(tried.contains(session.id().as_str()));
+    // Keep the real observation and put another waiting decision and an unrelated failure beside it.
+    let (watched, waiting, failed) = (name(2), name(3), name(4));
+    let together = tried.replace(
+        &format!(r#""decided":["{watched}"],"events":{{}}"#),
+        &format!(r#""decided":["{watched}","{waiting}"],"events":{{"{failed}":2}}"#),
+    );
+    assert_ne!(together, tried);
+    fs::write(format!("{}/state/tried", fixture.register()), together).unwrap();
     let purged = run_on(&["purge", session.as_str()], &mut at(&fixture, 13));
     assert_eq!((purged.status, purged.err.as_str()), (0, ""));
-    assert!(!fixture.tried().contains(session.id().as_str()));
+    let after = fixture.tried();
+    assert!(!after.contains(session.id().as_str()));
+    // The last watch is gone, so this is version 1 again. Only its decision goes with it.
+    assert_eq!(
+        after,
+        format!(r#"{{"decided":["{waiting}"],"events":{{"{failed}":2}},"t":"tried","v":1}}"#)
+    );
 }
