@@ -362,6 +362,29 @@ GITREGISTER_TESTS=whole cargo test --offline --locked -p gitregister \
   --test cli -- --exact fetch::stalled::a_stalled_pack_releases_the_lock_and_the_next_reader_takes_the_event
 ```
 
+### An oversized ledger in text and JSON
+
+The [partial history test](../../../crates/cli/tests/cli/partial.rs)
+put 8,193 links of 65,536 bytes each under one commit. The first
+8,192 alone reach the 512 MiB limit. At `6c7da97` the test failed
+twice because the text helper required empty standard output even
+for a JSON error. [FORMATS §8](../../spec/FORMATS.md) requires
+an error document for that request.
+
+At `949a734` both full queries require exit 2 and the exact diagnostic
+with the ledger ID. Only the JSON request writes the error document
+on standard output. Both narrower queries must succeed with exactly
+the newer commit and no sessions. The test body passed in 81.07 s
+through a focused driver using the original dev CLI and Git 2.56.1.
+A separate run of the four commands agreed. Replaying the responses
+with missing JSON, an extra commit, an incorrect status or missing
+standard error failed the corresponding checks. To run with Cargo, use
+
+```sh
+GITREGISTER_TESTS=whole cargo test --offline --locked -p gitregister \
+  --test cli -- --exact partial::a_commit_whose_links_alone_exceed_the_limit
+```
+
 ### Child process cleanup
 
 The [host report](M7-5-143.md#when-the-shell-joins-but-has-no-time-to-run)
@@ -628,6 +651,17 @@ two benchmark cases on a fresh copy. The marked 4 KiB commit
 (`learn_all`) took 5,153 ms with 25 Git processes. The rebase of
 100 commits took 5,822 ms with 14. This isolates those cases from
 the earlier large sessions. The full sequence remains unverified.
+
+The repeat used an isolated copy of the [installed release](#installed-release-binaries)
+from `b26d14d` with the same digest. The benchmark finds running
+drains by the executable path. This copy let it distinguish its own
+drains from those in the parallel [packing trial](M3-23-packing.md).
+With the same small fixture and Git 2.56.1, the 30 MiB capture
+took 97,013 ms and the import took 95,083 ms. After the unchanged
+session, the wait for the next drain again exceeded 120 seconds.
+At more than six minutes the detached process was waiting for
+`git gc`, with `repack` and `pack-objects` still running. All those
+processes subsequently exited. No duration or limit was changed.
 
 The [earlier report](../../perf/REPORT.md) uses the reference size.
 REQ-NFR-004 and REQ-NFR-005 still need the complete workload and
