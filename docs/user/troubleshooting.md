@@ -55,6 +55,19 @@ anything. Keep a backup of any remaining damaged files.
 
 Check `git register status` for a pause, waiting events or the last failure. A Codex sandbox can allow edits in the worktree while restricting `.git`. Run the checks from a shell with access to the common Git directory. Review `git register scan --dry-run` before recovering missed sessions. You can also import a known transcript and make a manual link.
 
+If Git cannot identify the repository within two seconds, a hook
+can return without recording the event. The commit or push still
+goes ahead. There may be no entry in `status` because the hook never
+found the place to write the log. This can happen on a heavily loaded
+machine.
+
+Once the machine has caught up, check `git register show HEAD` for
+the expected link. Preview recovery with `git register scan --dry-run`.
+If the proposed links look right, run `git register scan`. A scan can
+only use evidence that still exists. For a missed push, check the
+sharing settings in `git register status`. If you intended to update
+`origin`, run `git register sync origin`.
+
 ## A network operation waits
 
 Check Git’s credentials and the remote URL from a foreground shell. A credential helper can open its own window even if terminal prompts are disabled. Gitregister cannot dismiss that window. Configure a noninteractive helper for automation. If signing needs a passphrase, finish the foreground operation with your signing agent available.
