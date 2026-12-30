@@ -54,6 +54,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   IDs, not test outcomes.
 - [x] `python3 -I scripts/qa/pipelines.py` exercised 28 job outcomes across
   two definitions. No hosted pipeline was started.
+- [x] [Policy and forge commands](reports/verification-integration.md#policy-and-forge-commands)
+  at `6c7da97`. All 8 policy, 34 forge sync, 43 comment and 14 harness
+  cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
   format checks and `nixfmt --check flake.nix` passed on `6c7da97`.

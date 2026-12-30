@@ -4,6 +4,9 @@ This record accompanies the [completion checklist](../COMPLETION.md).
 The reference is [the verification layer](../../spec/PRODUCT.md)
 and the exit conditions in the [roadmap](../ROADMAP.md).
 
+GATE-BLOCKED: Both gate runs timed out on small protocol models.
+The checks below give the scope and revision of each result.
+
 ## Two clones on Linux
 
 Revision `6c7da97fb30208097550cc2d23c2eb6665ae32ac` has the same tree
@@ -58,6 +61,31 @@ sha256sum target/debug/gitregister target/debug/git-register
 The [two-process trial](M3-22-drains-without-locks.md) used these dev
 libraries, with a separate driver to control the clock and the order
 of Git calls. The ordinary-lock control used the stock binary.
+
+## Policy and forge commands
+
+The end-to-end run at `6c7da97` used the dev executable above. Four
+targets passed all 99 tests. To run just these targets after the build,
+use the same pinned shell and target directory.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=2 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
+  CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 \
+  cargo test --offline --locked --no-fail-fast -p e2e \
+  --test check --test forge --test forge_comment --test harness
+```
+
+| Target | Passed | What it exercised |
+|---|---:|---|
+| [check](../../../tests/e2e/tests/check.rs) | 8 | Policy decisions and exit codes |
+| [forge](../../../tests/e2e/tests/forge.rs) | 34 | Attribution from merge and pull requests, invalid responses, and concurrent links and withdrawals |
+| [forge_comment](../../../tests/e2e/tests/forge_comment.rs) | 43 | Preview, comment updates, withdrawn links and work by another clone |
+| [harness](../../../tests/e2e/tests/harness.rs) | 14 | Test isolation, including the transport stand-ins |
+
+The tests use local stand-ins for GitHub and GitLab. They do not check
+the permissions of a real token, the behaviour of a hosted pipeline or
+the rendering of a posted comment. The [earlier GitLab trial](../reviews/M5-9-real-gitlab-trial.md)
+covered sync on an older revision.
 
 ## Timing-sensitive tests
 
@@ -157,3 +185,9 @@ each configuration separately. They included both purge loss cases,
 `RealSource`, `SourceBatches`, `SessionEvidence`, `Watching`,
 `Workspaces` and `AutoSyncMarkers`. These results leave the gate
 red. See [Linux validation](M7-4-linux.md) for the sandbox limitation.
+
+An earlier diagnostic run used `TLA_WORKERS=1 TLA_FAST_TIMEOUT=1200
+scripts/qa/tla.sh fast`. Eleven of the 37 configurations in that list
+completed (634,189 distinct states in total). Twenty-six timed out.
+The run took 615 minutes and 56 seconds. Both the list and some models
+changed during the run, so these passes cannot be added to the 15 above.
