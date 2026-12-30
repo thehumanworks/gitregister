@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-all 146 original commits through `c596b24` were pushed to the separate
+all 162 original commits through `42ed008` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`c596b24` had the same tree as draft head `f21b3d5`. The pull request
+`42ed008` had the same tree as draft head `106a1b8`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -106,6 +106,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   At `49194fc` eight focused cases passed. Both Gits retained a real
   rejection diagnostic while suppressing advice about the empty graft
   file. Three negative controls caught the old or altered settings.
+  Both Gits also found the [unsigned ancestor](reports/M7-5-history.md#an-unsigned-ancestor-behind-a-local-graft)
+  hidden from the plain Git control. The two altered controls failed.
 - [x] [Oversized ledger](reports/verification-integration.md#an-oversized-ledger-in-text-and-json).
   The focused driver for `949a734` checked both output formats,
   the 512 MiB limit and the readable narrow range. Four controls
@@ -126,6 +128,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
   and 200 pairs of pauses. All [100,000 simulated schedules](reports/M3-22-drains-without-locks.md#extended-schedule-trial)
   passed, with seeds 0 through 99,999.
+- [x] [M3-23 packing](reports/M3-23-packing.md#both-git-versions-on-the-installed-release).
+  Both Git versions processed ten growing captures in each of two stores.
+  The intact stores passed Git integrity checks. Each damaged store
+  logged exactly two errors at the expected threshold crossings.
 - [x] [Offline release install](reports/verification-integration.md#installed-release-binaries)
   at `b26d14d`. Both Git versions passed the command, help and demo
   checks. A separate installation with a fresh target is still due.
@@ -139,6 +145,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   All three built. The hooks and ledger commands finished.
   The drain sequence timed out. The earlier release executable, load
   and reduced size rule out using these numbers to close M7.
+- [x] [Full SHA-1 fixture](reports/M7-8-sync-ledger.md#completed-sha-1-fixture).
+  All 100,000 distinct ledger links matched the commit trailers. The
+  10,000 commits had ten links each and the 20,000 sessions appeared
+  five times each. These are checks of the fixture, independent of timing.
 - [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
