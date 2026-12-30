@@ -585,6 +585,13 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
   scan::steps::what_a_scan_captures_is_told_to_the_commits_that_wait
 ```
 
+At `bd99338` the compiled CLI test executable (`6614750f`, first
+eight SHA-256 digits) passed the control in 22.75 s and the two
+interruption cases in 4,555.39 s. These use the in-process driver
+with real Git. The executable's digest was unchanged between runs.
+Under Cargo the control passed again in 19.41 s. The three earlier
+discovery failures also passed together in 118.52 s.
+
 ### The last reply of a scrub
 
 The selection at `92e03ee` passed 17 of the 18 scrub tests.
@@ -623,7 +630,22 @@ failed, this time on the commit comparison.
 The same reduced harness ran the entire revised test against the
 `92e03ee` libraries. All 48 interruption points passed in 2,119.69 s,
 22 with `none` and 26 with `all`. The checkout adds a requirement
-comment to that test body. The ordinary Cargo repeat is separate.
+comment to that test body.
+
+At `bd99338` the ordinary Cargo test passed with all four remote
+controls in 1,569.19 s. These cover a reader without consent, the
+wait for the last remote, keeping an unsent replacement and sending
+one only with consent for that session.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --offline --locked -p gitregister --test cli -- --exact \
+  scrub::steps::the_redacted_transcript_is_always_somewhere \
+  scrub::remotes::a_reader_can_confirm_a_scrub_without_sharing_the_session \
+  scrub::remotes::a_temporary_copy_waits_for_the_last_remote_then_goes \
+  scrub::remotes::what_was_sent_nowhere_is_kept_here \
+  scrub::remotes::only_a_consent_to_share_this_session_sends_its_replacement
+```
 
 ### A pending push and its clock
 
@@ -1160,6 +1182,14 @@ it. On both Gits the middle subject was unavailable, `log` and
 `show` reported incomplete information in JSON, the adjacent
 messages remained readable, and `blame` returned all three lines.
 There was no memory assertion for this history.
+
+The unoptimised [corrected draft](#repeat-on-the-corrected-draft)
+reached the `log` command in all three histories on Git 2.56.1.
+Each invocation exceeded 120 s. In the oversized-message case it
+was `log --json main~1`. The two other cases used plain `log` in
+the original history and the clone respectively. The fourth test,
+which checks a missing memory reading, passed. This run supplied
+no memory verdict for any of the three large histories.
 
 ## Timing-sensitive tests
 

@@ -231,9 +231,14 @@ targets GitHub `main`. No GitLab branch was pushed.
   marker disappeared in the offline command trial. The corrected
   test passed twice in a focused harness and caught three controls.
   It also passed alongside the one-hour expiry case under Cargo.
+- [x] [Interrupted scans](reports/verification-integration.md#a-capture-note-during-an-interrupted-scan).
+  The revised capture check, the interruption sweep and the queued
+  commit check passed at `bd99338`. The three earlier scan discovery
+  failures passed together again.
 - [x] [Interrupted scrub](reports/verification-integration.md#the-last-reply-of-a-scrub).
   All 48 interruptions passed in a focused harness and both negative
-  controls failed. The combined Cargo checks are pending.
+  controls failed as expected. The same test and four remote cases
+  passed together under Cargo at `bd99338`.
 - [x] [Reader cleanup](reviews/integration-2026-12-29.md) passed the
   original two-clone test on both Gits. Seven scrub tests, three ledger
   tests and two lockless drain tests passed in the focused CLI run.
