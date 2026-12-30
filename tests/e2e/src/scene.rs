@@ -13,7 +13,8 @@ use crate::sandbox::LocalTransport;
 use crate::json::quote;
 use crate::transport::{LEDGER, script, url};
 use crate::{
-    Env, Format, Json, Repo, Run, Sandbox, Started, Store, Transcript, fake, sha256, text,
+    Agent, Env, Format, Json, Program, Repo, Run, Sandbox, Started, Store, Transcript, fake,
+    sha256, text,
 };
 
 /// How long a wait for something that another process does may take. Each wait ends as soon as it is there.
@@ -113,6 +114,10 @@ pub struct Session {
 impl Session {
     /// A session that worked in `dir` only.
     pub fn new(dir: &Path, name: &str) -> Session {
+        Self::with_provider(dir, "my-agent", name)
+    }
+
+    fn with_provider(dir: &Path, provider: &str, name: &str) -> Session {
         let seed = u64::from_str_radix(&sha256::hex(name.as_bytes())[..6], 16).expect("hex digits");
         let mark = |what: &str, n: u64| format!("{what}{}", fake::letters(seed * 4 + n, 16));
         let (title, prompt, answer) = (mark("title", 1), mark("prompt", 2), mark("answer", 3));
@@ -120,7 +125,7 @@ impl Session {
             .into_iter()
             .find(|fake| fake.kind == "github-token")
             .expect("a token");
-        let transcript = Transcript::new("my-agent", name)
+        let transcript = Transcript::new(provider, name)
             .header("agent", "My Agent")
             .header("model", "m-1")
             .cwd(dir)
@@ -163,14 +168,28 @@ impl Session {
         repo.register(&["import", &self.save(sandbox)]).ok();
     }
 
+    /// The same session in two formats: generic for explicit import, native in the agent's folder for the drain (§5.3).
+    pub fn for_queue(sandbox: &Sandbox, repo: &Repo) -> (Session, Agent) {
+        let mut agent = Agent::past(sandbox, Program::ClaudeCode, &repo.dir, 1, 1_766_430_000);
+        let session = Self::with_provider(&repo.dir, agent.program.provider(), &agent.native);
+        agent.prompt(&session.title);
+        agent.prompt(&session.prompt);
+        let call = agent.open_call(&repo.dir, "env");
+        agent.close_call(call, &session.secret);
+        agent.response(&session.answer);
+        (session, agent)
+    }
+
     /// Leaves in the queue of `repo` what an agent's hook writes at the end of the session (FORMATS §6). No hook runs, so
     /// no drain in the background takes it. Gives back the file of the event.
-    pub fn leave_event(&self, sandbox: &Sandbox, repo: &Repo) -> PathBuf {
+    pub fn leave_event(&self, agent: &Agent, repo: &Repo) -> PathBuf {
+        assert_eq!(self.key, agent.key());
         let event = format!(
-            r#"{{"at":1766430000,"cwd":{},"native":"{}","phase":"end","provider":"my-agent","t":"session","transcript":{},"v":1}}"#,
+            r#"{{"at":1766430000,"cwd":{},"native":"{}","phase":"end","provider":"{}","t":"session","transcript":{},"v":1}}"#,
             quote(text(&repo.dir)),
-            self.name,
-            quote(&self.save(sandbox)),
+            agent.native,
+            agent.program.provider(),
+            quote(text(&agent.transcript)),
         );
         let events = repo.register_dir().join("events");
         std::fs::create_dir_all(&events).expect("a directory");
@@ -196,7 +215,7 @@ impl Session {
         self.name_of_ref().replacen("refs/register/", &at, 1)
     }
 
-    /// The path of the transcript that the last [`Session::import`] or [`Session::leave_event`] wrote.
+    /// The path of the transcript that the last [`Session::import`] wrote.
     pub fn file(&self, sandbox: &Sandbox) -> PathBuf {
         sandbox.path(&format!("{}.jsonl", self.name))
     }

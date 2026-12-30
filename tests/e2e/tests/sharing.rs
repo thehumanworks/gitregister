@@ -778,10 +778,10 @@ fn a_dry_run_takes_in_what_waits() {
     with_each_git(|git| {
         let scene = Scene::new(git);
         let (a, shared) = (&scene.a, scene.shared());
-        let session = Session::new(&a.dir, "run_1");
+        let (session, agent) = Session::for_queue(&scene.sandbox, a);
         session.link(a, "HEAD");
         share(a, "all");
-        let event = session.leave_event(&scene.sandbox, a);
+        let event = session.leave_event(&agent, a);
         assert!(a.store().entries(&session.key).is_empty());
 
         let announced = about(&document(a, &["sync", "origin", "--dry-run"], 0), "origin");

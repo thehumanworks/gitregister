@@ -139,10 +139,19 @@ fn a_purged_session_cannot_come_back() {
     with_each_git(|git| {
         let scene = Scene::new(git);
         let (a, b, shared) = (&scene.a, &scene.b, scene.shared());
-        let session = shared_session(&scene, "run_1");
+        let (session, mut agent) = Session::for_queue(&scene.sandbox, a);
+        session.link(a, "HEAD");
+        share(a, "all");
+        // Prove the same event captures this file before the tombstone exists.
+        let first = session.leave_event(&agent, a);
+        sync_well(a);
+        assert!(!first.exists());
+        session.is_on(&shared);
+        quiet(b, &["fetch", "origin"]).ok();
         // An event of it waits while the command runs.
         let late = session.grown("saidlater");
-        let event = late.leave_event(&scene.sandbox, a);
+        agent.response("saidlater");
+        let event = late.leave_event(&agent, a);
         quiet(a, &["purge", &session.key]).ok();
         assert!(!event.exists(), "the event still waits");
         sync_well(b);
@@ -156,7 +165,7 @@ fn a_purged_session_cannot_come_back() {
                 let result = document(repo, &["import", &file], 0);
                 assert_eq!(result.at("result").text(), "purged", "{name}");
             }
-            let event = late.leave_event(&scene.sandbox, repo);
+            let event = late.leave_event(&agent, repo);
             e2e::eventually(
                 "the event of the purged session was consumed",
                 || {
