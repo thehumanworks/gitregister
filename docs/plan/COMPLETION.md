@@ -82,6 +82,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
   and 200 pairs of pauses. The extended schedule run is separate.
 - [ ] Integrated suites and offline installation.
+- [x] [Small fixtures](reports/verification-integration.md#performance-fixture-on-linux).
+  All three built. The hooks and ledger commands finished.
+  The drain sequence timed out. The earlier release executable, load
+  and reduced size rule out using these numbers to close M7.
 - [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
