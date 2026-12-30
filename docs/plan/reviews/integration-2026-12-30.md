@@ -59,3 +59,21 @@ reading let the start retire with the old scope. The
 [scope regression](../../../crates/core/tests/drain/round.rs) checks
 that the start waits and the snapshot becomes mixed after resume.
 A first start alone still requests no capture.
+
+## Unavailable stored evidence
+
+On the Linux binary at `949a734`, a synthetic Claude session attempted
+a write to an excluded path. The cached edit list omitted that call.
+After its source file disappeared, deleting its stored ref or pointing
+that ref at a damaged tree let a later named marker create a link.
+A separate Codex case kept the ledger and a queued marker, removed
+the ref and changed the exclusion. Both `scan --dry-run --json` and
+`scan --json` reported two commits examined and one new link.
+The link appeared in `show --json`.
+
+With an active exclusion rule and an inconclusive check, the drain
+now withholds even a marker link. The error remains a failed read
+for the retry counter and log. Treating it as a proven exclusion
+would have retired a pending capture. The [drain cases](../../../crates/cli/tests/cli/drain/excluded_since.rs)
+and [scan cases](../../../crates/cli/tests/cli/scan/excluded.rs)
+cover the missing evidence and controls where a link remains valid.

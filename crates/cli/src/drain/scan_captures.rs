@@ -352,9 +352,9 @@ fn what(looked: &Looked, is_stored: bool, was_there: bool) -> Option<What> {
         Looked::Excluded => What::Excluded,
         Looked::Refused(Refused::TooLarge | Refused::Limit) => What::TooLarge,
         Looked::Refused(Refused::Newer) => What::Newer,
-        Looked::Refused(Refused::OtherSession | Refused::Outside) | Looked::Failed(_) => {
-            What::Unreadable
-        }
+        Looked::Refused(Refused::OtherSession | Refused::Outside)
+        | Looked::Failed(_)
+        | Looked::Withheld(_) => What::Unreadable,
         Looked::Refused(Refused::Begun)
         | Looked::Paused
         | Looked::Remembered(_)

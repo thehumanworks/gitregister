@@ -144,8 +144,9 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         for session in absent {
             // Somebody imported it, or another file of it was captured, and the store says enough.
             let stored = match self.is_withheld(session, &[]) {
+                Ok(false) => self.stored_facts(session, None).map(Looked::AsCaptured),
                 Ok(true) => Some(Looked::Excluded),
-                _ => self.stored_facts(session, None).map(Looked::AsCaptured),
+                Err(fault) => Some(Looked::Withheld(fault)),
             };
             let stored = match stored {
                 Some(looked) => Searched::Stored {
@@ -337,7 +338,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
                     None => return Vec::new(),
                 }
             }
-            Looked::Failed(_) => match self.parent(ask.session) {
+            Looked::Failed(_) | Looked::Withheld(_) => match self.parent(ask.session) {
                 Some(parent) => parent,
                 None => return Vec::new(),
             },

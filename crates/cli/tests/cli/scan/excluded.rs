@@ -5,6 +5,7 @@ use std::fs;
 use register_core::drain::{Parsed, SessionState};
 use register_core::event::{Body, Phase};
 use register_core::ids::SessionKey;
+use register_kernel::names::session_ref;
 
 use super::number;
 use crate::antigravity::{ID, conversation};
@@ -12,7 +13,7 @@ use crate::drain::commits::{BEGIN, link, made};
 use crate::drain::excluded_since::{place_of, said, talked};
 use crate::drain::waiting::at;
 use crate::drain::{CODEX, CODEX_ID, absolute, codex, name, spoke};
-use crate::{Fixture, run_on, write};
+use crate::{Fixture, git, run_on, write};
 
 // REQ-PRIV-004, REQ-LINK-008: a session was recorded and linked before somebody excluded a file of it. Whatever became of its
 // transcript, no scan links a commit to it from then on, and the link that it has stays.
@@ -67,7 +68,7 @@ fn a_recorded_session_that_is_excluded_since_is_not_linked() {
 // excluded since. The scan decides the commit and does not link it to that one.
 #[test]
 fn a_marker_of_a_session_that_is_excluded_since_gives_no_link() {
-    for is_excluded in [false, true] {
+    for (is_excluded, lost) in [(false, false), (true, false), (true, true)] {
         let fixture = Fixture::with_store("sha1");
         fixture.begun_at(0);
         let own = fixture.commit(11, &["x"]);
@@ -87,10 +88,26 @@ fn a_marker_of_a_session_that_is_excluded_since_gives_no_link() {
         fixture.queue(2, made(&fixture.code, 200, &later, &markers));
         fixture.drain_with(&mut at(&fixture, 210));
         assert_eq!(fixture.queued(), [name(2)]);
-        let mut machine = at(&fixture, 300);
-        machine.drains = true;
-        let ran = run_on(&["scan"], &mut machine);
-        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        // The drain saw the exclusion. A scan still sees the marker if the local ref disappears.
+        if lost {
+            let name = session_ref(codex(CODEX_ID).id().as_str()).unwrap();
+            git(fixture.store(), &["update-ref", "-d", &name]);
+            // The old path no longer matches, but without the bytes the new rule is inconclusive.
+            git(&fixture.code, &["config", "register.exclude", "other.txt"]);
+        }
+        for more in [&["--dry-run"][..], &[]] {
+            let mut machine = at(&fixture, 300);
+            machine.drains = true;
+            let ran = run_on(&[&["scan", "--json"][..], more].concat(), &mut machine);
+            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+            let document = ran.json();
+            assert_eq!(number(&document, "commits.looked"), 2);
+            assert_eq!(
+                number(&document, "links"),
+                0,
+                "{is_excluded} {lost} {more:?}"
+            );
+        }
         let expected = link(codex(CODEX_ID), "agent", &["env:codex"]);
         let expected = Vec::from_iter((!is_excluded).then_some(expected));
         assert_eq!(fixture.links_at(&later, 301), expected);

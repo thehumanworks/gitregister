@@ -531,7 +531,7 @@ impl Applied {
                     // Nothing is wrong with it. While a commit waits for more, each round would say it again.
                     Looked::Refused(Refused::Begun) if !told.contains(main) => continue,
                     Looked::Refused(refused) => Kind::from(*refused),
-                    Looked::Failed(fault) => Kind::from(*fault),
+                    Looked::Failed(fault) | Looked::Withheld(fault) => Kind::from(*fault),
                     _ => match self.failed.get(session) {
                         Some(kind) => *kind,
                         None => continue,

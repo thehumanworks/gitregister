@@ -28,7 +28,11 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     ) -> Looked {
         let is_settled = match &looked {
             Looked::Read { decision, .. } => !matches!(decision, Decision::Unchanged { .. }),
-            Looked::Purged | Looked::Excluded | Looked::Remembered(_) | Looked::NoRoom => true,
+            Looked::Purged
+            | Looked::Excluded
+            | Looked::Withheld(_)
+            | Looked::Remembered(_)
+            | Looked::NoRoom => true,
             Looked::AsCaptured(_) | Looked::Paused | Looked::Refused(_) | Looked::Failed(_) => {
                 false
             }
@@ -36,15 +40,16 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         if is_settled {
             return looked;
         }
+        // A failed look still admits a named marker. Only a conclusive check may do that.
         match self.is_withheld(session, &ask.directories) {
-            Ok(true) => Looked::Excluded,
             Ok(false) => looked,
-            Err(fault) => Looked::Failed(fault),
+            Ok(true) => Looked::Excluded,
+            Err(fault) => Looked::Withheld(fault),
         }
     }
 
     /// Whether `register.exclude` covers the session by what the store has of it. `directories` are those that are known of it beside
-    /// those in its state file. False when the store has nothing.
+    /// those in its state file. No current snapshot is different from one whose bytes cannot be checked.
     pub fn is_withheld(
         &mut self,
         session: &SessionKey,
@@ -56,6 +61,9 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         if let Some(known) = self.withheld.get(session) {
             return Ok(*known);
         }
+        // A batch read can have failed. Require an answer from the ledger before assuming absence.
+        let view = self.view.as_mut().ok_or(Fault::Git)?;
+        view.learn(self.machine, self.around.layout, [session])?;
         let is_withheld = match self.stored_snapshot(session) {
             Some(snapshot) => self.covers(session, &snapshot, directories)?,
             None => false,
@@ -90,7 +98,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         let content = store.read_session_content(session, Some(snapshot));
         let content = content.map_err(|_| Fault::Git)?;
         let Some(transcript) = content.as_ref().and_then(|content| content.transcript()) else {
-            return Ok(false);
+            return Err(Fault::Missing);
         };
         let known = Known {
             session: Some(session.native()),
