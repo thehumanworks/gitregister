@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-all 114 original commits through `3685f99` were pushed to the separate
+all 125 original commits through `c1e2d16` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In a new bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`3685f99` had the same tree as draft head `f00c153`. The pull request
+`c1e2d16` had the same tree as draft head `c531773`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -59,9 +59,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `6c7da97`.
+  format checks and `nixfmt --check flake.nix` passed on `c1e2d16`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
-  passed at `b26d14d`, including the reader cleanup and two late-rebase cases.
+  passed at `c1e2d16`, including the reader cleanup, late-rebase cases and
+  the corrected waiting-child tests.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -97,7 +98,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   tests and two lockless drain tests passed in the focused CLI run.
 - [x] [Deletion and withdrawal](reports/M4-6b-e2e-deletion.md). All
   24 deletion cases passed on the integrated dev build at `6c7da97`,
-  including the five that failed in the earlier run.
+  including the five that failed in the earlier run. See the stronger
+  queued-event check below.
+- [x] [Queued capture, purge and incomplete clones](reports/verification-integration.md#queued-captures-and-partial-clones).
+  The four focused cases passed on both Gits. The two negative controls
+  failed as expected. The fixtures are together at `b8fc903`.
 - [x] [First independent review](reviews/integration-2026-12-29.md).
   All three findings have changes in the tree. Seven new regressions
   reproduced the faults on the earlier product. The same tests and a

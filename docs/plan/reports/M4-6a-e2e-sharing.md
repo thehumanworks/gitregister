@@ -1,5 +1,12 @@
 # M4-6a-e2e-sharing: report
 
+## Integration
+
+The [queued capture and partial clone results](verification-integration.md#queued-captures-and-partial-clones)
+cover the two older failures and the reason for each change. Both Git
+versions passed the focused cases, including the shallow clone and
+purge controls. The rounds below describe earlier revisions.
+
 ## Round 2: the decisions of D50
 
 The list below is decided (DECISIONS D50, dev `cab5053`), and the tests now demand the decided reading. There are 60 tests: 39 in `sharing.rs`, 21 in `transport.rs`.
