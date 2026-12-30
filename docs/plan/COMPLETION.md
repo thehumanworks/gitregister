@@ -87,6 +87,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   [integration report](reports/verification-integration.md).
 - [x] [Drain and library tests](reports/verification-integration.md#drain-and-library-tests).
   Six library targets passed 177 tests and eight core targets passed 128.
+  The adapter, render, serve and performance packages passed 353 tests
+  at `6c7da97`, including five of the same library tests.
   All 303 fixed drain cases passed with the D106 fixtures at `fc3df08`.
   The 17 generated drain tests are separate.
 - [ ] [Additional core targets](reports/verification-integration.md#core-selection-on-a-long-chain).
@@ -199,10 +201,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   A repeated push to the same remote counted twice. Only the expired
   marker disappeared in the offline command trial. The corrected
   test passed twice in a focused harness and caught three controls.
-- [ ] [Interrupted scrub](reports/verification-integration.md#the-last-reply-of-a-scrub).
-  Both final writes passed in a focused harness and the two negative
-  controls failed. The sweep across every earlier write and the
-  combined Cargo checks are pending.
+- [x] [Interrupted scrub](reports/verification-integration.md#the-last-reply-of-a-scrub).
+  All 48 interruptions passed in a focused harness and both negative
+  controls failed. The combined Cargo checks are pending.
 - [x] [Reader cleanup](reviews/integration-2026-12-29.md) passed the
   original two-clone test on both Gits. Seven scrub tests, three ledger
   tests and two lockless drain tests passed in the focused CLI run.
@@ -226,9 +227,12 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
   Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
 - [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).
-  `Drain.news.cfg` and `Drain.cfg` completed all three temporal
-  branches with 61,819 and 78,591 distinct states respectively.
-  They needed 70 and 63 minutes under load.
+  `Drain.news.cfg`, `Drain.cfg` and `Drain.files.cfg` completed all three
+  temporal branches with 61,819, 78,591 and 121,480 distinct states.
+  They needed 70, 63 and 67 minutes under load.
+- [x] [Fast configurations of the twelve changed models](reports/verification-integration.md#other-configurations-of-the-changed-models).
+  All 22 have a result without errors. Thirteen came from the Nix
+  check and nine from separate diagnostics with longer limits.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small
