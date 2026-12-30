@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-all 162 original commits through `42ed008` were pushed to the separate
+all 172 original commits through `e8390a4` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`42ed008` had the same tree as draft head `106a1b8`. The pull request
+`e8390a4` had the same tree as draft head `5426655`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -64,7 +64,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
   clone in the single-remote signature assertion. Using a borrowed slice
   at `e024437` kept the same expected value. The incremental workspace
-  check passed in 59.32 s.
+  check passed in 59.32 s. The same checks passed with the performance
+  report and repair changes at `e8390a4`. Clippy took 11 min.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -126,6 +127,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   early failed the check on the first attempt.
 - [x] [Complete store target](reports/verification-integration.md#store-suite-after-the-fixes).
   At `56156f1`, all 207 tests passed, including the twelve earlier failures.
+- [x] [Git collection and CLI repair](reports/verification-integration.md#what-git-removes-during-collection).
+  Both Gits discarded a loose duplicate during non-pruning collection
+  and an unfinished pack during immediate pruning. The repair cases
+  passed in a focused harness. Four negative controls failed as expected.
+  A combined Cargo run with the late purge fixture is pending.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
@@ -194,6 +200,9 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [ ] Second independent pass over the integrated fixes and evidence.
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
   Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
+- [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).
+  `Drain.news.cfg` completed all three temporal branches with 61,819
+  distinct states at depth 94. It needed 70 minutes under load.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small
