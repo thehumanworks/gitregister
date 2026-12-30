@@ -63,6 +63,43 @@ The [two-process trial](M3-22-drains-without-locks.md) used these dev
 libraries, with a separate driver to control the clock and the order
 of Git calls. The ordinary-lock control used the stock binary.
 
+## Installed release binaries
+
+In the pinned shell at `b26d14d872784270879187274d3550da7ed275b6`,
+Cargo installed the release binaries offline. The only changes from
+there through `6c7da97` were in the gate and mutation scripts. The
+installation used a separate prefix and a reusable target directory.
+The checks below use a new home outside any repository.
+
+```sh
+prefix=$(mktemp -d)
+unset GITREGISTER_REV
+cargo install --path crates/cli --locked --offline --root "$prefix"
+"$prefix/bin/gitregister-man" "$prefix/share/man/man1"
+sha256sum "$prefix/bin/gitregister" "$prefix/bin/git-register"
+(
+  for git in "$(command -v git)" "$GITREGISTER_OLD_GIT"; do
+    export PATH="$(dirname "$git"):$PATH"
+    git --version
+    bash scripts/qa/check-install.sh "$prefix" 'gitregister 0.1.0'
+    scripts/demo "$prefix/bin"
+  done
+)
+```
+
+| Installed executable | SHA-256 |
+|---|---|
+| `gitregister` | `5e44d04881095c611440ad652acdfcb0efe81619d055704175c5add0048c1622` |
+| `git-register` | `cc3ca60005f22ad860bad39790ab4debea36f92e867da3b56dfa2307a264053a` |
+
+Git 2.56.1 and 2.34.8 found both names and displayed both manuals
+through the three help commands. Mandoc warned about its outdated
+index. The content checks all passed. Both [two-clone runs](#two-clones-on-linux)
+again transferred exactly 14,998 redacted bytes for the allowed
+session and refused the private one. Each ended with a verified
+withdrawal and three successful integrity checks. The clean-target
+check for REQ-TOOL-003 uses `scripts/qa/install.sh` separately.
+
 ## Drain and library tests
 
 At `6c7da97` all 177 library tests in the following selection passed
@@ -300,6 +337,31 @@ GITREGISTER_TESTS=whole cargo test --offline --locked -p gitregister \
   --test cli -- --exact drain::waiting::a_purge_removes_the_observations_of_its_session
 ```
 
+### A reader during a stalled fetch
+
+At `6c7da97` the [stalled upload-pack test](../../../crates/cli/tests/cli/fetch/stalled.rs)
+failed twice because it expected `show HEAD` to refuse a read when
+the store already existed. [Architecture §5.1](../../spec/ARCHITECTURE.md)
+requires an answer about the recorded state with a warning that the
+pending events are missing.
+
+In a diagnostic run with both Git versions the hook drain paused 199
+times in silence. The foreground reader also paused 199 times, issued
+the waiting notice and returned the recorded HEAD with the warning.
+The stalled fetch failed with status 2. The next read captured the
+session and the next fetch succeeded. Dropping the warning from the
+captured response failed the corrected assertion.
+
+At `ffc5d5d` the test also checks the queued event byte for byte,
+the full answer before and after recovery, the recovered transcript
+and the advertised ledger. The fetch, command and cleanup limits
+remain five, twenty and three seconds. Run the integrated test with
+
+```sh
+GITREGISTER_TESTS=whole cargo test --offline --locked -p gitregister \
+  --test cli -- --exact fetch::stalled::a_stalled_pack_releases_the_lock_and_the_next_reader_takes_the_event
+```
+
 ### Child process cleanup
 
 The [host report](M7-5-143.md#when-the-shell-joins-but-has-no-time-to-run)
@@ -468,6 +530,19 @@ The Git setup timeouts occurred before any assertion about the
 program's memory use. Other targets included 28 passing Git transport
 experiments, 18 verification and repair cases and 25 cases of `why`.
 The machine was compiling several builds throughout this run.
+
+Three of the six timeouts passed when rerun individually with the
+same test executables and the [installed release](#installed-release-binaries)
+at `b26d14d`. The runner found a copy of the program beside the test
+directory. Its digest matched the installed `gitregister` above.
+The tests and their time limits were unchanged. Elapsed time for a
+whole test includes setup and multiple commands.
+
+| Target | Passing case | Elapsed |
+|---|---|---:|
+| `scan` | `a_transcript_of_ten_megabytes` | 194.57 s |
+| `viewer` | `a_large_transcript_is_shown_in_parts_that_are_named` | 133.98 s |
+| `drain_ends` | `a_commit_in_a_second_worktree_is_linked_and_commands_answer` | 215.68 s |
 
 ## Timing-sensitive tests
 
