@@ -156,3 +156,44 @@ unchanged queue retirement code. Formatting and `git diff --check`
 passed. To repeat in the integrated workspace, the affected suites are
 `cargo test --locked --offline -p register-core --test drain` and
 `cargo test --locked --offline -p gitregister --lib drain::queue`.
+
+## D109 mutation replay
+
+At `3089180`, 47 focused drain tests passed before mutation.
+`cargo-mutants` selected 13 changes to `Replacements::across_cut`
+and `Round::keep_sources`. The tests caught eight. One replacement
+could not compile because `EventName` has no `Default`. Four survived.
+No mutation timed out.
+
+`a3f2700` added two [rewrite cases](../../../crates/core/tests/drain/rewrites.rs).
+The code of the two methods was unchanged. At `6c7da97`, all 49 tests
+passed before mutation. All four previous survivors were caught. The
+filter also selected a control at 322:49 which was caught again. No
+exception was added and no timeout occurred.
+
+| Location in `round/rewrites.rs` | Change | New case that failed |
+|---|---|---|
+| 305:30 | Remove `!` | `a_late_rebase_waits_for_an_amend_that_already_failed` |
+| 311:25 | Always take the guard | `a_late_rebase_waits_for_an_amend_that_already_failed` |
+| 311:25 | Never take the guard | `the_rebase_leaves_with_an_amend_that_passed_its_links_on` |
+| 322:17 | Require both conditions | `a_late_rebase_waits_for_an_amend_that_already_failed` |
+
+Run the replay in a disposable checkout in the pinned shell.
+`--in-place` edits one source at a time and restores it. The first
+run used `--re 'across_cut|keep_sources'`. The narrower expression
+below selects the five replay cases.
+
+```sh
+export CARGO_INCREMENTAL=1 CARGO_PROFILE_TEST_OPT_LEVEL=0
+export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1
+scripts/qa/mutants.sh --in-place \
+  --file crates/core/src/drain/round/rewrites.rs \
+  --file crates/core/src/drain/chains.rs \
+  --re 'rewrites.rs:(305|311|322):' --cargo-arg=--test=drain -- -- \
+  rewrites:: properties::a_rebase_pair_that_names_itself \
+  properties::recovery_preserves_the_decisions \
+  properties::a_rewrite_pays_for_its_own_failed_write_once
+```
+
+GATE-BLOCKED: these trials cover two methods. The [full mutation
+and protocol checks](verification-integration.md) remain open.
