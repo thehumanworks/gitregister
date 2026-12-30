@@ -638,7 +638,25 @@ result can omit the warning. A failed look at those objects, a previous
 warning, a failed fetch or a scrub keeps the conservative path.
 The [new control](../../../crates/cli/tests/cli/transcript/schedules.rs)
 drops the local ref before the replacement. It requires the warning
-and status 2 if this leaves an object. Combined verification is pending.
+and status 2 if this leaves an object.
+
+Both tests passed in 388.65 s in a focused harness using the
+`949a734` dependencies and the transcript change from `97e727d`.
+The earlier transcript code was unchanged from `949a734` through
+`8ae5e4f`. With and without locks, with and without an earlier kept
+copy, both readers displayed the newer bytes and exited 0 on each
+Git version. The first reader looked twice and fetched nothing.
+The second fetched the newer state. In the control, removing the
+local ref at publication stranded the old commit. The reader still
+displayed the new transcript but exited 2 and named the repair
+command on both Gits. The combined Cargo selection is
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --offline --locked -p gitregister --test cli -- --exact \
+  transcript::schedules::a_reader_that_finishes_late_does_not_undo_a_second_reader \
+  transcript::schedules::a_replacement_without_locks_checks_what_still_keeps_the_old_state
+```
 
 ### A reader during a stalled fetch
 
@@ -837,6 +855,11 @@ temporary pack still present during the inventory. The command
 returned status 2 and named the file. After the push, updating the
 local copy of the remote ledger tidied the store again. The file was
 gone while the outstanding local removal was still recorded.
+
+The Cargo run at `72d42f7` reproduced the missing file at
+`settling.rs` line 105. The preceding assertions on exit 2 and an
+open local removal passed. Both repair tests passed in this run.
+The three tests together took 105.45 s.
 
 At `a4ccbbc` the test denies removal of that one file until the retry.
 It requires the diagnostic to name the file, the remote list to be
