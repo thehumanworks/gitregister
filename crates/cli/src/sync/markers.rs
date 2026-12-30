@@ -13,30 +13,50 @@ const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
 
 #[derive(Default)]
-pub(super) struct Markers(BTreeMap<String, Ended>);
+pub(super) struct Markers {
+    by_remote: BTreeMap<String, Ended>,
+    incomplete: bool,
+}
 
 /// Even a marker that cannot safely be cleared can have been handled already.
 #[derive(Default)]
 pub(super) struct Ended {
     known: BTreeSet<EventName>,
     clear: Vec<EventName>,
+    incomplete: bool,
+    /// Only the proposals of pushes newly ended since the preceding round (D110).
+    pub(super) fresh: BTreeSet<String>,
 }
 
 impl Markers {
     /// All remotes are read together, including those of deletions that a drain can add.
     pub(super) fn read(host: &mut impl Host, layout: &Layout) -> Self {
+        Self::since(host, layout, None)
+    }
+
+    fn since(
+        host: &mut impl Host,
+        layout: &Layout,
+        previous: Option<(&RemoteName, &BTreeSet<EventName>)>,
+    ) -> Self {
         let mut markers = Self::default();
         let dir = format!("{}/events", layout.register());
         let mut names = Vec::new();
         let listed = host.visit_dir(&dir, &mut |name, kind| {
-            if kind == EntryKind::File
-                && let Some(name) = name.and_then(EventName::parse)
-            {
-                names.push(name);
+            if name.is_none() {
+                markers.incomplete = true;
+            }
+            if let Some(name) = name.and_then(EventName::parse) {
+                if kind == EntryKind::File {
+                    names.push(name);
+                } else {
+                    markers.incomplete = true;
+                }
             }
             true
         });
         if listed.is_err() {
+            markers.incomplete = true;
             return markers;
         }
         let now = host.now() / 1_000_000_000;
@@ -44,9 +64,11 @@ impl Markers {
         for name in names {
             let path = format!("{dir}/{name}");
             let Ok(bytes) = host.read_file(&path, MAX_CANONICAL_BYTES as u64) else {
+                markers.incomplete = true;
                 continue;
             };
             let Ok(Parsed::Known(event)) = event::parse(&bytes) else {
+                markers.incomplete = true;
                 continue;
             };
             let Body::Pushed(push) = event.body() else {
@@ -59,10 +81,17 @@ impl Markers {
             };
             if ended {
                 let found = markers
-                    .0
+                    .by_remote
                     .entry(push.remote.as_str().to_string())
                     .or_default();
                 found.known.insert(name);
+                if let Some((remote, known)) = previous
+                    && remote == &push.remote
+                    && !known.contains(&name)
+                    && let Some(ids) = &push.updates
+                {
+                    found.fresh.extend(ids.as_slice().iter().cloned());
+                }
                 if push.pusher.is_some() || age > HOUR {
                     found.clear.push(name);
                 }
@@ -72,7 +101,9 @@ impl Markers {
     }
 
     pub(super) fn take(&mut self, remote: &RemoteName) -> Ended {
-        self.0.remove(remote.as_str()).unwrap_or_default()
+        let mut ended = self.by_remote.remove(remote.as_str()).unwrap_or_default();
+        ended.incomplete = self.incomplete;
+        ended
     }
 }
 
@@ -92,7 +123,12 @@ impl Ended {
                 let _ = host.remove_file(&format!("{dir}/{name}"));
             }
         }
-        let next = Markers::read(host, layout).take(remote);
+        // Even a perfectly matching *old* marker can reappear after a failed read. That
+        // snapshot establishes no difference. A new push still has its own worker.
+        if self.incomplete {
+            return None;
+        }
+        let next = Markers::since(host, layout, Some((remote, &self.known))).take(remote);
         (!next.known.is_subset(&self.known)).then_some(next)
     }
 }
@@ -103,7 +139,7 @@ impl Ended {
 pub(crate) fn combine_pushes(host: &mut impl Host, layout: &Layout) -> u64 {
     let markers = Markers::read(host, layout);
     let mut repeated = markers
-        .0
+        .by_remote
         .into_iter()
         .filter(|(_, ended)| ended.clear.len() >= 2)
         .peekable();
@@ -128,7 +164,7 @@ pub(crate) fn combine_pushes(host: &mut impl Host, layout: &Layout) -> u64 {
 impl Ended {
     /// An earlier sync can still remove every name it saw, including one of
     /// these. A fresh name keeps later pushes visible even if sharing changes
-    /// again. Keep the original bytes, including the age and pusher.
+    /// again. Preserve age and pusher, but a new name cannot attest an old update.
     fn combine(&self, host: &mut impl Host, dir: &str, remote: &RemoteName) -> u64 {
         let copy = self.clear.iter().find_map(|name| {
             let path = format!("{dir}/{name}");
@@ -136,9 +172,19 @@ impl Ended {
             let Parsed::Known(event) = event::parse(&bytes).ok()? else {
                 return None;
             };
-            matches!(event.body(), Body::Pushed(push) if &push.remote == remote).then_some(bytes)
+            let Body::Pushed(push) = event.body() else {
+                return None;
+            };
+            if &push.remote != remote {
+                return None;
+            }
+            let reminder = event::Pushed {
+                updates: None,
+                ..push.clone()
+            };
+            event::Event::new(Body::Pushed(reminder)).ok()
         });
-        let Some(bytes) = copy else {
+        let Some(reminder) = copy else {
             return 0;
         };
 
@@ -146,7 +192,9 @@ impl Ended {
         // publication costs only a retry on a later repair.
         let name = super::purging::stamp(host);
         let fresh = format!("{dir}/{name}");
-        if self.known.contains(&name) || host.exchange(&fresh, None, &bytes, 0o600) != Ok(true) {
+        if self.known.contains(&name)
+            || host.exchange(&fresh, None, reminder.encode(), 0o600) != Ok(true)
+        {
             return 0;
         }
         let mut taken = 0u64;

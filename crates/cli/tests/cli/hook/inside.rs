@@ -556,3 +556,46 @@ fn only_one_process_follows_a_push_to_the_commits_remote() {
         }
     }
 }
+
+// REQ-SYNC-008, REQ-PRIV-001. Neither a URL nor a ref belongs on the worker's command line.
+#[test]
+fn the_push_carries_only_its_own_bounded_proposals() {
+    let old = "0".repeat(40);
+    let id = "1f".repeat(20);
+    let line = format!("HEAD {id} refs/heads/main {old}\n");
+    let expected = "21496fe868687a7a4bb404167853b92e25cefd7e42369681074f99d188f7a067";
+    for (given, usable) in [
+        (line.clone(), true),
+        (format!("{line}bad\n"), false),
+        (format!("{line}{}", "a".repeat(100_000)), false),
+        (String::new(), false),
+    ] {
+        let mut machine = machine(Writes::Kept);
+        machine.input = Box::new(io::Cursor::new(given));
+        let ask = [
+            "config",
+            "--get-regexp",
+            "-z",
+            r"^(register\..*\.(commits|auto)|remote\..*)$",
+        ];
+        let config = "remote.origin.url\n../code.git\0remote.notes.url\n../notes.git\0register.notes.commits\norigin\0register.notes.auto\ntrue\0";
+        machine
+            .host
+            .expect(Call::git(Repo::Code, &ask, b""), printed(config));
+        run(&mut machine, &["pre-push", "origin", "../code.git"]);
+        let mut command = vec!["sync", "--after-push", "origin"];
+        if usable {
+            command.extend(["--updates", expected]);
+        }
+        assert_eq!(machine.host.spawned, [command]);
+        for i in 0..2 {
+            let bytes = machine.host.file(&name(i)).unwrap();
+            let text = std::str::from_utf8(bytes).unwrap();
+            assert_eq!(text.contains(expected), usable);
+            for secret in ["../code.git", "refs/heads/main", &id] {
+                assert!(!text.contains(secret));
+            }
+        }
+        assert!(machine.host.unexpected().is_empty());
+    }
+}

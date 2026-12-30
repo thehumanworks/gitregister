@@ -6,6 +6,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use register_core::event::{AbsolutePath, Body, Commit, Pairs, Pushed, RemoteName, Rewrite};
 use register_core::ids::CommitId;
 use register_core::record;
+use register_core::sync::transport::{MAX_PUSH_BYTES, proposed_updates};
 use register_host::log::Kind;
 
 use super::{Hook, Problem, markers, within, wrong_call};
@@ -77,7 +78,7 @@ pub fn post_rewrite(machine: &mut impl Machine, arguments: &[OsString]) {
     });
 }
 
-/// A push begins. Standard input lists what is pushed and is not read.
+/// A push begins. The hook knows only what was proposed, never whether it was accepted.
 pub fn pre_push(machine: &mut impl Machine, arguments: &[OsString]) {
     const OPERATION: &str = "hook-pre-push";
     let [name, address, ..] = arguments else {
@@ -99,13 +100,27 @@ pub fn pre_push(machine: &mut impl Machine, arguments: &[OsString]) {
             return Ok(());
         }
         let pusher = register_host::pushing::pusher();
+        // Keep a bounded prefix, including one byte that proves overflow. Drain a longer
+        // input without retaining it, so a configured hook never breaks the pusher's pipe.
+        let mut input = hook.machine.input();
+        let mut bytes = Vec::new();
+        let read = input
+            .by_ref()
+            .take(MAX_PUSH_BYTES as u64 + 1)
+            .read_to_end(&mut bytes);
+        let updates = if read.is_err() || bytes.len() > MAX_PUSH_BYTES {
+            let _ = io::copy(&mut input, &mut io::sink());
+            None
+        } else {
+            proposed_updates(&remote, address.as_encoded_bytes(), &bytes)
+        };
         let auto = followers.iter().any(|name| settings.of(name).auto);
         let events = followers.into_iter().map(|remote| {
             super::event_of(Body::Pushed(Pushed {
                 at,
                 remote,
                 pusher,
-                updates: None,
+                updates: updates.clone(),
             }))
         });
         hook.queue(events.collect::<Result<_, _>>()?)?;
@@ -114,6 +129,11 @@ pub fn pre_push(machine: &mut impl Machine, arguments: &[OsString]) {
             let id = pusher.map(|pid| pid.to_string());
             if let Some(id) = id.as_deref() {
                 args.extend(["--pid", id]);
+            }
+            // An older marker in the queue cannot stand for this invocation.
+            let digests = updates.map(|ids| ids.as_slice().join(","));
+            if let Some(digests) = digests.as_deref() {
+                args.extend(["--updates", digests]);
             }
             hook.machine.spawn_detached(&args)?;
         }
