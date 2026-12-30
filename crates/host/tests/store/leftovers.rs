@@ -438,11 +438,50 @@ fn a_write_about_something_else_takes_the_locks_away() {
 
 // REQ-STORE-007, REQ-NFR-006, DECISIONS D35: on a filesystem without locks, all the way. Each lock alone is in the way at
 // any age, until a person says that nothing else is running.
+// REQ-LEDGER-001: an interrupted write can leave the new snapshot before its entry.
+// model: Store.AnEntryHasItsSnapshot
 #[test]
 fn without_locks_a_lock_of_git_is_in_the_way_until_a_person_says_that_nothing_is_running() {
-    let of = session(1);
+    let (of, gone) = (session(1), session(2));
     let text = redacted("text");
-    let session_lock = format!("{}.lock", session_ref(of.id().as_str()).unwrap());
+    let capture = snapshot(&of, 1, &text);
+    let entry = crate::make::entry(&capture.manifest);
+    let (one, two) = (link(1, 1, 0), link(2, 1, 0));
+    let mut initial = adding(None, vec![one.clone()]);
+    initial
+        .replace_session(&gone, None, vec![snapshot(&gone, 1, &text)])
+        .unwrap();
+
+    // The same plans without an interruption give the exact commits to expect.
+    let mut control = Fixture::new("sha1");
+    let first = moves(control.store().apply(&initial, Locked::Unsupported));
+    let previous = first.sessions[gone.id()].as_ref().unwrap();
+    let before = format!(
+        "{LEDGER_REF} {}\n{} {}\n",
+        first.ledger.as_ref().unwrap().as_str(),
+        session_ref(gone.id().as_str()).unwrap(),
+        previous.as_str()
+    );
+    let mut plan = adding(first.ledger.clone(), vec![two.clone(), entry.clone()]);
+    plan.replace_session(&of, None, vec![capture.clone()])
+        .unwrap();
+    plan.delete_session(&gone, previous.clone()).unwrap();
+    let complete = moves(control.store().apply(&plan, Locked::Unsupported));
+    assert_eq!(complete.sessions.len(), 2);
+    assert_eq!(complete.sessions[gone.id()], None);
+    let head = complete.ledger.as_ref().unwrap();
+    let ledger = control.store().read_ledger(head).unwrap();
+    assert_eq!(ledger.len(), 3);
+    for record in [&one, &two, &entry] {
+        assert_eq!(ledger.get(record.path()).unwrap().known(), Some(record));
+    }
+    let name = session_ref(of.id().as_str()).unwrap();
+    let commit = complete.sessions[of.id()].as_ref().unwrap();
+    let installed = format!("{name} {}", commit.as_str());
+    let finished = format!("{LEDGER_REF} {}\n{installed}\n", head.as_str());
+    assert_eq!(control.refs(), finished);
+
+    let session_lock = format!("{name}.lock");
     let ledger_lock = format!("{LEDGER_REF}.lock");
     let all = [
         &ledger_lock,
@@ -451,22 +490,25 @@ fn without_locks_a_lock_of_git_is_in_the_way_until_a_person_says_that_nothing_is
         "packed-refs.new",
     ];
     // What is reported when all are there is the first of them.
-    for stale in [&all[..], &all[1..2], &all[2..3], &all[3..]] {
+    for stale in [&all[..], &all[..1], &all[1..2], &all[2..3], &all[3..]] {
         let mut fixture = Fixture::new("sha1");
         let store = fixture.layout.store();
-        let gone = session(2);
-        let mut plan = adding(None, vec![link(1, 1, 0)]);
-        plan.replace_session(&gone, None, vec![snapshot(&gone, 1, &text)])
-            .unwrap();
-        let first = moves(fixture.store().apply(&plan, Locked::Unsupported));
-        // To delete a ref from here, Git writes the whole file anew.
+        assert_eq!(
+            moves(fixture.store().apply(&initial, Locked::Unsupported)),
+            first
+        );
+        // To delete a packed ref Git must rewrite the file. Only packed-refs.new
+        // lets the first transaction through and blocks that rewrite in the
+        // second. The old ledger and the packed session must stay (D72, D94).
         fixture.git(&["pack-refs", "--all"]);
-        let mut plan = adding(first.ledger, vec![link(2, 1, 0)]);
-        plan.replace_session(&of, None, vec![snapshot(&of, 1, &text)])
-            .unwrap();
-        plan.delete_session(&gone, first.sessions[gone.id()].clone().unwrap())
-            .unwrap();
-        let refs = fixture.refs();
+        assert_eq!(fixture.refs(), before);
+        let mut expected: Vec<_> = before.lines().collect();
+        let mut remaining = complete.clone();
+        if stale == ["packed-refs.new"] {
+            expected.push(&installed);
+            expected.sort_unstable();
+            remaining.sessions.remove(of.id());
+        }
         let locks: Vec<String> = stale.iter().map(|path| put(&store, path, "")).collect();
         for time in [LEFT + 1, LEFT + HOUR, LEFT + 1000 * HOUR] {
             let mut watched = at(&fixture, time);
@@ -483,16 +525,24 @@ fn without_locks_a_lock_of_git_is_in_the_way_until_a_person_says_that_nothing_is
                 "{text}"
             );
             assert!(locks.iter().all(|lock| fs::exists(lock).unwrap()));
-            // No ref that somebody reads moved.
             let now = fixture.refs();
             let real = now.lines().filter(|line| !line.contains("/tmp/"));
-            assert!(real.eq(refs.lines()));
+            assert_eq!(real.collect::<Vec<_>>(), expected, "{stale:?} at {time}");
         }
         let mut later = at(&fixture, LEFT + 1);
         let tidied = tidy(&mut later, &fixture, Who::Person);
         assert_eq!(tidied.problem, None);
+        assert!(locks.iter().all(|lock| !fs::exists(lock).unwrap()));
         let moved = moves(later.apply(&fixture.layout, &plan, Locked::Unsupported));
-        assert!(moved.ledger.is_some() && moved.sessions.len() == 2);
+        assert_eq!(moved, remaining);
+        assert_eq!(leftovers(&fixture), [""; 0]);
+        assert_eq!(fixture.refs(), finished);
+        let id = capture.manifest.snapshot_id();
+        let read = fixture.store().read_session_content(&of, Some(id));
+        assert_eq!(read.unwrap().unwrap().transcript(), Some(text.as_bytes()));
+        let replay = moves(later.apply(&fixture.layout, &plan, Locked::Unsupported));
+        assert_eq!(replay, register_core::plan::Moves::default());
+        assert_eq!(fixture.refs(), finished);
         assert_eq!(leftovers(&fixture), [""; 0]);
     }
 }
