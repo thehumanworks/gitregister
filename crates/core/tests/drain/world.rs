@@ -113,6 +113,9 @@ pub struct World {
     pub watch: Option<fn(&World, &World)>,
     /// What was asked for, since the test last looked.
     pub reads: Vec<SessionKey>,
+    /// Sessions whose redacted facts showed work here when this commit event was last considered.
+    /// Two events for the same commit can be in different worktrees (D106).
+    pub direct: BTreeMap<String, BTreeSet<SessionKey>>,
     /// The sessions of which it was asked who started them.
     pub asked_above: Vec<SessionKey>,
     /// How many rounds asked what the store has of the sessions whose files cannot be used.
@@ -424,8 +427,12 @@ impl World {
         let ledger = self.ledger.clone();
         let sorted = captured.answer(&ledger);
         let mut standing = BTreeMap::new();
+        let mut considered = Vec::new();
         for (name, commit) in sorted.commits() {
             self.git += 1;
+            if self.worktrees.len() > 1 {
+                considered.push((name, commit.worktree.clone()));
+            }
             if let Some(made) = self.commits.get(&commit.commit) {
                 standing.insert(name, made.standing);
             }
@@ -472,10 +479,14 @@ impl World {
                 places.insert(search.session.clone(), path(&place));
             } else {
                 let found = match self.facts_in_store(search.session) {
-                    Some(facts) => Searched::Stored {
-                        transcript: self.captured_from(search.session),
-                        family: Box::new(Family::alone(Looked::AsCaptured(facts))),
-                    },
+                    Some(facts) => {
+                        let main = Looked::AsCaptured(facts);
+                        held.note_work(&self.worktrees, search.session, &main);
+                        Searched::Stored {
+                            transcript: self.captured_from(search.session),
+                            family: Box::new(Family::alone(main)),
+                        }
+                    }
                     None => Searched::NotFound,
                 };
                 searched.insert(search.session.clone(), found);
@@ -496,6 +507,10 @@ impl World {
         }
         self.asked_stored += usize::from(matched.asks_store());
         let mut families = self.look_at_all(asks, &mut held);
+        for (event, tree) in considered {
+            let work = held.work.get(tree.as_str()).cloned().unwrap_or_default();
+            self.direct.insert(event.to_string(), work);
+        }
         for (session, family) in &mut families {
             family.stored = self.stored(session, family);
         }
@@ -828,6 +843,7 @@ impl World {
                 .push(directories.copied().cloned().collect());
             self.are_outside.push(ask.is_outside);
             let main = self.look_for(ask, ask.session, ask.transcript.as_str(), held);
+            held.note_work(&self.worktrees, ask.session, &main);
             let mut family = Family::alone(main);
             for (level, (session, at)) in relatives.levels.iter().zip(&relatives.members).skip(1) {
                 let looked = self.look_for(ask, session, at, held);
@@ -1126,6 +1142,7 @@ fn says(text: &str, key: &str) -> Option<String> {
 /// What the shell prepared in a round. It lives as long as the tests.
 #[derive(Default)]
 struct Held {
+    work: BTreeMap<String, BTreeSet<SessionKey>>,
     /// The sessions that an earlier round of the drain had room for.
     had_room: BTreeSet<SessionKey>,
     prepared: BTreeMap<SessionKey, &'static Prepared<'static>>,
@@ -1133,6 +1150,43 @@ struct Held {
     seen: BTreeMap<SessionKey, Looked>,
     /// The transcripts that were read, each with its text, what an event said of a place outside, and the answer.
     read: BTreeMap<SessionKey, (String, bool, Looked)>,
+}
+
+impl Held {
+    /// Only facts handed to the round for a main session count. A file that the shell
+    /// could have read, a child or a hook directory is not direct evidence for it.
+    fn note_work(&mut self, roots: &[String], session: &SessionKey, main: &Looked) {
+        use std::path::{Component, Path};
+        if roots.len() < 2 {
+            return;
+        }
+        let facts = match main {
+            Looked::Read {
+                decision: Decision::Purged,
+                ..
+            } => return,
+            Looked::Read { facts, .. } | Looked::AsCaptured(facts) | Looked::Remembered(facts) => {
+                facts
+            }
+            _ => return,
+        };
+        let calls = facts.session().calls;
+        let paths = facts
+            .edited()
+            .chain(calls.iter().filter_map(|call| call.cwd));
+        for path in paths.map(Path::new) {
+            if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+                continue;
+            }
+            let ancestors = roots.iter().filter(|root| path.starts_with(root));
+            if let Some(root) = ancestors.max_by_key(|root| Path::new(root).components().count()) {
+                self.work
+                    .entry(root.clone())
+                    .or_default()
+                    .insert(session.clone());
+            }
+        }
+    }
 }
 
 fn leak(text: String) -> &'static str {
