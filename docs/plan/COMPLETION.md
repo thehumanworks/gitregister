@@ -59,13 +59,16 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `e024437`.
+  format checks and `nixfmt --check flake.nix` passed on `a4ccbbc`.
+  [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
+  passed on `9efe962`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
   passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
   clone in the single-remote signature assertion. Using a borrowed slice
   at `e024437` kept the same expected value. The incremental workspace
   check passed in 59.32 s. The same checks passed with the performance
   report and repair changes at `e8390a4`. Clippy took 11 min.
+  With the late purge test at `a4ccbbc` it passed in 6 min 38 s.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -214,8 +217,9 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
   Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
 - [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).
-  `Drain.news.cfg` completed all three temporal branches with 61,819
-  distinct states at depth 94. It needed 70 minutes under load.
+  `Drain.news.cfg` and `Drain.cfg` completed all three temporal
+  branches with 61,819 and 78,591 distinct states respectively.
+  They needed 70 and 63 minutes under load.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small
