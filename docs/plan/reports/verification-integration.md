@@ -1660,3 +1660,43 @@ GATE_TAIL=150 RUST_TEST_THREADS=1 CARGO_BUILD_JOBS=1 \
   CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 \
   _JAVA_OPTIONS=-Xmx1280m scripts/gate fast
 ```
+
+### Changed full configurations
+
+The eight full configurations changed since `c90b674` ran one at a
+time on `6c7da97`. Each used two TLC workers, a 1,536 MiB heap limit
+and the full gate's one-hour timeout. Other tests and builds shared
+the host. The eight files, their models and the runner were unchanged
+on the corrected draft. Each configuration named all its required
+properties and left deadlock checking enabled.
+
+| Configuration | Minimum | Distinct states | Result |
+|---|---:|---:|---|
+| `OnDemand.unlocked.cfg` | 1,120,000 | 1,120,302 | Passed in 19 min 01 s, depth 29 |
+| `OnDemand.unlocked.ends.cfg` | 200,000 | 203,713 | Passed in 14 min 04 s, depth 52 |
+| `Scan.ends.cfg` | 268,000 | 234,969 | Timed out |
+| `Scan.full.cfg` | 931,000 | 837,353 | Timed out |
+| `Scan.anew.cfg` | 1,420,000 | 1,184,114 | Timed out |
+| `Drain.ends.cfg` | 236,000 | 198,693 | Timed out |
+| `Drain.full.cfg` | 4,718,000 | 519,134 | Timed out |
+| `Drain.files.full.cfg` | 8,717,000 | 1,569,721 | Timed out |
+
+The two completed runs emptied the queue and reported no error.
+For exit 124 the count is the last progress message. All six of
+those searches were incomplete. The following commands repeat the
+selection. Check the final counts against [the catalogue](../../../verification/models.txt)
+because the runner's `one` mode prints TLC output without checking
+the minimum.
+
+```sh
+export TLA_TIMEOUT=3600 TLA_WORKERS=2 _JAVA_OPTIONS=-Xmx1536m
+for cfg in OnDemand.unlocked.cfg OnDemand.unlocked.ends.cfg
+do
+  scripts/qa/tla.sh one verification/models/sharing/OnDemand.tla "$cfg"
+done
+for cfg in Scan.ends.cfg Scan.full.cfg Scan.anew.cfg \
+           Drain.ends.cfg Drain.full.cfg Drain.files.full.cfg
+do
+  scripts/qa/tla.sh one "verification/models/drain/${cfg%%.*}.tla" "$cfg"
+done
+```
