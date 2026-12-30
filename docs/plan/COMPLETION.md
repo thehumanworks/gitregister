@@ -84,8 +84,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   tests are separate.
 - [x] [Cross-worktree evidence](reports/verification-integration.md#an-edit-in-another-worktree).
   Both new fixed cases passed at `fc3df08`. The test harness now accounts
-  for the edit disclosed by the other event at seed 1. Three negative
-  controls failed as expected.
+  for the edit disclosed by the other event at seed 1. All 3,000 inputs
+  to `no_event_is_held_up` passed. Three negative controls failed as expected.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
@@ -119,6 +119,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   reproduced the faults on the earlier product. The same tests and a
   control all passed on the corrected product.
 - [ ] Second independent pass over the integrated fixes and evidence.
+- [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
+  Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small
