@@ -1230,3 +1230,67 @@ fn a_commit_can_wait_for_work_seen_in_another_worktree() {
         }
     }
 }
+
+// REQ-CAPTURE-009, REQ-LINK-008 (D104, D106, seed 1114). The first commit must
+// stay for its marker's state. The second has no room yet to show that TWO
+// edited the first commit's file from a different worktree.
+// model: Drain.OnlyFailuresCount, SessionEvidence.OnlyDirectEvidence
+#[test]
+fn a_kept_commit_sees_work_that_had_no_room_until_the_next_round() {
+    let named = "codex:three";
+    let mut world = World::new(DAY + 200);
+    world.worktrees.push(OTHER.to_string());
+    world.room = Some(1);
+    world.fail_states(&[named], true);
+    world.write(ONE, &(header(ONE, None) + &moment(135)));
+    world.write(TWO, &(header(TWO, None) + &edit(87, "src/a.rs")));
+    world.add(1, Body::Session(session(140, ONE, Phase::Stop)));
+    for (n, who) in [(2, TWO), (3, named)] {
+        world.add(
+            n,
+            Body::Session(event::Session {
+                cwd: path(OTHER),
+                ..session(106, who, Phase::Start)
+            }),
+        );
+    }
+    let here = commit_id('a', 1);
+    let there = commit_id('a', 2);
+    world.made(&here, 120, &["src/a.rs"]);
+    world.made(&there, 140, &[]);
+    world.add(4, Body::Commit(commit(120, &here, &[named])));
+    world.add(
+        5,
+        Body::Commit(event::Commit {
+            worktree: path(OTHER),
+            ..commit(140, &there, &[])
+        }),
+    );
+
+    let mut together = world.clone();
+    together.room = None;
+    assert_eq!(together.drain().len(), 1);
+    let mut turns = world.clone();
+    assert_eq!(world.drain().len(), 2);
+    turns.drain_in_turns();
+    assert_eq!(turns.rounds, 2);
+    for after in [&world, &turns] {
+        assert!(after.has_event(3) && after.has_event(4) && !after.has_event(5));
+        assert_eq!(after.tries(&name(4)), 0);
+        assert!(after.tried.is_empty() || !after.tried().is_decided(&name(4)));
+        let edited = crate::events::key(TWO);
+        let pair = after.ledger.pair(&here, &edited);
+        assert_eq!(pair.links().len(), 1);
+        assert_eq!(pair.links()[0].kind(), LinkKind::Assisted);
+        assert_eq!(pair.links()[0].evidence(), [record::Evidence::Files(1)]);
+        assert_captured(after, &edited);
+    }
+    assert_same_outcome(1114, &world, &turns);
+    assert_same_outcome(1114, &world, &together);
+    for after in [&mut world, &mut turns] {
+        after.fail_states(&[named], false);
+        after.drain();
+        assert!(after.queue.is_empty());
+    }
+    assert_same_outcome(1114, &world, &turns);
+}

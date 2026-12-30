@@ -330,10 +330,14 @@ impl Applied {
                 round.fail(*event, failure);
             }
         }
-        self.keep_commits(&mut round, unwritten);
+        let postponed = self.keep_commits(&mut round, unwritten);
         round.keep_sources();
         // Before the news, for which a commit is judged once more.
         self.note_settled(&mut round);
+        // These were judged. Give the next unjudged commit priority for the missing facts.
+        for event in postponed {
+            round.fates.insert(event, Fate::Postponed);
+        }
         self.tell_commits(&mut round);
         // A locked paused round learns nothing about files. Keep the earlier watches
         // of decisions it left idle, just as for any other round with no observations.
@@ -367,7 +371,24 @@ impl Applied {
     /// Keeps the commits whose marker names a session of which there was no state file, when none could be written: perhaps nothing else
     /// tells of that session, and then only the commit leads there again (DECISIONS D104). Nothing is wrong with them, whatever
     /// became of their links. The rewrites that lead on from them wait too: without them nothing would reach the old commit.
-    fn keep_commits(&self, round: &mut Round, unwritten: &BTreeSet<SessionId>) {
+    fn keep_commits(&self, round: &mut Round, unwritten: &BTreeSet<SessionId>) -> Vec<EventName> {
+        // Another commit's unread transcript can still show work in this worktree (D106).
+        // A marker kept for its state must see those facts when the next round has room,
+        // just as it would in a new turn. Only the first look can hold it up (D92).
+        // As in Round::admit, only a main session supplies direct evidence.
+        let unread_main = |session: &SessionKey| {
+            !round.carried.settled.looked().contains(session)
+                && round
+                    .families
+                    .get(session)
+                    .is_some_and(|family| family.main == Looked::NoRoom)
+        };
+        let awaits_facts = !unwritten.is_empty()
+            && round.worktrees.len() > 1
+            && round.known.iter().any(|(event, sessions)| {
+                round.fates.get(event) == Some(&Fate::Postponed) && sessions.iter().any(unread_main)
+            });
+        let mut postponed = Vec::new();
         let mut kept = BTreeSet::new();
         for queued in &self.round.batch.commits {
             let fate = round.fates.get(&queued.name);
@@ -385,6 +406,8 @@ impl Applied {
                 round.fates.insert(queued.name, Fate::Kept);
                 if let Some(failure) = round.failures.remove(&queued.name) {
                     round.lines.failure(failure);
+                } else if awaits_facts {
+                    postponed.push(queued.name);
                 }
                 round.lacks_state = true;
                 kept.insert(&queued.event.commit);
@@ -396,6 +419,7 @@ impl Applied {
                 round.fates.insert(rewrite, Fate::Kept);
             }
         }
+        postponed
     }
 
     /// Notes what this round did for the first time in the drain.
