@@ -48,7 +48,19 @@ If a ref changes during transfer, the remote can either serve the commit just ad
 
 Set `register.sign` to `true` to sign published ledger commits with your Git signing setup. Otherwise the default follows `commit.gpgsign`. Configure trusted signers for verification. Use `git register verify --full --require-signed` to inspect the entire history under that trust policy. A local `register.origin.signedFrom` naming a full ledger commit ID exempts that commit and its ancestors for this remote.
 
-After choosing a level, set `register.origin.auto` to `true` to request background sync after a push. The hooks cannot guarantee records arrive before a pipeline starts. Check `git register status`, run a foreground sync if needed and rerun the job.
+After choosing a level, set `register.origin.auto` to `true` to request
+background sync after a push. If you installed hooks with an older
+version, rerun `git register init` so the pre-push hook receives Git's
+list of updates. A background sync waits for Git and checks that the
+code remote shows a proposed branch or tag at its new object ID.
+
+A dry run, a rejected push or an unchanged branch cannot start a sync
+on the strength of older commits. If Git only deleted refs, the ref
+moved again, the push and fetch addresses differ, or the check failed,
+records can still be waiting. A simultaneous push of exactly the same
+change counts as an update. Check `git register status` and run
+`git register sync origin` when you want to send pending records.
+If a pipeline started before the records arrived, rerun the job.
 
 ## A replaced ledger
 

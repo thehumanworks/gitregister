@@ -77,3 +77,16 @@ for the retry counter and log. Treating it as a proven exclusion
 would have retired a pending capture. The [drain cases](../../../crates/cli/tests/cli/drain/excluded_since.rs)
 and [scan cases](../../../crates/cli/tests/cli/scan/excluded.rs)
 cover the missing evidence and controls where a link remains valid.
+
+## A push with an older record waiting
+
+The two new real Git cases both failed on the dev binary from
+`949a734` with Git 2.56.1. After the linked commit was pushed with
+`--no-verify`, the remote contained only `refs/heads/main`. A dry run
+then added a ledger ref and a session ref. Both an unchanged branch
+and a different local tip reproduced the problem in 57.49 s together.
+
+[D110](../reports/MODEL-push-witness.md) checks the proposed
+destination against the later advertisement before any automatic
+sync can send data. The [packet](../tasks/M4-5c-push-outcome.md)
+includes a further round started by a previous sync.

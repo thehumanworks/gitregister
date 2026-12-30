@@ -414,7 +414,23 @@ Every event has `t`, `v` (1 unless the table says otherwise) and `at` (seconds s
 | `session` | `at`, `provider`, `native` (native session ID), `phase` (`start`, `stop`, `end`), `transcript` (absolute path), `cwd` (absolute path); optional `outside`, only ever `true`: the agent's hook named, for the same conversation, a directory that is not in this repository (ARCHITECTURE §5.3, step 3) |
 | `session` v2 | As for v1 with `provider` = `antigravity`, `phase` = `start` or `stop`, and a required `also` array of 1 to 7 other absolute paths. The sequence `cwd` followed by `also` increases strictly in byte order. A single directory always uses v1 |
 | `child-end` | `at`, `provider` (`claude-code` or `codex`), `native` (a Claude Code parent native ID followed by a dot and a dot-free child ID, or a Codex native ID), `phase` (`end` only), `transcript` and `cwd` (absolute paths). No `outside`. Closes only a known session with this transcript (D106) |
-| `pushed` | `at`, `remote`, optional `pusher`: the process ID of the Git that pushes, when the hook could learn it (a `sync` clears the marker only when it read it before the drain with which it began and that process had ended by then, ARCHITECTURE §5.5 "Auto"; built with `M4-5b`). It is not the parent of the program that the hook runs, which is the shell of the hook and ends before the push does, but the farthest ancestor that is a `git` and whose child on the way names `pre-push` in its arguments. Written by `pre-push`; it only says that a push to the remote whose commits that remote follows was attempted (ARCHITECTURE §5.5) |
+| `pushed` | `at`, `remote`, `updates` in version 2 only, optional `pusher`: the process ID of the Git that pushes, when the hook could learn it (a `sync` clears the marker only when it read it before the drain with which it began and that process had ended by then, ARCHITECTURE §5.5 "Auto"; built with `M4-5b`). It is not the parent of the program that the hook runs, which is the shell of the hook and ends before the push does, but the farthest ancestor that is a `git` and whose child on the way names `pre-push` in its arguments. Written by `pre-push`; it only says that a push to the remote whose commits that remote follows was attempted (ARCHITECTURE §5.5) |
+
+In version 2 of `pushed`, `updates` is an array of 1 to 256 distinct
+lowercase SHA-256 digests (64 hex digits each) in increasing byte
+order. For each proposed update hash five strings with a single NUL
+between adjacent strings and no trailing NUL, in this order.
+
+1. The ASCII string `gitregister push`.
+2. The name of the code remote that received the push attempt.
+3. The endpoint Git gave the hook as its second argument.
+4. The full destination ref as bytes.
+5. The new object ID in full lowercase hex, before peeling a tag.
+
+The event's `remote` names the register to sync and can differ from
+the code remote. No endpoint, ref name or object ID is copied into the
+event in the clear. Version 1 is still a reminder. It contains no
+proof of a code update and cannot start an automatic sync (D110).
 
 Names give an order for reading, not a promise about time: two hooks can write at once and clocks can step. The drain therefore handles all `session` events first, then `commit`, then `rewrite`, each kind in name order. For `session` and `commit` events the result is the same in any order. `rewrite` events build on each other (A became B, then B became C), so their name order matters; the drain applies each batch to a fixed point, copying links along chains of pairs until nothing new appears, so that the result does not depend on the order inside one batch. A chain split across two drains whose events arrived in the wrong order is completed by `scan` where the reflog names the pair, which it does for an amend (ARCHITECTURE §5.10). A pair of a `rewrite` event stands for itself, so events that were split need no marker of completeness. `pushed` events are not handled by the drain.
 
