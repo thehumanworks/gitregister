@@ -12,9 +12,10 @@ REQS: REQ-STORE-007, REQ-CAPTURE-008, REQ-NFR-004, REQ-INST-006, REQ-INST-003
 
 ## Evidence
 
-- gate: pending integrated run.
+- Gate blocked. See the [integration record](verification-integration.md#protocol-checks-req-ver-007).
 - tests added: `a_store_is_due_by_what_it_weighs_more`, `small_files_weigh_more_than_their_size`, `a_drain_packs_again_only_when_as_much_has_come`, `as_much_again_makes_the_store_due`, `a_store_that_grows_is_packed_at_last`, `the_weight_of_the_store_has_one_encoding`, `a_session_that_grows_is_packed_by_its_size`, `a_gc_that_fails_is_not_tried_after_the_next_answer`, `what_a_packing_leaves_does_not_make_the_store_due`, `what_comes_after_a_repair_counts`, `nothing_is_packed_when_the_note_cannot_be_written`, `a_note_that_cannot_be_read_counts_as_none`, `a_drain_that_is_not_due_only_looks`, `a_drain_that_packs_keeps_the_last_whole_copy`, `a_drain_that_packs_removes_what_is_no_object`, `a_failed_look_leaves_the_last_good_note`, the drain half of `a_kept_pack_costs_no_whole_copy`, `a_write_over_an_empty_file_can_be_read`, `a_fetch_beside_an_empty_file_gets_through`, `an_empty_file_waits_for_the_word_without_locks`, `no_kill_makes_a_later_command_fail` and `the_store_is_due_when_the_next_drain_will_pack`.
-- mutation check: pending.
+- The [focused regression tests](verification-integration.md#packing-and-command-counts)
+  caught both changes to their inputs. Full mutation coverage remains open.
 - verification (V packets): existing models, unchanged.
 
 ## Ten captures of a growing session

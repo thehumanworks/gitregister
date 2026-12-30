@@ -155,6 +155,61 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
     held_up::no_event_is_held_up
 ```
 
+### A squash interrupted during retirement
+
+At `6c7da97`, the squash recovery test failed twice. It expected
+the queue to be empty immediately after every restart. A trace of
+the real queue showed that the first unsuccessful file removal had
+left the temporary commit (3) and rebase (0). The drain had removed
+the amend (4). On restart, no pair identified 3. It had to wait the
+minute required by [§5.1](../../spec/ARCHITECTURE.md).
+
+The [test at `eecfb5b`](../../../crates/cli/tests/cli/drain/rewrites.rs)
+interrupts the drain after removing each prerequisite, then separately
+fails each removal. It checks the names left in every case. For the
+failed removal of 3 it checks the recorded start of the wait at second
+23, the event still present at 82 and its retirement at 83. In all
+four cases `show --json` must return one link with the original commit
+ID and only `rewrite:rebase` evidence.
+
+Both squash tests passed in a focused `rustc --test` harness against
+the same dev libraries in 87.84 s. The dev CLI reproduced the restart
+and real-time expiry. In a scratch copy, changing 4 into a rebase
+failed the queue check. Removing 0 too early left an extra
+`rewrite:amend` origin in the CLI output.
+
+### Packing and command counts
+
+Five [packing cases](../../../crates/cli/tests/cli/drain/due.rs)
+replaced the last prompt at every turn, so they made divergent
+snapshots under §5.3. Each correctly produced more than one version.
+The [counting test](../../../crates/cli/tests/cli/drain/counted.rs)
+still budgeted for a single ref transaction and no packing note.
+All six failures reproduced at `6c7da97`.
+
+At `1fadf49` each capture appends complete prompts and checks every
+byte of the single stored version. The first round requires exactly
+eight Git calls, eleven reads and twelve opens, including two
+`update-ref --stdin` transactions (D72), one `count-objects -v` and
+one read of `state/packed` (D102). The next three rounds have their
+original budgets and must perform none of these operations.
+
+The six cases passed in a focused harness in 462.41 s. Two negative
+controls failed. One swapped a recorded ref update for another command
+at the same total cost. The other stored a different prompt while
+keeping just one snapshot. The [real packing trial](M3-23-packing.md)
+checks growth and damage separately.
+
+To run the two squash tests and both packing and counting files
+together, use the pinned shell at `1fadf49` or later.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --offline --locked -p gitregister --test cli -- \
+    drain::rewrites::a_squash drain::rewrites::the_squash \
+    drain::counted:: drain::due::
+```
+
 ## Policy and forge commands
 
 The end-to-end run at `6c7da97` used the dev executable above. Four
@@ -433,6 +488,11 @@ the properties. The [D109 model runs](MODEL-real-source.md) include
 the later configuration and negative controls. They cover only
 those models.
 
+The checkout changed during that run. Once it was 56 commits ahead
+of the starting point and short on disk, the lead stopped the failed
+gate at Clippy and its competing `cargo test --no-run` build. The
+separate checks in this report use fixed revisions.
+
 The model step of `nix flake check --no-update-lock-file --keep-going
 --cores 2 --max-jobs 2 -L` at `a3f2700` included all 48 small
 configurations. Fifteen passed and 33 exceeded 180 seconds. The
@@ -441,6 +501,12 @@ each configuration separately. They included both purge loss cases,
 `RealSource`, `SourceBatches`, `SessionEvidence`, `Watching`,
 `Workspaces` and `AutoSyncMarkers`. These results leave the gate
 red. See [Linux validation](M7-4-linux.md) for the sandbox limitation.
+
+The package branch of that Nix run compiled the release binaries in
+513 min 4 s. The lead interrupted the check during `cargoCheckHook`.
+Twelve test files had changed, including two known failures in the
+earlier snapshot. The package install and install check have no
+result from that run.
 
 An earlier diagnostic run used `TLA_WORKERS=1 TLA_FAST_TIMEOUT=1200
 scripts/qa/tla.sh fast`. Eleven of the 37 configurations in that list
