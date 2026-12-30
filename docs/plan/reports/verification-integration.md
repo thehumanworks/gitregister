@@ -5,7 +5,8 @@ The reference is [the verification layer](../../spec/PRODUCT.md)
 and the exit conditions in the [roadmap](../ROADMAP.md).
 
 GATE-BLOCKED: Both gate runs timed out on small protocol models.
-The checks below give the scope and revision of each result.
+Kani verified 10 of 82 required harnesses. The checks below give
+the scope and revision of each result.
 
 ## Two clones on Linux
 
@@ -122,6 +123,11 @@ property for seeds 0–127. Three changes in scratch copies tested the
 assertions. Ignoring the direct evidence brought back seed 1 and broke
 both new cases. Reusing stale observations broke the replaced-file
 check. Dropping the required link broke the link check.
+
+The full `held_up::no_event_is_held_up` run on the corrected test tree
+at `fc3df08` passed seeds 0 through 2,999 in 2,654.99 s. It used the
+same 320-test executable as the two new cases. This result covers
+one of the 17 generated tests.
 
 To repeat the two cases and the entire 3,000-input property in Cargo,
 use the following selection. Omit the arguments starting at the lone
@@ -291,6 +297,39 @@ the earlier large sessions. The full sequence remains unverified.
 The [earlier report](../../perf/REPORT.md) uses the reference size.
 REQ-NFR-004 and REQ-NFR-005 still need the complete workload and
 repeated measurements on an idle machine.
+
+## Kernel proofs (REQ-VER-003)
+
+The full `scripts/qa/kani.sh` run exited 1. Kani 0.69.0 and CBMC
+6.11.0 verified 10 of the 82 [listed harnesses](../../../verification/harnesses.txt).
+There was no unlisted harness. The kernel source, proofs, harness
+list and runner are unchanged from `c90b674`. The integration
+checkout changed during this run.
+
+| Property | Verified | Required |
+|---|---:|---:|
+| K1 | 2 | 7 |
+| K2 | 3 | 25 |
+| K3 | 0 | 4 |
+| K4 | 0 | 7 |
+| K5 | 1 | 5 |
+| K6 | 3 | 33 |
+| K7 | 1 | 1 |
+
+The runner lists every unverified harness but keeps only the last
+40 diagnostic lines. That tail consisted of the final failure list
+and total. It cannot establish the cause of all 72 failures.
+
+Two individual repeats at `8258a46` reported `CBMC timed out`. The
+default ten-minute limit on each harness was unchanged. Including
+preparation, the two commands took 13 min 16 s and 13 min 58 s. Neither
+run produced a counterexample or a proof.
+
+```sh
+scripts/qa/kani.sh
+scripts/qa/kani.sh --harness k1_hex::decode_gives_back_what_encode_wrote
+scripts/qa/kani.sh --harness k4_replace::without_spans_the_text_stays
+```
 
 ## Mutation results (REQ-VER-004)
 
