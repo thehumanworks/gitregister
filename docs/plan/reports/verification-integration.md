@@ -63,6 +63,27 @@ The [two-process trial](M3-22-drains-without-locks.md) used these dev
 libraries, with a separate driver to control the clock and the order
 of Git calls. The ordinary-lock control used the stock binary.
 
+### Repeat after the drain, purge and transport changes
+
+At `949a7342429bdf8bc0837c298c0e4315210d9f3a` the same offline
+workspace build completed in 146 min 23 s. It included the unwritable
+marker correction, process cleanup, durable purge and the change to
+Git's graft advice. Both command names were present.
+
+| Executable | SHA-256 |
+|---|---|
+| `gitregister` | `a12d00616dd8ad1e2d33cf355e5b6293d30d55549930f22a5669b6ed413223bc` |
+| `git-register` | `ac5a3433195a0ec057c70fea71a64ee4c1567678b14e21b4f71eb065a6c21a8c` |
+
+Both [two-clone runs](#two-clones-on-linux) repeated all the checks.
+The first commit had two files and a tool commit, the amended one
+had one file and the manual commit had no session. The peer could
+not retrieve the private transcript. The other session required
+explicit consent and the peer fetched exactly 14,998 matching
+redacted bytes. The loopback viewer, offline comment preview,
+withdrawal, refusal after purge and three integrity checks passed.
+Git 2.56.1 took 194.935 s and Git 2.34.8 took 214.003 s.
+
 ## Installed release binaries
 
 In the pinned shell at `b26d14d872784270879187274d3550da7ed275b6`,
@@ -260,6 +281,10 @@ y=properties::a_kept_commit_sees_work_that_had_no_room_until_the_next_round
 cargo test --offline --locked -p register-core --test drain -- --exact "$y" "$x" --nocapture
 cargo test --offline --locked -p register-core --test drain -- --skip "$x" --skip "$y" --nocapture
 ```
+
+The first command passed both tests at `c596b24` with Cargo's
+standard optimised test profile. The full 3,000 inputs, including
+seed 1114, and the fixed regression took 320.09 s in total.
 
 ### A squash interrupted during retirement
 
