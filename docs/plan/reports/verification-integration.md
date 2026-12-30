@@ -408,6 +408,74 @@ cargo test --locked --offline -p gitregister --test cli -- --exact \
   sync::meanwhile::links::when_the_tombstone_has_just_arrived_the_ref_is_still_there
 ```
 
+### The last reply of a scrub
+
+The selection at `92e03ee` passed 17 of the 18 scrub tests.
+`scrub::steps::the_redacted_transcript_is_always_somewhere` failed
+at line 79. The single-case repeat failed at the same assertion after
+write 26 in 2,224.05 s. The assertion found clean bytes where the
+test expected none.
+
+A trace of the fault-injection host showed that write 26 of 26 had
+already removed the recovery note. The local session and tracking
+refs had gone and the store had neither the old transcript nor
+the replacement. The remote held the replacement. The fixture
+started another `sync` for every even interruption after the
+tombstone, including this completed operation. That separate
+command fetched the clean session into the remote's tracking ref
+under [D86 point 5](../../spec/DECISIONS.md). There was no local
+capture. A replay of just this prefix failed on the original
+assertion in 127.07 s.
+
+At `25d63af` every unfinished prefix still has to recover. At
+completion the [test](../../../crates/cli/tests/cli/scrub/steps.rs)
+checks the actual bytes and refs before a separate sync, then
+compares the remote-tracking commit with the remote after it. With
+consent to share, the temporary copy must go and the remote must
+have exactly one clean transcript. Without consent, the local copy
+must survive because nobody took it. Neither case may retain
+the old bytes. A reader checking someone else's scrub without
+authority to write has a [separate test](../reviews/integration-2026-12-29.md#reader-cleanup-after-a-scrub).
+
+In the reduced Rust harness the last write passed with both
+settings, write 26 with `all` in 187.12 s and write 22 with `none`
+in 133.84 s. A control that fetched before checking local cleanup
+failed. Removing the tracking ref after the subsequent sync also
+failed, this time on the commit comparison.
+
+### A pending push and its clock
+
+The same CLI sweep and a 13.04 s repeat found one push instead
+of three in `sync::auto::status_counts_every_push_even_when_the_remotes_repeat`.
+The synthetic markers used the wall clock. Sync used the test machine's
+fixed clock, about 15.7 days ahead. The two markers for `origin`
+therefore exceeded the one-hour limit for a push without a process
+number. Only the marker for `mirror` survived.
+
+The [test](../../../crates/cli/tests/cli/sync/auto.rs) at `9da028b`
+gives the three recent pushes the same clock as the sync and adds
+an expired push to the same remote. On a separate local trial with
+the `92e03ee` binary, a bare origin and a bare mirror, `git register
+status --json` counted four push events and no failures. After
+`git register sync origin --json`, the 3,601-second marker was
+gone. Both forms of status counted three pushes, including both
+30-second markers for origin. Each remote still had work waiting.
+
+The earlier test failed again in a reduced Rust harness in 20.10 s.
+On the same libraries the corrected test passed in 20.20 s and
+13.00 s. Advancing the clock by one hour, turning it back two
+seconds and dropping one of the two recent origin markers all
+failed as expected. The observed counts were one, four and two.
+
+To repeat both cases with the ordinary CLI test executable, use
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --offline --locked -p gitregister --test cli -- --exact \
+  scrub::steps::the_redacted_transcript_is_always_somewhere \
+  sync::auto::status_counts_every_push_even_when_the_remotes_repeat
+```
+
 ### A reader during a stalled fetch
 
 At `6c7da97` the [stalled upload-pack test](../../../crates/cli/tests/cli/fetch/stalled.rs)
@@ -1189,19 +1257,22 @@ The catalogue has 22 fast configurations for those modules, of which
 the existing settings. The Nix check at `a3f2700` passed 13 of the 22
 (103,974 distinct states, summed across configurations). The model
 sources, configurations, catalogue and TLC runner were unchanged from
-that revision through `9efe962`.
+that revision through `6ee3c98`.
 
 In addition to the individual runs above, two unchanged configurations
-of the purge model ran at `6c7da97` using the same four-hour diagnostic
-limit. Both reported no error.
+of the purge model and the termination check for the on-demand model
+ran at `6c7da97` with the same four-hour diagnostic limit. All three
+reported no error.
 
 | Configuration | Distinct states | Minimum | Depth | Time |
 |---|---:|---:|---:|---:|
 | `Purge.pair.cfg` | 88,167 | 88,100 | 46 | 4 min 14 s |
 | `Purge.cfg` | 240,787 | 240,000 | 57 | 10 min 5 s |
+| `OnDemand.ends.cfg` | 291,522 | 290,000 | 72 | 26 min 49 s |
 
 ```sh
 export TLA_WORKERS=2 _JAVA_OPTIONS=-Xmx1536m TLA_TIMEOUT=14400
 scripts/qa/tla.sh one verification/models/purge/Purge.tla Purge.pair.cfg
 scripts/qa/tla.sh one verification/models/purge/Purge.tla Purge.cfg
+scripts/qa/tla.sh one verification/models/sharing/OnDemand.tla OnDemand.ends.cfg
 ```
