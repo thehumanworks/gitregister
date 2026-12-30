@@ -156,6 +156,52 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
     held_up::no_event_is_held_up
 ```
 
+### A marker kept for an unwritten state
+
+The equivalence test failed on `6c7da97` and again with the improved
+worktree assertions from `fc3df08`. Seed 1114, size 35, generated
+`(18059517332725663337, 35)`. The second run failed after 728.23 s.
+The same events could yield different attribution depending on whether
+the drain released its lock between rounds.
+
+In the smaller case, the first commit names a session whose state cannot
+be written. The second commit is in another worktree. Its session edited
+`src/a.rs` in the first worktree, but the round has room for only one
+transcript. The first commit was kept for its missing state and passed
+over when the direct edit evidence became available. A new turn saw it.
+The continuous drain lost the assisted link.
+
+At `c596b24`, the [round](../../../crates/core/src/drain/round/finish.rs)
+counts the first judgment for scheduling. It postpones the kept marker
+commit when a postponed commit still needs a first look at a main
+session and there is more than one worktree. A rewrite on its own
+cannot trigger the extra look. This uses D104's queue rule and D106's
+direct evidence. See `CannotWriteStates` in [Drain](../../../verification/models/drain/Drain.tla)
+and [the evidence model](M7-5-106-107.md). Neither model by itself
+checks the equivalence of the two Rust executions.
+
+The [new case](../../../crates/core/tests/drain/properties.rs) compares
+one continuous drain, two separate turns and a drain with room for all
+transcripts. It checks the capture, one assisted link with `files:1`,
+zero retries, no final decision for the unwritten marker and an empty
+queue after writes resume. The old library failed both the isolated seed
+and the new case with the other 13 controls passing. The changed library
+passed all 15 in 15.22 s. This focused harness used the pinned Rust
+compiler and selected one generator input in a scratch copy. The
+checked-in property still runs its original 3,000 inputs.
+
+The 320-test Cargo run at `fc3df08` was stopped during its second
+test when the 321-test run at `c596b24` started. To exercise both
+affected tests first, then the other 319, use the pinned shell.
+
+```sh
+export GITREGISTER_TESTS=whole RUST_TEST_THREADS=1
+x=properties::a_drain_in_turns_leaves_what_one_drain_leaves
+y=properties::a_kept_commit_sees_work_that_had_no_room_until_the_next_round
+cargo test --offline --locked -p register-core --test drain -- --exact "$y" "$x" --nocapture
+cargo test --offline --locked -p register-core --test drain -- --skip "$x" --skip "$y" --nocapture
+```
+
 ### A squash interrupted during retirement
 
 At `6c7da97`, the squash recovery test failed twice. It expected
@@ -249,6 +295,42 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
   cargo test --offline --locked -p register-host --test store -- --exact \
     import::a_git_whose_writer_died_gets_the_whole_merge \
     index::a_damaged_pack_goes_only_when_every_ref_can_be_walked
+```
+
+### Lockless removal and damaged copies
+
+Five more index tests and four removal tests still assumed the older
+order of operations. All nine failed on the `6c7da97` store executable.
+The [index tests](../../../crates/host/tests/store/index.rs) at
+`27ae8c5` check what D102 removes before indexing. With a lock or an
+explicit assertion that nobody else is writing, an empty loose object
+is removed and one indexing attempt suffices. A nonempty damaged copy
+still forces the isolated second attempt. One test starts a concurrent
+gc during that attempt.
+
+The [removal tests](../../../crates/host/tests/store/unreferenced.rs)
+at `adc4834` require an ordinary lockless removal to leave pack bytes,
+keep files and crash reports unchanged, without running Git or trying
+to supply an index. The store portion of D94's explicit repair then
+probes for gc, recovers indexes, takes the ledger lock file, prunes,
+checks for remaining content and releases the lock file. The tests
+inject failures in the held-lock removal and in recovery before
+taking the ledger lock file. The [CLI cases](M4-8-removal-without-locks.md)
+also cover interruption and the pending removal note.
+
+The damaged-copy test passed all 36 combinations of two Gits, two
+object formats, three forms of damage and three callers. The first
+focused run also caught an unrelated call in a new packing assertion
+that the test host did not support. After supplying a loose object and
+calling the packing operation directly, the remaining four index tests
+and all four removal tests passed together in 51.13 s. These were
+focused Rust test runs against the existing dev libraries. In two
+negative controls, refusing the isolated indexing attempt and claiming
+a successful prune without performing it both failed the new checks.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --locked --offline -p register-host --test store -- index:: unreferenced::
 ```
 
 ## Policy and forge commands
