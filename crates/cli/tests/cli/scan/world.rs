@@ -4,11 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
+use register_core::capture::Captured;
 use register_core::drain::{Parsed, SessionState};
 use register_core::event::Phase;
 use register_core::ids::{CommitId, SessionKey};
 use register_core::ledger::{Ledger, Stored};
 use register_core::record::{Body, Evidence, Link, LinkKind, Rewrite};
+use register_kernel::sha256::hex_digest;
 
 use super::{git_at, head};
 use crate::disturbed::Disturbed;
@@ -582,6 +584,30 @@ impl World {
         stored.iter().any(|text| text.contains(&word))
     }
 
+    /// During the scan's first drain a session ref can advance before its ledger entry or capture note. The transcripts
+    /// in this world only grow, so even after a replacement the named snapshot is a verifiable prefix of one in the store.
+    fn has_captured(&self, ledger: &Ledger, agent: usize, commit: &Made) -> bool {
+        let key = self.key(agent);
+        let id = key.id().as_str();
+        let bytes = fs::read(format!("{}/state/captured/{id}", self.fixture.register())).unwrap();
+        let Some(Parsed::Known(captured)) = Captured::parse(&bytes) else {
+            panic!("invalid capture note for {id}");
+        };
+        let state = ledger.session(key).unwrap();
+        let [entry] = state.entries(&captured.snapshot) else {
+            panic!("expected one ledger entry for {:?}", captured.snapshot);
+        };
+        let info = entry.body().transcript();
+        let length = usize::try_from(info.bytes()).unwrap();
+        let stored = self.fixture.stored(key);
+        let text = stored
+            .iter()
+            .filter_map(|text| text.get(..length))
+            .find(|prefix| hex_digest(prefix.as_bytes()) == info.sha256())
+            .expect("the captured transcript must be present in the store");
+        text.contains(commit.id.as_str())
+    }
+
     /// The commits that wait, and that no drain looks at again without news.
     fn waiting(&self) -> Vec<&Made> {
         let (queued, tried) = (self.fixture.queued(), self.fixture.tried());
@@ -599,7 +625,8 @@ impl World {
 
     /// The commits that wait though the store, or what `captured/` says of it, shows who made them.
     pub fn untold(&self, is_by_captured: bool) -> Vec<(CommitId, usize)> {
-        let (links, states) = (self.links(), self.fixture.states());
+        let ledger = self.fixture.ledger();
+        let (links, states) = (Links::of(&ledger), self.fixture.states());
         let has = |kind: &str, agent: usize| {
             states.contains(&format!("{kind}/{}", self.key(agent).id().as_str()))
         };
@@ -617,7 +644,11 @@ impl World {
                 && (!is_by_captured || has("captured", by))
                 && !links.voids.contains(&pair)
                 && !links.have(&commit.id, &agent.key, by_a_call)
-                && self.has_stored(by, commit)
+                && if is_by_captured {
+                    self.has_captured(&ledger, by, commit)
+                } else {
+                    self.has_stored(by, commit)
+                }
             {
                 untold.push((commit.id.clone(), by));
             }
