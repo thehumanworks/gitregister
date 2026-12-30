@@ -59,9 +59,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `a4ccbbc`.
+  format checks and `nixfmt --check flake.nix` passed on `25d63af`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
-  passed on `9efe962`.
+  passed on `6ee3c98`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
   passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
   clone in the single-remote signature assertion. Using a borrowed slice
@@ -69,6 +69,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   check passed in 59.32 s. The same checks passed with the performance
   report and repair changes at `e8390a4`. Clippy took 11 min.
   With the late purge test at `a4ccbbc` it passed in 6 min 38 s.
+  At `25d63af` it passed with the scrub and push tests in 12 min 59 s.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -194,6 +195,14 @@ targets GitHub `main`. No GitLab branch was pushed.
   preview, purge and all three `git fsck` checks passed. The [trial
   record](reports/verification-integration.md) gives the revisions, binary
   digests and commands.
+- [x] [Pending pushes](reports/verification-integration.md#a-pending-push-and-its-clock).
+  A repeated push to the same remote counted twice. Only the expired
+  marker disappeared in the offline command trial. The corrected
+  test passed twice in a focused harness and caught three controls.
+- [ ] [Interrupted scrub](reports/verification-integration.md#the-last-reply-of-a-scrub).
+  Both final writes passed in a focused harness and the two negative
+  controls failed. The sweep across every earlier write and the
+  combined Cargo checks are pending.
 - [x] [Reader cleanup](reviews/integration-2026-12-29.md) passed the
   original two-clone test on both Gits. Seven scrub tests, three ledger
   tests and two lockless drain tests passed in the focused CLI run.

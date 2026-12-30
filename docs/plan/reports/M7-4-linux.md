@@ -66,7 +66,8 @@ For actual test, package and gate outcomes see the
 ## Platform checks on the integration branch
 
 `nix flake check --no-update-lock-file --no-build --all-systems` passed at
-`deba3fe`, `c1e2d16` and `9efe962`. It evaluated the package, gate and dev shell for x86-64 Linux,
+`deba3fe`, `c1e2d16`, `9efe962` and `6ee3c98`. It evaluated the
+package, gate and dev shell for x86-64 Linux,
 arm64 Linux and arm64 macOS. The command evaluates only systems the flake
 declares. An explicit evaluation of the locked Nixpkgs compiler for
 `x86_64-darwin` failed because Nixpkgs 26.11 dropped that target. The
