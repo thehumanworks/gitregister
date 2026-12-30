@@ -59,11 +59,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `1fadf49`.
+  format checks and `nixfmt --check flake.nix` passed on `8921437`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
-  passed at `1fadf49`, including the reader cleanup, late-rebase cases,
+  passed at `8921437`, including the reader cleanup, late-rebase cases,
   waiting children, cross-worktree evidence, queued captures, partial
-  clones, interrupted squashes and packing tests.
+  clones, interrupted squashes, packing tests and process cleanup.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -118,10 +118,15 @@ targets GitHub `main`. No GitLab branch was pushed.
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
   and 200 pairs of pauses. All [100,000 simulated schedules](reports/M3-22-drains-without-locks.md#extended-schedule-trial)
   passed, with seeds 0 through 99,999.
-- [ ] Integrated suites and offline installation. The first complete
+- [x] [Offline release install](reports/verification-integration.md#installed-release-binaries)
+  at `b26d14d`. Both Git versions passed the command, help and demo
+  checks. A separate installation with a fresh target is still due.
+- [ ] Integrated suites and clean installation. The first complete
   [end-to-end package](reports/verification-integration.md#end-to-end-suite)
   at `6c7da97` passed 702 of 710 integration tests and one documentation
   test. Two fixtures were corrected later. Six cases timed out.
+  The release reruns of scan, viewer and the second worktree passed.
+  The three other timeouts were in `messages`.
 - [x] [Small fixtures](reports/verification-integration.md#performance-fixture-on-linux).
   All three built. The hooks and ledger commands finished.
   The drain sequence timed out. The earlier release executable, load
