@@ -84,6 +84,44 @@ redacted bytes. The loopback viewer, offline comment preview,
 withdrawal, refusal after purge and three integrity checks passed.
 Git 2.56.1 took 194.935 s and Git 2.34.8 took 214.003 s.
 
+### Demonstration on the reviewed GitHub commit
+
+The [final review](../reviews/integration-2026-12-30.md) covered tree
+`09975dac7f21bbbcf8589b89a6458edc91f36792`. A clean checkout of draft
+commit `7d957d78a3959baebe5b7eda88900283af60b024` from an independent
+fetch had that tree. Both commands reported that exact revision.
+The offline workspace build took 113 min 33 s. This reproduces the
+demonstration before the four corrections. It does not exercise the
+four faults or change the review verdict.
+
+```sh
+export GITREGISTER_REV="$(git rev-parse HEAD)"
+export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1
+export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
+cargo build --workspace --locked --offline --keep-going
+target/debug/gitregister --version
+target/debug/git-register --version
+pages=$(mktemp -d)
+scripts/demo "$PWD/target/debug" --page "$pages/new"
+PATH="$(dirname "$GITREGISTER_OLD_GIT"):$PATH" \
+  scripts/demo "$PWD/target/debug" --page "$pages/old"
+```
+
+| Git | Elapsed | SHA-256 of the matching 14,998 redacted bytes |
+|---|---:|---|
+| 2.56.1 | 205.660 s | `4944f9534b26575eefdb20b936d5321d7ea8adf65b4641b658dfdc520fee5338` |
+| 2.34.8 | 193.075 s | `97c4660ba23f4ea3df2f77124532e53d1fdd59b287fe1029718cc8cdf5494b2f` |
+
+In both runs the author saw `files:2, tool-commit` and
+`files:1, rewrite:amend`. The manual commit had no session and
+`why cache.py:7` was exact. The peer read the shared link but could
+fetch neither transcript until the author gave consent for the
+second session. The private blob was absent on the bare remote.
+The viewer checked its key. The read-only local stand-in accepted a
+preview of one comment. Purge removed the shared ref, the peer's
+next fetch failed and all three Git stores passed `fsck`.
+
 ## Installed release binaries
 
 In the pinned shell at `b26d14d872784270879187274d3550da7ed275b6`,
@@ -461,17 +499,27 @@ tests in 1,433.37 s. The three binary test targets had no cases.
 
 ### A capture note during an interrupted scan
 
-At `92e03ee` the interrupted scan check failed at operation 171 in
-the scan group and again in isolation (1,852.50 s). Seed 2, size 3
-left two commits waiting. The test used the presence of an older
-capture note to infer that the newest transcript had been announced.
+At `92e03ee`, 90 of 94 scan tests passed together in 11,747.20 s.
+The excluded-session count, environment directories and Git-error
+cases then passed individually and in a group of three (152.26 s)
+on the same executable. Their first failures remain unexplained.
+The interrupted scan check failed at operation 172 in the group
+and 171 in isolation (1,852.50 s). Both failures were at seed 2,
+size 3 and left the same two commits waiting. The test used the
+presence of an older capture note to infer that the newest
+transcript had been announced.
 
 In a synthetic replay, the first drain had advanced the two session
 refs. Both capture notes still named the earlier snapshots. Their
 ledger lengths and digests matched the prefixes without the commits.
-Four events remained queued. A drain from that state found both
-tool calls, linked the commits and advanced the capture notes. A
-further scan left the links unchanged.
+The seed 2 probe found prefixes of 263 and 291 bytes inside new
+transcripts of 2,589 and 1,958 bytes respectively. In the instrumented
+run, ending within the ledger update at 171 reproduced the two
+missing links. Ending just after the same update left both links
+present. The interruption left four events queued. A drain from
+the interrupted state found both tool calls, linked the commits
+and advanced the capture notes. A further scan left the links
+unchanged. The transaction number varied across temporary directories.
 
 [Scan.tla](../../../verification/models/drain/Scan.tla) distinguishes
 `CapturedMeansTold` during a scan from `NoNewsIsHidden` after a drain.
@@ -482,6 +530,9 @@ the test. After the drain it still checks the whole stored transcript.
 The [control](../../../crates/cli/tests/cli/scan/steps.rs) removes an
 announcement and checks that the two assertions detect it according
 to the snapshot each covers. The product and model are unchanged.
+In a focused harness the old predicate failed. The revised check
+detected a changed digest and a truncated transcript. A real link
+satisfied both obligations.
 
 ```sh
 GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \

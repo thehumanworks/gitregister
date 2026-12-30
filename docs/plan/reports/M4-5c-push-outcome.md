@@ -50,6 +50,29 @@ also reproduced the dry-run failure. The [worker tests](../../../crates/cli/test
 at `8ae5e4f` cover old reminders, a read failure, blind waiting,
 a second round and [signing races](../../../crates/cli/tests/cli/sync/auto/races.rs).
 
+The direct rejection replay used a bare local remote and the same
+test executable before and after the change. An older linked commit
+was already on the branch. There was no intervening dry run.
+The receiver got one attempt, rejected it and left the code branch
+unchanged. The table counts ledger and session refs together.
+
+| Executable | Git | Before push | After rejection | After acceptance |
+|---|---|---:|---:|---:|
+| `949a734` | 2.34.8 and 2.56.1 | 0 | 2 | 2 |
+| `cfd2aaf` | 2.34.8 and 2.56.1 | 0 | 0 | 2 |
+
+Six local upgrade trials used the executable from `6c7da97`, then
+the one from `cfd2aaf`. Both Git versions used file hooks with
+SHA-1 and SHA-256 repositories. Git 2.56.1 also used configured
+hooks in both formats. Each started with a user hook, a dry run
+and a version 1 reminder. Running `gitregister init` twice upgraded
+the hook. The user hook still received the proposal unchanged and
+could veto a push. The accepted update gave the expected digest.
+No event contained the endpoint, full ref name or object ID in
+clear text. For file hooks the user hook also received an input
+larger than 65,536 bytes unchanged and its exit status 31 survived.
+The oversized input produced only a reminder.
+
 Run in the pinned shell with both Git versions. Build into the same
 target directory that the end-to-end tests use.
 
