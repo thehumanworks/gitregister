@@ -59,10 +59,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `fc3df08`.
+  format checks and `nixfmt --check flake.nix` passed on `1fadf49`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
-  passed at `fc3df08`, including the reader cleanup, late-rebase cases,
-  waiting children, cross-worktree evidence, queued captures and partial clones.
+  passed at `1fadf49`, including the reader cleanup, late-rebase cases,
+  waiting children, cross-worktree evidence, queued captures, partial
+  clones, interrupted squashes and packing tests.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -96,6 +97,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   regressions passed two series of twenty repetitions. Dropping the
   retry and the background worker failed both. This is separate from
   the integrated Cargo checks.
+- [x] [Killed writers and a missing index](reports/verification-integration.md#killed-writers-and-a-missing-index).
+  Both focused cases at `900712e` passed. Two negative controls failed
+  as expected. All four lockless [import retries](reports/M7-5-1.md)
+  recovered the full transcript. The CLI repair case passed at `6c7da97`.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
