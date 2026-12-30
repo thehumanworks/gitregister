@@ -59,9 +59,57 @@ KiB and the note still said 247,604 KiB. The driver writes compact JSON
 so that capture's whitespace removal cannot bring a 30 MiB input below
 the intended size.
 
+### Both Git versions on the installed release
+
+The four runs on 30 December used the driver at `7b852c5` and the
+[installed release](verification-integration.md#installed-release-binaries)
+from `b26d14d`. Each cell gives the store size on disk followed by
+the weight saved in `state/packed`, both in KiB. “Cut” refers to the
+other session's damaged object, introduced just after turn two.
+
+| Turn | 2.56.1 intact | 2.56.1 cut | 2.34.8 intact | 2.34.8 cut |
+|---:|---:|---:|---:|---:|
+| 1 | 30,464 / 0 | 30,460 / 0 | 23,532 / 0 | 23,532 / 0 |
+| 2 | 60,892 / 0 | 60,888 / 0 | 46,996 / 0 | 47,000 / 0 |
+| 3 | 91,484 / 0 | 91,464 / 0 | 70,576 / 0 | 70,572 / 0 |
+| 4 | 44,728 / 48,744 | 122,188 / 122,668 | 94,276 / 0 | 94,276 / 0 |
+| 5 | 75,656 / 48,744 | 153,104 / 122,668 | 116,996 / 119,176 | 118,076 / 118,660 |
+| 6 | 106,704 / 48,744 | 184,160 / 122,668 | 140,952 / 119,176 | 142,040 / 118,660 |
+| 7 | 137,912 / 48,744 | 215,372 / 122,668 | 165,016 / 119,176 | 166,100 / 118,660 |
+| 8 | 45,880 / 49,897 | 246,712 / 247,604 | 189,204 / 119,176 | 190,264 / 118,660 |
+| 9 | 77,428 / 49,897 | 278,232 / 247,604 | 213,508 / 119,176 | 214,552 / 118,660 |
+| 10 | 109,120 / 49,897 | 309,904 / 247,604 | 237,668 / 240,114 | 238,948 / 240,096 |
+
+The following table lists every `git gc`. “Before” and “after”
+are the weights from `count-objects -v` in KiB. The elapsed times
+include contention on this machine.
+
+| Git | Object | Turn | Before | After | Seconds | Exit |
+|---|---|---:|---:|---:|---:|---:|
+| 2.56.1 | Intact | 4 | 122,676 | 48,744 | 236.092 | 0 |
+| 2.56.1 | Intact | 8 | 173,680 | 49,897 | 320.547 | 0 |
+| 2.56.1 | Cut | 4 | 122,668 | 122,668 | 0.887 | 128 |
+| 2.56.1 | Cut | 8 | 247,604 | 247,604 | 1.259 | 128 |
+| 2.34.8 | Intact | 5 | 118,664 | 119,176 | 77.594 | 0 |
+| 2.34.8 | Intact | 10 | 240,608 | 240,114 | 113.929 | 0 |
+| 2.34.8 | Cut | 5 | 118,660 | 118,660 | 0.616 | 128 |
+| 2.34.8 | Cut | 10 | 240,096 | 240,096 | 0.748 | 128 |
+
+All 40 captures advanced the growing session's ref and retained the
+other session's ref. No failed event remained. Both intact stores
+passed `git fsck --full --no-dangling`. The damaged stores each
+logged one `drain-pack` error on each attempt. There were no calls
+to `gc` between threshold crossings and no additional errors.
+
+Git 2.34.8 first crossed the threshold on turn five and retained
+237,668 KiB after its second successful packing. Success does not
+imply an immediate fall in the occupied space. D102 uses the observed
+weight after the attempt to decide when to try again.
+
 ## Not done / known gaps
 
-Integrated tests and the two growing-session trials with each Git are pending.
+The integrated test runs and the full mutation inventory are separate
+from these four command trials. The fast gate remains open.
 
 ## Needs a decision
 
