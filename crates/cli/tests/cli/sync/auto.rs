@@ -4,10 +4,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use register_core::event::{Body, Pushed, RemoteName};
+use register_core::event::{self, Body, Pushed, RemoteName, Updates};
 use register_core::ids::Time;
 use register_core::sync::Reason;
-use register_core::sync::transport::RemoteRef;
+use register_core::sync::transport::{RemoteRef, proposed_updates};
 
 use super::signing::signer::{Says, no_directory};
 use super::*;
@@ -16,6 +16,31 @@ use crate::random::Rng;
 
 // No such Linux or macOS process. A sync started behind a Git that has already ended.
 const AUTO: &[&str] = &["sync", "--after-push", "origin", "--pid", "99999999"];
+
+fn auto_args(digest: &str) -> Vec<&str> {
+    [AUTO, &["--updates", digest]].concat()
+}
+
+fn proposal(two: &Two, new: &str, old: &str) -> Updates {
+    proposed_updates(
+        &RemoteName::new("origin").unwrap(),
+        two.remote.as_bytes(),
+        format!("refs/heads/main {new} refs/heads/main {old}\n").as_bytes(),
+    )
+    .unwrap()
+}
+
+// The original push that created main on the bare remote.
+fn accepted(two: &Two) -> Updates {
+    let tip = git(&two.remote, &["rev-parse", "main"]);
+    proposal(two, tip.trim(), &"0".repeat(tip.trim().len()))
+}
+
+fn proposing(two: &Two, n: u64, new: &str) {
+    let old = git(&two.remote, &["rev-parse", "main"]);
+    let updates = proposal(two, new, old.trim());
+    note(&two.a, n, "origin", 1, Some(99_999_999), Some(updates));
+}
 
 fn enable(a: &Fixture) {
     git(&a.code, &["config", "register.origin.auto", "true"]);
@@ -30,10 +55,14 @@ fn marker(a: &Fixture, n: u64, remote: &str, age: u64, pusher: Option<u32>) {
 }
 
 fn marker_at(a: &Fixture, n: u64, remote: &str, at: u64, pusher: Option<u32>) {
+    note(a, n, remote, at, pusher, None);
+}
+
+fn note(a: &Fixture, n: u64, remote: &str, at: u64, pusher: Option<u32>, updates: Option<Updates>) {
     a.queue(
         n,
         Body::Pushed(Pushed {
-            updates: None,
+            updates,
             at: Time::new(at).unwrap(),
             remote: RemoteName::new(remote).unwrap(),
             pusher: pusher.and_then(std::num::NonZeroU32::new),
@@ -50,7 +79,11 @@ fn silent(ran: &Ran) {
 }
 
 fn automatic(two: &Two) {
-    silent(&run_on(AUTO, Counted::new(&two.a, &two.git).host()));
+    let updates = accepted(two);
+    silent(&run_on(
+        &auto_args(&updates.as_slice()[0]),
+        Counted::new(&two.a, &two.git).host(),
+    ));
 }
 
 fn remember(a: &Fixture, reason: Reason, name: RemoteRef) {
@@ -63,6 +96,133 @@ fn status(a: &Fixture) -> Json {
     rows.into_iter()
         .find(|row| text(row, "remote") == "origin")
         .unwrap()
+}
+
+// REQ-SYNC-008, D110. A matching marker already on disk is never evidence for the new worker.
+// model: PushWitness.AbstentionKeepsTheReminder
+#[test]
+fn abstention_keeps_the_reminder() {
+    let two = Two::sharing("ledger", gits()[0].clone());
+    let a = &two.a;
+    enable(a);
+    a.did("codex:1", "one", 1, "HEAD");
+    let good = accepted(&two);
+    note(a, 1, "origin", 1, Some(99_999_999), Some(good.clone()));
+    over(a, 2);
+    let mismatch = "a".repeat(64);
+    for (args, refused) in [
+        (AUTO.to_vec(), false),
+        (auto_args(&mismatch), false),
+        (auto_args(&good.as_slice()[0]), true),
+    ] {
+        let mut machine = two.machine(a);
+        machine.auto_log = true;
+        machine.refuses = refused.then_some("ls-remote");
+        silent(&run_on(&args, &mut machine));
+        assert_eq!(a.queued(), [name(1), name(2)]);
+        assert!(two.refs().is_empty());
+        assert!(a.error().is_none());
+        assert!(a.logged().last().unwrap().contains("not-tried"));
+    }
+}
+
+// REQ-SYNC-008, D110. Blind waiting keeps a reminder for the hour even on a real match.
+// model: PushWitness.ARealMatchGetsATurn
+#[test]
+fn a_real_match_gets_a_turn() {
+    for pusher in [None, Some(99_999_999)] {
+        let two = Two::sharing("ledger", gits()[0].clone());
+        let a = &two.a;
+        enable(a);
+        a.did("codex:1", "one", 1, "HEAD");
+        let mut machine = two.machine(a);
+        machine.auto_log = true;
+        let updates = accepted(&two);
+        let at = machine.now / 1_000_000_000 - 30;
+        note(a, 1, "origin", at, pusher, Some(updates.clone()));
+        let digest = &updates.as_slice()[0];
+        let args = match pusher {
+            Some(_) => auto_args(digest),
+            None => vec!["sync", "--after-push", "origin", "--updates", digest],
+        };
+        silent(&run_on(&args, &mut machine));
+        assert_eq!(two.records_on_remote().len(), 2);
+        assert_eq!(a.queued().contains(&name(1)), pusher.is_none());
+        if pusher.is_none() {
+            assert!(machine.pauses > 0);
+        }
+    }
+}
+
+// REQ-SYNC-008, D110.
+// model: PushWitness.ByHandNeedsNoWitness
+#[test]
+fn by_hand_needs_no_witness() {
+    for reminder in [false, true] {
+        let two = Two::sharing("ledger", gits()[0].clone());
+        let a = &two.a;
+        enable(a);
+        a.did("codex:1", "one", 1, "HEAD");
+        if reminder {
+            over(a, 1);
+        }
+        two.sync(a, &[], 0);
+        assert_eq!(two.records_on_remote().len(), 2);
+        assert!(a.queued().is_empty());
+    }
+}
+
+// REQ-SYNC-008, D103, D110. A surviving blind marker cannot be paired with a new
+// reminder. A marker unreadable before the drain is not a new push when readable again.
+#[test]
+fn a_follow_up_needs_its_own_newly_ended_proposal() {
+    for hand in [false, true] {
+        for incomplete in [false, true] {
+            let two = Rc::new(Two::sharing("ledger", gits()[0].clone()));
+            let a = &two.a;
+            enable(a);
+            let mut machine = two.machine(a);
+            machine.auto_log = true;
+            let beside = two.clone();
+            let updates = accepted(&two);
+            if incomplete {
+                a.queue_bytes(&name(1), b"unreadable");
+                let once = Cell::new(false);
+                let recovered = updates.clone();
+                machine.after_read = Some(Box::new(move |path| {
+                    if path.ends_with(&name(1)) && !once.replace(true) {
+                        note(
+                            &beside.a,
+                            1,
+                            "origin",
+                            1,
+                            Some(99_999_999),
+                            Some(recovered.clone()),
+                        );
+                    }
+                }));
+            } else {
+                let at = machine.now / 1_000_000_000 - 30;
+                note(a, 1, "origin", at, None, Some(updates.clone()));
+                let once = Cell::new(false);
+                machine.after_look = Some(Box::new(move || {
+                    if !once.replace(true) {
+                        over(&beside.a, 2);
+                    }
+                }));
+            }
+            if hand {
+                two.sync_on(&mut machine, &[], 0);
+            } else {
+                silent(&run_on(&auto_args(&updates.as_slice()[0]), &mut machine));
+            }
+            if incomplete {
+                assert_eq!(a.queued(), [name(1)]);
+            } else {
+                assert_eq!(a.queued(), [name(1), name(2)]);
+            }
+        }
+    }
 }
 
 // REQ-SYNC-008
@@ -247,7 +407,10 @@ fn nothing_waits_without_a_reason_when_every_program_has_ended() {
         over(a, n);
         let mut machine = two.machine(a);
         machine.auto_log = true;
-        silent(&run_on(AUTO, &mut machine));
+        silent(&run_on(
+            &auto_args(&accepted(&two).as_slice()[0]),
+            &mut machine,
+        ));
         assert_eq!(a.error(), Some("refused"));
         assert_eq!(
             machine.git.iter().any(|cmd| cmd.contains("ls-remote")),
@@ -415,7 +578,7 @@ fn repair_combines_only_ended_pushes_to_an_unshared_remote() {
 fn an_earlier_sync_cannot_clear_a_newer_push_combined_with_its_own() {
     let two = Rc::new(Two::sharing("ledger", gits()[0].clone()));
     let a = &two.a;
-    over(a, 1);
+    note(a, 1, "origin", 1, Some(99_999_999), Some(accepted(&two)));
     let mut machine = two.machine(a);
     machine.auto_log = true;
     let beside = two.clone();
@@ -423,7 +586,7 @@ fn an_earlier_sync_cannot_clear_a_newer_push_combined_with_its_own() {
     machine.after_look = Some(Box::new(move || {
         if !once.replace(true) {
             let a = &beside.a;
-            over(a, 2);
+            note(a, 2, "origin", 1, Some(99_999_999), Some(accepted(&beside)));
             git(&a.code, &["config", "register.origin.share", "none"]);
             a.ok(&["repair"]);
             git(&a.code, &["config", "register.origin.share", "ledger"]);
@@ -433,6 +596,14 @@ fn an_earlier_sync_cannot_clear_a_newer_push_combined_with_its_own() {
     let waiting = a.queued();
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert!(![name(1), name(2)].contains(&waiting[0]));
+    let bytes = fs::read(format!("{}/events/{}", a.register(), waiting[0])).unwrap();
+    let event::Parsed::Known(reminder) = event::parse(&bytes).unwrap() else {
+        panic!()
+    };
+    assert!(matches!(
+        reminder.body(),
+        Body::Pushed(Pushed { updates: None, .. })
+    ));
     assert_eq!(status(a).get("hasPushWaiting"), Some(&Json::Bool(true)));
     two.sync(a, &[], 0);
     assert!(a.queued().is_empty());

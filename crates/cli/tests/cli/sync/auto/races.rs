@@ -34,12 +34,14 @@ fn every_push_is_followed_while_a_key_waits() {
         let no = seed >= 6;
         println!("seed {seed}, hand {hand}, second runs {steps:?}, refuses {no}");
         over(a, 1);
-        let command = if hand { &["sync", "origin"][..] } else { AUTO };
+        let updates = accepted(&two);
+        let args = auto_args(&updates.as_slice()[0]);
+        let command = if hand { &["sync", "origin"][..] } else { &args };
         let ran = signer.run_beside(Counted::new(a, &two.git).host(), command, |n| {
             // Each round sent the previous signature. A push alone is no reason to throw it away.
             assert_eq!(two.records_on_remote().len(), 2 * (n - 1));
             if let Some(id) = commits.get(n - 1) {
-                over(a, (n + 1) as u64);
+                proposing(&two, (n + 1) as u64, id);
                 git(&a.code, &["push", "-q", "origin", &format!("{id}:main")]);
                 if steps[n - 1] {
                     // Avoid a deadlock in the broken case where the second run asks the key too.
@@ -82,6 +84,7 @@ fn a_further_round_drains_what_the_push_just_queued() {
     let two = Rc::new(Two::sharing("ledger", gits()[0].clone()));
     let a = &two.a;
     enable(a);
+    fs::create_dir_all(format!("{}/events", a.register())).unwrap();
     let new = a.commit(11, &["x"]);
     let transcript = a.place("c/one.jsonl", a.told(CODEX, &new));
     let mut machine = two.machine(a);
@@ -97,7 +100,7 @@ fn a_further_round_drains_what_the_push_just_queued() {
             let a = &other.a;
             a.stop(1, &codex(CODEX_ID), &transcript);
             a.queue_commit(2, 11, &id);
-            over(a, 3);
+            proposing(&other, 3, id.as_str());
             git(&a.code, &["push", "-q", "origin", "main"]);
         }
     }));
@@ -146,7 +149,7 @@ fn one_automatic_sync_asks_the_key_at_a_time() {
 // model: AutoSync.AnAutomaticSyncDoesNotAskAgain
 #[test]
 fn a_failure_or_a_change_of_auto_before_the_question_stops_it() {
-    for no in [true, false] {
+    for change in ["refusal", "disabled", "commits"] {
         let (two, signer) = Two::signing("ledger", &gits()[0]);
         let two = Rc::new(two);
         let a = &two.a;
@@ -155,17 +158,39 @@ fn a_failure_or_a_change_of_auto_before_the_question_stops_it() {
         let mut machine = two.machine(a);
         machine.auto_log = true;
         let beside = two.clone();
+        let witness = Cell::new(false);
         machine.after_look = Some(Box::new(move || {
-            if no {
-                remember(&beside.a, Reason::Unsigned, RemoteRef::ledger());
-            } else {
-                git(&beside.a.code, &["config", "register.origin.auto", "false"]);
+            if !witness.replace(true) {
+                return;
+            }
+            match change {
+                "refusal" => remember(&beside.a, Reason::Unsigned, RemoteRef::ledger()),
+                "disabled" => {
+                    git(&beside.a.code, &["config", "register.origin.auto", "false"]);
+                }
+                _ => {
+                    git(
+                        &beside.a.code,
+                        &["config", "register.origin.commits", "elsewhere"],
+                    );
+                }
             }
         }));
         over(a, 1);
-        silent(&run_on(AUTO, &mut machine));
+        silent(&run_on(
+            &auto_args(&accepted(&two).as_slice()[0]),
+            &mut machine,
+        ));
+        assert!(
+            machine
+                .git
+                .iter()
+                .filter(|cmd| cmd.contains("ls-remote"))
+                .count()
+                >= 2
+        );
         assert!(signer.asked().is_empty());
-        assert_eq!(a.error(), no.then_some("unsigned"));
+        assert_eq!(a.error(), (change == "refusal").then_some("unsigned"));
         assert_eq!(a.queued(), [name(1)]);
     }
 }
