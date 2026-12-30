@@ -59,11 +59,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   cases passed with local fixtures.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
-  format checks and `nixfmt --check flake.nix` passed on `8921437`.
+  format checks and `nixfmt --check flake.nix` passed on `0b80f46`.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
-  passed at `8921437`, including the reader cleanup, late-rebase cases,
-  waiting children, cross-worktree evidence, queued captures, partial
-  clones, interrupted squashes, packing tests and process cleanup.
+  passed at `0b80f46` in 135 min 58 s. This includes the cross-worktree
+  correction, process cleanup, interrupted store operations, durable
+  purge and stalled fetch checks.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -173,6 +173,9 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Queued capture, purge and incomplete clones](reports/verification-integration.md#queued-captures-and-partial-clones).
   The four focused cases passed on both Gits. The two negative controls
   failed as expected. The fixtures are together at `b8fc903`.
+- [x] [Combined end-to-end rerun](reports/verification-integration.md#combined-sharing-deletion-and-transport-targets).
+  With the corrected fixtures at `080c15b`, all 40 sharing, 24 deletion
+  and 21 transport cases passed. The CLI digest matched `6c7da97`.
 - [x] [First independent review](reviews/integration-2026-12-29.md).
   All three findings have changes in the tree. Seven new regressions
   reproduced the faults on the earlier product. The same tests and a
