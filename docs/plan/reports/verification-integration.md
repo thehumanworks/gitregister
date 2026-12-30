@@ -128,7 +128,15 @@ CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 \
     --test ledger_vectors --test session_tree_vectors --test record_vectors
 ```
 
-The drain suite had one failure among 300 fixed cases at `6c7da97`.
+The complete unoptimised drain target at `6c7da97` finished in
+44,492.66 s with 311 passes and six failures. It ran all 317 cases.
+One of the 300 fixed cases failed. Four of the 17 generated cases
+failed on the [cross-worktree expectations](#an-edit-in-another-worktree).
+The fifth generated failure was [seed 1114](#a-marker-kept-for-an-unwritten-state).
+The reruns below distinguish changes to the assertions from the
+change to production code.
+
+The one failing fixed case was about a waiting child.
 The [waiting-child test](../../../crates/core/tests/drain/failures.rs)
 expected a child to remain active after a marker at time 100 and a
 parent end at time 160. Under [D106](M7-5-106-107.md), that end closes
@@ -384,6 +392,29 @@ standard error failed the corresponding checks. To run with Cargo, use
 GITREGISTER_TESTS=whole cargo test --offline --locked -p gitregister \
   --test cli -- --exact partial::a_commit_whose_links_alone_exceed_the_limit
 ```
+
+### Host suite before the fixes
+
+The following selection at `6c7da97` exercised both Git versions on
+Linux. Cargo reported failures in all three integration targets.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=2 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
+  CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 \
+  cargo test --locked --offline --no-fail-fast -p register-host
+```
+
+| Target | Passed | Failed | Follow-up |
+|---|---:|---:|---|
+| Library | 35 | 0 | Two tests added for process cleanup |
+| Host | 166 | 2 | [Late child exits](M7-5-143.md#when-the-shell-joins-but-has-no-time-to-run) |
+| Store | 195 | 12 | [Two interrupted operations](#killed-writers-and-a-missing-index), [nine lock and object checks](#lockless-removal-and-damaged-copies), [one ref update](M2-10-session-refs-first.md#interrupted-ref-updates-without-a-store-lock) |
+| Transport | 105 | 4 | [Three environment checks and one signature check](M7-5-history.md#original-ancestry-during-transfers) |
+| Documentation | 2 | 0 | Both examples passed |
+
+The forge case starts another copy of the host test executable.
+The inner process and the parent both printed its failure. The
+table counts that test once.
 
 ### Child process cleanup
 
