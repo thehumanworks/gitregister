@@ -24,7 +24,7 @@ use super::restore::{HAS_ALL, Remains};
 use super::sent::Sent;
 use super::state::Files;
 use super::stop::Stop;
-use super::synced::{Asking, Base, Ended, Published, Signatures, Synced, Wish};
+use super::synced::{Asking, Base, Ended, Origin, Published, Signatures, Synced, Wish};
 use crate::advice;
 use crate::machine::Machine;
 use crate::place::open;
@@ -155,6 +155,13 @@ impl Run<'_> {
             place,
             answer,
         } = self.gate(machine).map_err(Ended::here)?;
+        // Even a new consent after a change of settings cannot move this push to a different code remote.
+        if let Origin::Automatic(code) = &done.signatures.origin
+            && let Answer::Open(basis) = &answer
+            && basis.commits.as_ref().unwrap_or(self.remote) != code
+        {
+            return Ok(Published::LeftToAnother);
+        }
         done.level = level;
         done.place = place;
         done.commits = match &answer {
@@ -410,7 +417,13 @@ impl Run<'_> {
         }
         done.sent.add(sent);
         done.received.pushed = Some(commit.clone());
-        let taken = self.take_pushed(machine, base, &commit, next.clone(), done.signatures.origin);
+        let taken = self.take_pushed(
+            machine,
+            base,
+            &commit,
+            next.clone(),
+            done.signatures.origin.clone(),
+        );
         taken.map_err(here)?;
         Ok(commit)
     }

@@ -73,7 +73,7 @@ impl Run<'_> {
         let line = format!("{}\n", line.as_str());
         // When standard error is closed, there is nobody to tell.
         let mut waits = || {
-            if signatures.origin != Origin::Automatic {
+            if !matches!(signatures.origin, Origin::Automatic(_)) {
                 let _ = said.write_all(line.as_bytes());
             }
         };
@@ -153,10 +153,10 @@ impl Run<'_> {
             let commit = store.bring_in(signed, lock).map_err(of_store)?;
             return Ok(Made::Ready(commit));
         }
-        if signatures.origin == Origin::Automatic {
+        if let Origin::Automatic(code) = &signatures.origin {
             let waiting =
                 lock != Locked::Unsupported && store.waiting_for(self.remote).map_err(of_store)?;
-            if waiting || !super::auto::enabled(machine, self.remote, &self.files) {
+            if waiting || !super::auto::enabled(machine, self.remote, &self.files, code) {
                 return Ok(Made::SteppedBack);
             }
         }

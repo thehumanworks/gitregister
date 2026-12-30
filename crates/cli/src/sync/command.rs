@@ -164,10 +164,6 @@ pub(super) fn sync(
     let is_plain = asking.wish == Wish::Plain;
     let mut tried = BTreeSet::new();
     let mut waited = Ok(Vec::new());
-    let mut signatures = Signatures {
-        origin,
-        ..Signatures::default()
-    };
     if !asking.is_dry && origin == Origin::Person {
         let forgotten = super::stop::begin_again(machine, layout, remote);
         if let Err(error) = forgotten {
@@ -176,6 +172,10 @@ pub(super) fn sync(
             return done;
         }
     }
+    let mut signatures = Signatures {
+        origin,
+        ..Signatures::default()
+    };
     if is_plain {
         waited = removal::finish(machine, layout, remote, &mut tried, &mut signatures, asking);
         if let Ok(list) = &waited
