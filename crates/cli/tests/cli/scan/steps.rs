@@ -85,6 +85,36 @@ fn what_a_scan_captures_is_told_to_the_commits_that_wait() {
     });
 }
 
+// REQ-STORE-007, REQ-LINK-005: a new session ref can precede the note about it. Check that both promises detect a lost
+// announcement, each for exactly the transcript it covers.
+// model: Scan.CapturedMeansTold, Scan.NoNewsIsHidden
+#[test]
+fn only_the_snapshot_named_by_captured_has_been_announced() {
+    let mut world = walk(&begins_with_waiting(), |_, _| ());
+    let register = world.fixture.register();
+    let stamp = format!("{register}/state/captured/{}", world.key(0).id().as_str());
+    let earlier = std::fs::read(&stamp).unwrap();
+    let tried = world.fixture.tried();
+
+    // Import stores the same transcript as a scan, without deciding the waiting commits afterwards.
+    world.does(Step::Writes(0));
+    let register_core::event::Body::Session(session) = world.speech(0, Phase::Stop) else {
+        unreachable!();
+    };
+    world.runs(&["import", session.transcript.as_str()]);
+    assert_eq!(world.untold(true), []);
+    assert_eq!(world.untold(false), []);
+
+    // Undo the announcement. The new snapshot shows the commit, the previous snapshot did not.
+    crate::write(&format!("{register}/state/tried"), tried.as_bytes());
+    let missing = [(world.commits[0].id.clone(), 0)];
+    assert_eq!(world.untold(true), missing);
+    assert_eq!(world.untold(false), missing);
+    crate::write(&stamp, &earlier);
+    assert_eq!(world.untold(true), []);
+    assert_eq!(world.untold(false), missing);
+}
+
 /// Ends a scan of this world at each of its writes, and gives each of the worlds that are left.
 fn at_every_write(world: &World, mut looks: impl FnMut(&World, usize)) {
     let (register, start) = (world.fixture.register(), world.fixture.dir.at("start"));
