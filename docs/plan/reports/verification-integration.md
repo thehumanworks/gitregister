@@ -77,6 +77,20 @@ CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0 \
     --exclude register-kernel --exclude e2e
 ```
 
+The standard optimised test profile at `b3e94a4` passed 128 cases
+in eight core targets. Capture accounted for 71, policy for 17,
+events for 15 and scan for six. The event, ledger, record and session
+tree vectors accounted for 4, 4, 7 and 4 respectively. To repeat this
+selection in a fresh checkout, use
+
+```sh
+CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 \
+  RUST_TEST_THREADS=1 GITREGISTER_TESTS=whole \
+  cargo test --locked --offline -p register-core --no-fail-fast \
+    --test event --test event_vectors --test capture --test scan --test check \
+    --test ledger_vectors --test session_tree_vectors --test record_vectors
+```
+
 The drain suite had one failure among 300 fixed cases at `6c7da97`.
 The [waiting-child test](../../../crates/core/tests/drain/failures.rs)
 expected a child to remain active after a marker at time 100 and a
@@ -208,6 +222,33 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 cargo test --locked --offline \
   --exact a_dry_run_takes_in_what_waits a_purged_session_cannot_come_back \
   a_partial_clone_reads_and_shares a_shallow_clone_reads_and_shares --nocapture
 ```
+
+## End-to-end suite
+
+At `6c7da97` the complete end-to-end package ran against the
+unoptimised [workspace build](#workspace-build). Of 710 integration
+tests, 702 passed and eight failed. The documentation test passed.
+Cargo exited 101. No test was ignored or filtered out.
+
+```sh
+# After the workspace build above, with the same target directory
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=2 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
+  CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 \
+  cargo test --offline --locked --no-fail-fast -p e2e
+```
+
+| Target | What failed | Count |
+|---|---|---:|
+| `sharing` and `transport` | Queued capture and old-Git partial clone. See the [fixture corrections](#queued-captures-and-partial-clones). | 2 |
+| `drain_ends` | Waiting for the queue to empty in the second worktree | 1 |
+| `messages` | Git exceeded 120 s during `fast-import` of the very large message and the clone history. A separate case exceeded 120 s in `gitregister log`. | 3 |
+| `scan` | `scan --json` on the 10 MiB transcript exceeded 120 s | 1 |
+| `viewer` | The answer for one part of the large transcript did not finish within 60 s | 1 |
+
+The Git setup timeouts occurred before any assertion about the
+program's memory use. Other targets included 28 passing Git transport
+experiments, 18 verification and repair cases and 25 cases of `why`.
+The machine was compiling several builds throughout this run.
 
 ## Timing-sensitive tests
 
