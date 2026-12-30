@@ -80,7 +80,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   [integration report](reports/verification-integration.md).
 - [x] [Drain and library tests](reports/verification-integration.md#drain-and-library-tests).
   Six library targets passed 177 tests and eight core targets passed 128.
-  All 301 fixed drain cases passed with the D106 fixture at `c1e2d16`.
+  All 303 fixed drain cases passed with the D106 fixtures at `fc3df08`.
   The 17 generated drain tests are separate.
 - [x] [Cross-worktree evidence](reports/verification-integration.md#an-edit-in-another-worktree).
   Both new fixed cases passed at `fc3df08`. The test harness now accounts
@@ -89,8 +89,13 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Squash recovery](reports/verification-integration.md#a-squash-interrupted-during-retirement)
   and [growing transcripts](reports/verification-integration.md#packing-and-command-counts).
   All seven failures reproduced in the earlier CLI suite. The corrected
-  cases and a second squash case passed in focused harnesses. The CLI
-  also confirmed the one-minute wait and original commit ID.
+  cases, a second squash case and both full packing and counting files
+  passed in focused harnesses. The CLI also confirmed the one-minute
+  wait and original commit ID.
+- [x] [Host cleanup](reports/M7-5-143.md). At `8921437` both focused
+  regressions passed two series of twenty repetitions. Dropping the
+  retry and the background worker failed both. This is separate from
+  the integrated Cargo checks.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks

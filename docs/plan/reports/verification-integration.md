@@ -141,7 +141,8 @@ check. Dropping the required link broke the link check.
 The full `held_up::no_event_is_held_up` run on the corrected test tree
 at `fc3df08` passed seeds 0 through 2,999 in 2,654.99 s. It used the
 same 320-test executable as the two new cases. This result covers
-one of the 17 generated tests.
+one of the 17 generated tests. All 303 fixed cases in that executable
+passed in 3,949.19 s with one test thread.
 
 To repeat the two cases and the entire 3,000-input property in Cargo,
 use the following selection. Omit the arguments starting at the lone
@@ -194,7 +195,9 @@ eight Git calls, eleven reads and twelve opens, including two
 one read of `state/packed` (D102). The next three rounds have their
 original budgets and must perform none of these operations.
 
-The six cases passed in a focused harness in 462.41 s. Two negative
+The six cases passed in a focused harness in 462.41 s. Both full
+modules passed all 19 cases in 1,622.56 s. The tests that iterate
+over Git versions ran on 2.56.1 and 2.34.8. Two negative
 controls failed. One swapped a recorded ref update for another command
 at the same total cost. The other stored a different prompt while
 keeping just one snapshot. The [real packing trial](M3-23-packing.md)
@@ -209,6 +212,15 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
     drain::rewrites::a_squash drain::rewrites::the_squash \
     drain::counted:: drain::due::
 ```
+
+### Child process cleanup
+
+The [host report](M7-5-143.md#when-the-shell-joins-but-has-no-time-to-run)
+records two failures in 168 integration tests at `6c7da97`, the earlier
+retry that still failed intermittently and two focused regressions at
+`8921437`. The affected callers include the local forge process, fetches
+without a controlling terminal and hook discovery. The original
+foreground wait limits are unchanged.
 
 ## Policy and forge commands
 
