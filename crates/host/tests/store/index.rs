@@ -313,6 +313,10 @@ fn a_damaged_pack_goes_only_when_every_ref_can_be_walked() {
     let (mut fixture, pack) = packed("sha1");
     let store = fixture.layout.store();
     let head = fixture.store().ledger_head().unwrap().unwrap();
+    // A person's gc leaves refs loose (D72). Once the index is gone, pack-refs can
+    // skip the unreadable ledger and still report success.
+    git_with(&store, &["pack-refs", "--all"], b"");
+    assert!(!fs::exists(format!("{store}/{LEDGER_REF}")).unwrap());
     lose_index(&fixture, &pack);
     let full = format!("{pack}.pack");
     let mut bytes = fs::read(&full).unwrap();
@@ -332,12 +336,13 @@ fn a_damaged_pack_goes_only_when_every_ref_can_be_walked() {
     let (ours, others) = (Some(Needed::ByRegister), Some(Needed::ByOthers));
     assert_eq!(run(), ours, "the ledger needs it");
     // Nothing leads into it any more, but one ref cannot be read.
-    git_with(&store, &["pack-refs", "--all"], b"");
     let packed_refs = format!("{store}/packed-refs");
     let refs = fs::read_to_string(&packed_refs).unwrap();
+    let ledger = format!("{} {LEDGER_REF}", head.as_str());
+    assert!(refs.lines().any(|line| line == ledger));
     let kept: String = refs
         .lines()
-        .filter(|line| !line.starts_with(head.as_str()))
+        .filter(|line| *line != ledger)
         .map(|line| format!("{line}\n"))
         .collect();
     fs::write(&packed_refs, kept).unwrap();

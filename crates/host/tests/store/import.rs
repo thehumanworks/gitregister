@@ -19,12 +19,13 @@ use crate::{FORMATS, Fixture, hold, host, wait_until};
 
 const PLACE: &str = "GITREGISTER_TEST_IMPORT";
 const IMPORT: [&str; 3] = ["fast-import", "--depth=0", "--quiet"];
+const TRANSCRIPT_BYTES: usize = 1024 * 1024;
 
 /// A merge with two parents, and for the interruption test more than a pipeful after the merge.
 fn stream(store: &str, long: bool) -> Vec<u8> {
     let commit = |n| commit_at(store, n, "records\n", None, &[ledger_format()]);
     let theirs = (commit(1), &Ledger::new());
-    let text = redacted(&"a".repeat(if long { 1024 * 1024 } else { 0 }));
+    let text = redacted(&"a".repeat(if long { TRANSCRIPT_BYTES } else { 0 }));
     let mut draft = Draft::join(theirs, (commit(2), Ledger::new()), at(0));
     if long {
         let key = session(1);
@@ -77,6 +78,9 @@ fn a_git_whose_writer_died_gets_the_whole_merge() {
                         n=$((n + 1)); [ $n -gt 12000 ] && exit 99; sleep 0.01
                     done
                     if [ -f /dev/fd/0 ]; then
+                        # Like stdout, a pipe for diagnostics has lost its reader. Even
+                        # quiet Git can print a graft hint. Keep fd 2 when it holds the lock.
+                        [ -e \"$cd_here/lock\" ] || exec 2>/dev/null
                         '{git}' \"$@\" > \"$cd_here/ids\"
                         echo $? > \"$cd_here/end\"
                     else
@@ -113,6 +117,13 @@ fn a_git_whose_writer_died_gets_the_whole_merge() {
                 let merge = ids.lines().next().unwrap();
                 let parents = fixture.git(&["log", "-1", "--format=%P", merge]);
                 assert_eq!(parents.split_whitespace().count(), 2);
+                let session = ids.lines().nth(1).unwrap();
+                let tree = format!("{session}:snapshots");
+                let snapshot = fixture.git(&["ls-tree", "--name-only", &tree]);
+                let path = format!("{tree}/{}/transcript", snapshot.trim_end());
+                let text = fixture.git(&["cat-file", "blob", &path]);
+                assert_eq!(text.len(), TRANSCRIPT_BYTES);
+                assert!(text.bytes().all(|byte| byte == b'a'));
             }
         }
     }
