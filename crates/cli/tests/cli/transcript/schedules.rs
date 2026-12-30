@@ -540,6 +540,7 @@ fn a_reader_that_finishes_late_does_not_undo_a_second_reader() {
         served.remote.has(Some(OLD), &[Add::Entry]);
         served.fetches();
         Start::Own.makes(&served);
+        let expected = served.two.a.ok(&READ);
         let before = served.saves("before-either-reader");
         for without_locks in [false, true] {
             for also_kept in [false, true] {
@@ -554,6 +555,7 @@ fn a_reader_that_finishes_late_does_not_undo_a_second_reader() {
                 let remote = served.remote.clone();
                 let mut second = served.two.machine(&served.two.b);
                 second.without_locks = without_locks;
+                let shown = expected.clone();
                 let mut moved = false;
                 first.after_look = Some(Box::new(move || {
                     if !moved {
@@ -561,11 +563,15 @@ fn a_reader_that_finishes_late_does_not_undo_a_second_reader() {
                         remote.has(Some(NEW), &[Add::Entry]);
                         let ran = run_on(&FETCH, &mut second);
                         assert_eq!(ran.status, 0, "second reader: {ran:?}");
+                        assert_eq!(ran.out, shown);
+                        assert!(second.git.iter().any(|git| git.contains(" fetch ")));
                     }
                 }));
                 let ran = run_on(&FETCH, &mut first);
                 assert_eq!(served.kept(), Some(NEW), "first reader: {ran:?}");
                 assert_eq!(ran.status, 0, "first reader: {ran:?}");
+                assert_eq!(ran.out, expected);
+                assert!(served.left().is_empty());
                 assert_eq!(
                     first
                         .git
@@ -579,5 +585,34 @@ fn a_reader_that_finishes_late_does_not_undo_a_second_reader() {
                 assert!(!first.git.iter().any(|git| git.contains(" fetch ")));
             }
         }
+    }
+}
+
+// REQ-SYNC-007, REQ-PRIV-002. The clone's own ref can stop keeping the old state
+// just before the reader replaces the remote copy. Without locks it must say what stays.
+// model: OnDemand.WhatStaysIsNamed
+#[test]
+fn a_replacement_without_locks_checks_what_still_keeps_the_old_state() {
+    for program in gits() {
+        let served = Served::new(program);
+        served.remote.has(Some(OLD), &[Add::Entry]);
+        served.fetches();
+        Start::Own.makes(&served);
+        Start::Kept.makes(&served);
+        served.remote.has(Some(NEW), &[Add::Entry]);
+        let mut reader = served.two.machine(&served.two.b);
+        reader.without_locks = true;
+        let store = served.two.b.store();
+        reader.before_git = Some(Box::new(move |args| {
+            if args.contains(&"update-ref") {
+                git(&store, &["update-ref", "-d", &session_name(SESSION)]);
+            }
+        }));
+        let ran = crate::run_on(&FETCH, &mut reader);
+        assert_eq!(served.kept(), Some(NEW));
+        assert!(served.left().contains(served.commit(OLD)));
+        assert_eq!(ran.out, served.two.a.ok(&READ));
+        assert_eq!(ran.status, 2, "{ran:?}");
+        assert!(ran.err.contains("repair --nothing-running"), "{ran:?}");
     }
 }
