@@ -13,7 +13,7 @@ REQ-QUERY-002, REQ-QUERY-003, REQ-QUERY-004, REQ-QUERY-006, REQ-LINK-008, REQ-NF
 
 ## Original ancestry during transfers
 
-At `6c7da97` three host transport tests failed. Both Git versions
+At `6c7da97` three host transport environment tests failed. Both Git versions
 treated the deliberately empty `GIT_GRAFT_FILE=/dev/null` as a graft
 file to convert. A successful push could leave two copies of the
 advice in its diagnostic text. The test that records every variable
@@ -44,6 +44,28 @@ the two corresponding tests. In a separate local `file://` trial
 on both Git versions, a rejecting receiver kept its own advice
 setting and inherited no graft path. The hook message and rejection
 status reached the client. Its configuration file was unchanged.
+
+### An unsigned ancestor behind a local graft
+
+The [signature test](../../../crates/host/tests/transport/signatures.rs)
+at `6c7da97` expected local grafts to truncate history even inside
+GitRegister. Both Gits returned the original history through the host.
+At `db75109` the test first demonstrates the cut with each Git's own
+`rev-list --parents`. With replacement objects disabled and a local
+graft still active, Git lists only the two signed commits. Through
+the host, the judgments must be `Accepted`, `Accepted`, `NotSigned`
+for both the single-remote query and the query with a second remote.
+A shallow boundary or a missing parent still prevents a complete verdict.
+
+The focused harness used the host from `49194fc`. Both Git versions
+passed in 32.84 s overall. Removing the host's graft setting and
+forcing the plain Git control to ignore the graft each failed the
+corresponding assertion. The Cargo selection is
+
+```sh
+cargo test --offline --locked -p register-host --test transport -- \
+  --exact signatures::a_history_that_is_not_whole_is_not_read
+```
 
 ## Memory and time
 

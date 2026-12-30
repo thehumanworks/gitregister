@@ -63,6 +63,30 @@ ledger once, and published tree `1cc3282e4c82286f2dc1484204e1e759e20a9bba`
 in one try. Both verified 1,003 records, 12 commits and two transcripts.
 These checks used Git 2.56.1 without required signatures.
 
+### Completed SHA-1 fixture
+
+The generator exited 0 at 12:02 UTC on 30 December 2026. The fixture
+occupied 179 MiB. It took 18 h 32 min 20 s to build on the shared host.
+The generator logged 55.7 s for the Git history, 62,933.7 s for 500
+batches with 20 exchanges and the final sync, 1,845.3 s to import
+the transcripts, 1,587.4 s for `repair` and `git gc`, and 271.4 s
+for the first `verify`. These times describe fixture preparation.
+The generator did not require signatures or run `verify --full`.
+
+The generator checked that `status --json` reported 100,000 links
+and 200 sessions with content. Git counted 10,000 commits on `main`
+and 520 ledger commits, 20 of them merges.
+
+A separate check with Git 2.56.1 read the original commit messages
+with `git log -z --format=%H%x0a%B main`. There were ten different
+`Agent-Session` trailers per commit and 20,000 distinct session keys.
+Each key appeared five times. In the private store, `git ls-tree -r`
+listed 100,000 different blobs below `links` at the ledger tip.
+`git cat-file --batch` read them all. Each version-one link matched
+one unique pair of commit ID and session key from those trailers,
+with no missing or additional pairs. The ledger stayed at
+`5cae75b18b0db42a73a0cf404731a48bcaf07b6d` during the check.
+
 ### Initial command trial
 
 The small command trial uses a new code repository, one empty commit, a local bare origin and `git register init --no-agents`. After `git register share origin ledger`, link HEAD to `perf-agent:initial`, sync, then link HEAD to `perf-agent:sync-1`. Count the Git calls made by `git register sync origin --json`. A full read begins with `ls-tree -r -z -l <tree>` and requests the records. The two `ls-tree -r -z <commit>` calls only compare paths to find a cut merge and remain necessary for recovery.
