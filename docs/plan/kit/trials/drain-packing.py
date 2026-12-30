@@ -64,7 +64,8 @@ def grow(transcript, repo, session, count, size):
             row = dict(type="user", sessionId=session, cwd=str(repo),
                        timestamp="2026-12-25T00:00:00.000Z", uuid=f"line-{out.tell()}",
                        message=dict(role="user", content=words.decode()))
-            out.write((json.dumps(row) + "\n").encode())
+            # Capture strips JSON whitespace. Measure the compact form from the start.
+            out.write((json.dumps(row, separators=(",", ":")) + "\n").encode())
 
 
 def weight(text):
