@@ -26,10 +26,14 @@ fn marker(a: &Fixture, n: u64, remote: &str, age: u64, pusher: Option<u32>) {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
+    marker_at(a, n, remote, now - age, pusher);
+}
+
+fn marker_at(a: &Fixture, n: u64, remote: &str, at: u64, pusher: Option<u32>) {
     a.queue(
         n,
         Body::Pushed(Pushed {
-            at: Time::new(now - age).unwrap(),
+            at: Time::new(at).unwrap(),
             remote: RemoteName::new(remote).unwrap(),
             pusher: pusher.and_then(std::num::NonZeroU32::new),
         }),
@@ -148,7 +152,7 @@ fn a_marker_without_a_process_stays_for_an_hour() {
 }
 
 // REQ-QUERY-009, REQ-SYNC-008 (FORMATS section 8): the alias and the remote it follows each get their own markers.
-// Count files, including two that wait for the same remote. A successful sync can still leave all three behind.
+// Count files, including two that wait for the same remote after a successful sync.
 #[test]
 fn status_counts_every_push_even_when_the_remotes_repeat() {
     let two = Two::sharing("ledger", gits()[0].clone());
@@ -158,10 +162,15 @@ fn status_counts_every_push_even_when_the_remotes_repeat() {
     git(&a.code, &["remote", "add", "mirror", &mirror]);
     git(&a.code, &["config", "register.mirror.commits", "origin"]);
     a.ok(&["share", "mirror", "ledger"]);
+    // The sync reads the test machine's fixed clock. Only the fourth push is old enough to clear.
+    let mut machine = two.machine(a);
+    let now = machine.now / 1_000_000_000;
     for (n, remote) in [(1, "origin"), (2, "origin"), (3, "mirror")] {
-        marker(a, n, remote, 30, None);
+        marker_at(a, n, remote, now - 30, None);
     }
-    two.sync(a, &[], 0);
+    marker_at(a, 4, "origin", now - 3601, None);
+    assert_eq!(a.queued(), [name(1), name(2), name(3), name(4)]);
+    two.sync_on(&mut machine, &[], 0);
     let out = a.run(&["status"]).out;
     assert!(out.contains("3 events, 0 failed"), "{out}");
     assert!(
