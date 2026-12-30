@@ -928,6 +928,58 @@ build. With the same test and an optimisation-level-one CLI it passed
 in 210.18 s overall. The limit applies to each wait. The latter build
 overlapped edits, so that diagnostic run cannot certify a revision.
 
+### Hook event counts under load
+
+At `6c7da97` the 15 installation tests and the pipeline test passed.
+The speed target runs ordinary functional checks too. Its installed
+hook case passed. The direct hook case returned 796 events instead
+of 800 for 200 calls to `post-rewrite` with 1,000 pairs per call.
+A repeat of the same executable preserved all 800 but counted
+199 pushes instead of 200. Both count assertions were active.
+Neither run set `GITREGISTER_SPEED_STRICT`. The failures preceded
+any check of the 20 ms timing bound.
+
+```sh
+export CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_DEV_OPT_LEVEL=0
+export CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1
+export GITREGISTER_TESTS=whole RUST_TEST_THREADS=2
+cargo test --locked --offline --no-fail-fast -p gitregister \
+  --test install --test speed --test pipelines --bins
+```
+
+The repeat used Git 2.56.1. Its direct one-pair rewrite had a
+95th percentile of 1,920.7 ms. With 1,000 pairs that rose to
+6,222 ms. The test keeps the events by simulating a rebase.
+Concurrent drains then list a growing queue. These times describe
+a loaded debug build.
+
+A diagnostic used the same command binary and synthetic input from
+a seekable file. Each invocation received 82,000 bytes of pairs.
+The first repository provided 84 complete observations. To limit
+contention we stopped that run and collected another 116 on fresh
+repositories in groups of at most eight. Of those 200 observations,
+199 calls consumed every byte and wrote four files with 256, 256,
+256 and 232 pairs in order. Call 187 returned success after
+3,723.8 ms without consuming a byte or writing any event or log.
+The one-minute load average was 142.95. No earlier events disappeared.
+
+A controlled delay of `git rev-parse` gave the same result in
+2,217 ms. The [lookup limit](M7-5d-hook-lookups.md#needs-a-decision)
+allows a hook to return before it knows where the repository is.
+That explains the controlled observation and is consistent with the
+zero-byte call. The original two count failures did not record input
+offsets, so the cause of each remains uncertain. See [recovery after
+a missed hook](../../user/troubleshooting.md#the-agent-finished-but-nothing-appeared).
+
+At `5205e35` the [assertion](../../../crates/cli/tests/speed/main.rs)
+reports the maximum duration, earlier event count, group sizes and
+log presence on failure. It uses filenames only, outside the timed
+work. Two negative controls removed a four-event group and a single
+event. Both versions of the assertion rejected 796 and 799 events
+and accepted 800. The diagnostic distinguished the missing group
+from a partial group of three. The discovery deadline, number of
+samples, event counts and timing budgets are unchanged.
+
 ### Core selection on a long chain
 
 At `c596b24` the standard test profile ran four more core targets.

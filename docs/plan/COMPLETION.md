@@ -91,6 +91,12 @@ targets GitHub `main`. No GitLab branch was pushed.
   at `6c7da97`, including five of the same library tests.
   All 303 fixed drain cases passed with the D106 fixtures at `fc3df08`.
   The 17 generated drain tests are separate.
+- [x] [Installation and pipeline commands](reports/verification-integration.md#hook-event-counts-under-load).
+  All 15 CLI installation tests and the pipeline test passed at `6c7da97`.
+- [ ] [Hook counts](reports/verification-integration.md#hook-event-counts-under-load).
+  The installed hook case passed twice. The direct hook counts missed
+  one rewrite invocation, then one push on repeat. In a separate
+  diagnostic one of 200 invocations returned before reading any input.
 - [ ] [Additional core targets](reports/verification-integration.md#core-selection-on-a-long-chain).
   At `c596b24` 305 of 306 cases passed. The remaining case got the
   expected selections for 20,000 sessions and missed the 60 s time bound.
