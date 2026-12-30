@@ -85,7 +85,8 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
-  and 200 pairs of pauses. The extended schedule run is separate.
+  and 200 pairs of pauses. All [100,000 simulated schedules](reports/M3-22-drains-without-locks.md#extended-schedule-trial)
+  passed, with seeds 0 through 99,999.
 - [ ] Integrated suites and offline installation.
 - [x] [Small fixtures](reports/verification-integration.md#performance-fixture-on-linux).
   All three built. The hooks and ledger commands finished.
