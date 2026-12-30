@@ -575,7 +575,16 @@ fn no_hook_of_the_code_repository_runs() {
 
 // --------------------------------------------------------------------------------------------------- incomplete clones
 
-/// Scenario 19 for a clone made with `options`: it reads what the other shared, records and shares, and gets no object.
+/// Only Git 2.45 and later can disable lazy fetching while checking which commits are published (§7.3).
+fn can_disable_lazy_fetch(repo: &Repo) -> bool {
+    let version = repo.git(&["version"]);
+    let mut parts = version.strip_prefix("git version ").unwrap().split('.');
+    let major = parts.next().unwrap().parse::<u32>().unwrap();
+    let minor = parts.next().unwrap().parse::<u32>().unwrap();
+    (major, minor) >= (2, 45)
+}
+
+/// Scenario 19: the clone reads and records, shares when safe, and gets no code object.
 #[track_caller]
 fn an_incomplete_clone_shares(scene: &Scene, options: &[&str], is_shallow: bool) -> Repo {
     let a = &scene.a;
@@ -586,7 +595,17 @@ fn an_incomplete_clone_shares(scene: &Scene, options: &[&str], is_shallow: bool)
     sync_well(a);
 
     let part = scene.sandbox.clone_of(&scene.remote, "part", options);
-    let before = (part.git(&["count-objects", "-v"]), part.refs());
+    let code = || {
+        (
+            part.git(&["count-objects", "-v"]),
+            part.refs(),
+            missing(&part),
+        )
+    };
+    let before = code();
+    if !is_shallow {
+        assert!(before.2 > 0, "the clone has every object");
+    }
     let fetched = about(&document(&part, &["fetch", "origin"], 0), "origin");
     assert_eq!(fetched.at("fetched").text(), "merged", "{fetched:?}");
     // The ledger is whole, whatever the clone leaves out of the code.
@@ -598,16 +617,44 @@ fn an_incomplete_clone_shares(scene: &Scene, options: &[&str], is_shallow: bool)
 
     let second = scene.linked(&part, "run_2", &head);
     share(&part, "all");
-    let sent = sync_well(&part);
-    assert_eq!(sent.at("published").text(), "done", "{sent:?}");
-    assert_eq!(sent.at("isShallow"), &Json::Bool(is_shallow), "{sent:?}");
-    second.is_on(&scene.shared());
+    let all = if !is_shallow && !can_disable_lazy_fetch(&part) {
+        // Advance the ledger after fetch: sync must still take this link while keeping the local one here.
+        let third = scene.linked(a, "run_3", &head);
+        sync_well(a);
+        let remote = scene.remote.refs();
+        let log = scene.sandbox.path("push.log");
+        logging_hooks(&scene.remote.dir.join("hooks"), &["pre-receive"], &log);
+        let received = sync(&part, 2);
+        assert_eq!(received.at("fetched").text(), "merged", "{received:?}");
+        assert_eq!(received.at("published").text(), "not tried", "{received:?}");
+        let error = received.at("error").text();
+        for reason in ["partial clone", "fetch", "Git 2.45"] {
+            assert!(error.contains(reason), "{error}");
+        }
+        assert_no_records(&received);
+        for field in ["transcripts", "refs"] {
+            assert!(received.at(field).items().is_empty(), "{received:?}");
+        }
+        assert_eq!(take_log(&log), "", "the remote saw a push");
+        assert_eq!(scene.remote.refs(), remote);
+        second.is_not_on(&scene.shared());
+        let shared = pairs(&[(&old, &first), (&head, &first), (&head, &third)]);
+        let mut local = shared.clone();
+        local.insert((head.clone(), second.key.clone()));
+        assert_eq!(links(&part.store()), local);
+        part.store().assert_sound();
+        shared
+    } else {
+        let sent = sync_well(&part);
+        assert_eq!(sent.at("published").text(), "done", "{sent:?}");
+        assert_eq!(sent.at("isShallow"), &Json::Bool(is_shallow), "{sent:?}");
+        second.is_on(&scene.shared());
+        pairs(&[(&old, &first), (&head, &first), (&head, &second)])
+    };
     first.is_on(&scene.shared());
-    let after = (part.git(&["count-objects", "-v"]), part.refs());
-    assert_eq!(after, before, "the code repository changed");
+    assert_eq!(code(), before, "the code repository changed");
 
     sync_well(a);
-    let all = pairs(&[(&old, &first), (&head, &first), (&head, &second)]);
     assert_eq!(links(&a.store()), all);
     assert_eq!(links(&scene.shared()), all);
     scene.shared().assert_sound();
