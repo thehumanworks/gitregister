@@ -2,15 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use register_core::drain::{History, Member, Presence, SessionState, Standing, candidates, decide};
+use register_core::drain::{History, Member, Presence, SessionState, Standing, decide};
 use register_core::event::{self, Body, EventName, Phase};
 use register_core::ids::SessionKey;
 use register_core::link::Observer;
 
 use crate::events::{ONE, TWO, key, path, time, transcript_of};
 use crate::properties::{
-    DEEP, SUB, SUBS, Told, a_family_at_work, a_world, family_step, go_on, is_broken, is_folded,
-    is_of, known_or_found, step, trouble, turn,
+    DEEP, SUB, SUBS, Told, a_family_at_work, a_world, family_step, for_event, go_on, is_broken,
+    is_folded, is_of, known_or_found, step, trouble, turn,
 };
 use crate::support::{Rng, check};
 use crate::world::World;
@@ -22,11 +22,11 @@ use crate::world::World;
 fn can_have_made(
     before: &World,
     after: &World,
+    name: &str,
     commit: &event::Commit,
 ) -> BTreeSet<(SessionKey, SessionKey)> {
     let states = known_or_found(before, after);
-    let worktrees: Vec<_> = after.worktrees.iter().map(|one| path(one)).collect();
-    let found = candidates(commit, &states, &worktrees);
+    let found = for_event(after, name, commit, &states);
     let searched = found.search.iter();
     let searched = searched.filter(|session| !before.is_state_unread(session.id()));
     let searched = searched.filter(|session| before.facts(session).is_some());
@@ -55,10 +55,10 @@ fn is_listed(world: &World, session: &SessionKey, main: &SessionKey) -> bool {
 
 /// The sessions that a commit is linked to by what the transcripts say, and by the last capture where one cannot be read or is
 /// gone.
-fn makers(before: &World, after: &World, commit: &event::Commit) -> Vec<SessionKey> {
+fn makers(before: &World, after: &World, name: &str, commit: &event::Commit) -> Vec<SessionKey> {
     let states = known_or_found(before, after);
     let mut facts = BTreeMap::new();
-    for (session, main) in can_have_made(before, after, commit) {
+    for (session, main) in can_have_made(before, after, name, commit) {
         let is_listed = is_listed(before, &session, &main);
         let fact = facts.entry(session.clone()).or_insert(None);
         *fact = match is_listed {
@@ -95,13 +95,19 @@ fn makers(before: &World, after: &World, commit: &event::Commit) -> Vec<SessionK
 ///
 /// The file of a sub-session can be there and that of the one between it and the main session not. Then only a round that takes its event
 /// looks at it, and `is_unknown` says what counts for another one.
-fn is_missing(before: &World, after: &World, commit: &event::Commit, is_unknown: bool) -> bool {
+fn is_missing(
+    before: &World,
+    after: &World,
+    name: &str,
+    commit: &event::Commit,
+    is_unknown: bool,
+) -> bool {
     let at = after.commits[&commit.commit].time;
     let asks = |session: &SessionKey| {
         let mut events = before.queue.values().filter(|one| is_of(one, session));
         events.any(|one| asks_for_capture(one))
     };
-    let mut all = can_have_made(before, after, commit).into_iter();
+    let mut all = can_have_made(before, after, name, commit).into_iter();
     all.any(|(session, main)| {
         let place = transcript_of(session.as_str());
         let is_there = is_listed(before, &session, &main);
@@ -144,15 +150,15 @@ fn assert_linked(before: &World, after: &World) {
         let is_aside = after.set_aside.contains(name);
         if is_aside || after.tries(&event) > before.tries(&event) {
             assert!(
-                !is_well || was_state_unread || is_missing(before, after, commit, true),
+                !is_well || was_state_unread || is_missing(before, after, name, commit, true),
                 "{name} failed"
             );
         } else if !after.queue.contains_key(name) {
             assert!(
-                !is_state_unread && !is_missing(before, after, commit, false),
+                !is_state_unread && !is_missing(before, after, name, commit, false),
                 "{name} was decided"
             );
-            for session in makers(before, after, commit) {
+            for session in makers(before, after, name, commit) {
                 let pair = after.ledger.pair(&commit.commit, &session);
                 assert!(!pair.links().is_empty(), "{name} {session:?}");
             }
@@ -256,6 +262,39 @@ fn whatever_fails(watch: fn(&World, &World)) {
 #[test]
 fn no_link_is_overlooked() {
     whatever_fails(assert_linked);
+}
+
+// REQ-LINK-008 (D106). The event mentions only OTHER, the direct edit is in HERE.
+// The oracle must require the files link even without a marker on the commit.
+// model: Drain.NoLinkIsOverlooked, SessionEvidence.EveryCaseIsDecided
+#[test]
+fn an_edit_seen_in_another_worktree_requires_a_link() {
+    use crate::events::{commit, commit_id, name, session};
+    use crate::format::{edit, header, moment};
+    use crate::properties::OTHER;
+
+    let mut before = World::new(200);
+    before.worktrees.push(OTHER.to_string());
+    before.write(ONE, &(header(ONE, None) + &edit(107, "a") + &moment(150)));
+    let id = commit_id('a', 2);
+    before.made(&id, 140, &["a"]);
+    let made = commit(140, &id, &[]);
+    before.add(1, Body::Commit(made.clone()));
+    before.add(
+        2,
+        Body::Session(event::Session {
+            cwd: path(OTHER),
+            ..session(150, ONE, Phase::Stop)
+        }),
+    );
+    let mut after = before.clone();
+    after.round(Default::default());
+    assert!(!after.has_event(1));
+    assert_eq!(
+        makers(&before, &after, &name(1).to_string(), &made),
+        [key(ONE)]
+    );
+    assert_linked(&before, &after);
 }
 
 // REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D104): an event of a session is all that says where the

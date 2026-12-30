@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::drain::round::Directory;
-use register_core::drain::{Carried, Fault, Parsed, SessionState, Standing, candidates, is_over};
+use register_core::drain::{
+    Candidates, Carried, Fault, Parsed, SessionState, Standing, candidates, is_over,
+};
 use register_core::event::{self, Body, EventName, Pairs, Phase, Pushed, RemoteName, Rewrite};
 use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::json::{self, Limits};
@@ -12,7 +14,7 @@ use register_core::record::{self, LinkKind};
 use crate::events::{
     DAY, HERE, ONE, TWO, bytes, commit, commit_id, name, path, session, time, transcript_of,
 };
-use crate::format::{call, edit, header, moment};
+use crate::format::{call, edit, edit_at, header, moment};
 use crate::support::{Rng, check};
 use crate::world::{Learned, World};
 
@@ -500,15 +502,36 @@ pub fn is_folded(world: &World, event: &event::Session) -> bool {
     state.is_some() && SessionState::fold(state.clone(), [event]) == state
 }
 
+/// The generated worlds fit both limits of 64 in §5.2. Add the direct evidence
+/// seen for this event to the ordinary directory and marker candidates (D106).
+pub fn for_event(
+    world: &World,
+    name: &str,
+    commit: &event::Commit,
+    states: &BTreeMap<SessionKey, SessionState>,
+) -> Candidates {
+    assert!(states.len() <= 64 && world.worktrees.len() <= 64);
+    let worktrees: Vec<_> = world.worktrees.iter().map(|one| path(one)).collect();
+    let mut found = candidates(commit, states, &worktrees);
+    for session in world.direct.get(name).into_iter().flatten() {
+        if let Some(state) = states.get(session)
+            && commit.at.seconds().saturating_sub(state.last().seconds()) <= 30 * DAY
+            && !found.sessions.contains(session)
+        {
+            found.sessions.push(session.clone());
+        }
+    }
+    found
+}
+
 /// Whether a commit waits for a transcript, and rightly so (the `KeptOnPurpose` of the model): a session that is open and can have
 /// made it, or that was started by one that can, stops before it, or cannot be read. Or the session has gone on past it, and nobody
 /// has said so: no event did, the store has nothing of it, and it is none at whose file every drain looks, because the marker of a
 /// commit in the queue names it and its agent is silent.
 /// That `tried` calls the commit decided is no reason.
-fn is_awaited(world: &World, commit: &event::Commit, told: &Told) -> bool {
+fn is_awaited(world: &World, name: &str, commit: &event::Commit, told: &Told) -> bool {
     let states = known_or_found(world, world);
-    let worktrees: Vec<_> = world.worktrees.iter().map(|one| path(one)).collect();
-    let found = candidates(commit, &states, &worktrees);
+    let found = for_event(world, name, commit, &states);
     let at = world.commits[&commit.commit].time;
     let named = queued(world).into_iter();
     let named: BTreeSet<SessionKey> = named.flat_map(|commit| commit.markers.sessions()).collect();
@@ -626,7 +649,7 @@ pub fn is_kept(world: &World, name: &str, told: &Told) -> bool {
         }
         Body::Commit(event) => {
             let is_unwritten = lacks_its_state(world, event);
-            let is_awaited = || is_awaited(world, event, told);
+            let is_awaited = || is_awaited(world, name, event, told);
             is_early(&event.commit) || world.is_paused || is_unwritten || is_awaited()
         }
         Body::Rewrite(event) => {
@@ -1150,4 +1173,60 @@ fn a_rebase_pair_that_names_itself_survives_a_restart_in_a_cycle() {
     )]);
     assert_eq!(origins(&one), expected);
     assert_eq!(origins(&restarted), expected);
+}
+
+// REQ-LINK-008, REQ-CAPTURE-009 (D106, no_event_is_held_up seed 1). A marker in OTHER
+// brings the round facts about HERE. Only direct evidence in those facts lets the
+// earlier commit wait for this session. The session's hook still knows only OTHER.
+// model: SessionEvidence.OnlyDirectEvidence, Drain.NoEventIsHeldUp
+#[test]
+fn a_commit_can_wait_for_work_seen_in_another_worktree() {
+    let elsewhere = "codex:three";
+    let edit_here = edit(107, "c/d.rs");
+    for (line, asked, waits) in [
+        (edit_here.clone(), true, true),
+        (call(107, None, "make"), true, true),
+        (edit_here.clone(), false, false),
+        (moment(107), true, false),
+        (edit_at(107, &format!("{HERE}2/a")), true, false),
+        (edit_at(107, &format!("{HERE}/../a")), true, false),
+        (edit_at(107, &format!("{HERE}/inner/a")), true, false),
+        (edit_here + &moment(141), true, false),
+    ] {
+        let mut world = World::new(200);
+        world.worktrees.push(OTHER.to_string());
+        world.worktrees.push(format!("{HERE}/inner"));
+        world.write(elsewhere, &(header(elsewhere, None) + &line));
+        let id = commit_id('a', 2);
+        world.made(&id, 140, &[]);
+        let made = commit(140, &id, &[]);
+        world.add(1, Body::Commit(made.clone()));
+        if asked {
+            world.add(
+                2,
+                Body::Commit(event::Commit {
+                    worktree: path(OTHER),
+                    ..commit(140, &id, &[elsewhere])
+                }),
+            );
+        }
+        world.add(
+            3,
+            Body::Session(event::Session {
+                cwd: path(OTHER),
+                ..session(113, elsewhere, Phase::Start)
+            }),
+        );
+        world.drain();
+        assert_eq!(world.has_event(1), waits, "{line} {asked}");
+        let waiting = |world: &World| is_awaited(world, &name(1).to_string(), &made, &Told::new());
+        assert_eq!(waiting(&world), waits, "{line} {asked}");
+        if waits {
+            // Replacing the file with one with no direct paths removes this reason to wait.
+            world.write(elsewhere, &(header(elsewhere, None) + &moment(120)));
+            world.drain();
+            assert!(!world.has_event(1));
+            assert!(!waiting(&world));
+        }
+    }
 }

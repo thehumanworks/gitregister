@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use register_core::drain::{Carried, candidates};
+use register_core::drain::Carried;
 use register_core::event::{self, Body, Phase};
 use register_core::ids::SessionKey;
 
@@ -10,22 +10,21 @@ use crate::events::{HERE, ONE, TWO, commit, key, path, session, transcript_of};
 use crate::format::{edit_at, header, moment};
 use crate::overlooked::asks_for_capture;
 use crate::properties::{
-    DEEP, FILES, OTHER, SESSIONS, SUB, SUBS, THIRD, Told, a_line, commits, is_kept, is_of, known,
-    note, queued,
+    DEEP, FILES, OTHER, SESSIONS, SUB, SUBS, THIRD, Told, a_line, commits, for_event, is_kept,
+    is_of, known, note, queued,
 };
 use crate::support::{Rng, check};
 use crate::world::World;
 
 /// Whether one of these transcripts is that of a session that the event asks about, or of one that such a session started.
-fn needs(world: &World, bytes: &[u8], places: &BTreeSet<String>) -> bool {
+fn needs(world: &World, name: &str, bytes: &[u8], places: &BTreeSet<String>) -> bool {
     let Ok(event::Parsed::Known(event)) = event::parse(bytes) else {
         return false;
     };
     let sessions = match event.body() {
         Body::Session(event) => vec![event.session.clone()],
         Body::Commit(commit) => {
-            let worktrees: Vec<_> = world.worktrees.iter().map(|one| path(one)).collect();
-            let found = candidates(commit, &known(world, world), &worktrees);
+            let found = for_event(world, name, commit, &known(world, world));
             [found.sessions, found.search].concat()
         }
         _ => Vec::new(),
@@ -143,8 +142,9 @@ fn no_event_is_held_up() {
             let left = queue
                 .iter()
                 .filter(|(name, _)| world.queue.contains_key(*name));
-            let held = left
-                .filter(|(name, bytes)| !needs(world, bytes, &busy) && !is_kept(world, name, told));
+            let held = left.filter(|(name, bytes)| {
+                !needs(world, name, bytes, &busy) && !is_kept(world, name, told)
+            });
             held.map(|(_, bytes)| bytes).collect()
         };
         let late = held(&world, &told);
