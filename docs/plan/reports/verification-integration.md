@@ -638,6 +638,51 @@ whole test includes setup and multiple commands.
 | `viewer` | `a_large_transcript_is_shown_in_parts_that_are_named` | 133.98 s |
 | `drain_ends` | `a_commit_in_a_second_worktree_is_linked_and_commands_answer` | 215.68 s |
 
+### Large messages on both Gits
+
+The three remaining timeouts belong to the [message suite](../../../tests/e2e/tests/messages.rs).
+To run it with the release profile and its original limits, use
+
+```sh
+cargo build --release --offline --locked -p gitregister --bins
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --release --offline --locked -p e2e --test messages -- --nocapture
+```
+
+On this machine the three timed cases also exceeded a deadline when
+the test executable used the installed release. To check the output
+and memory separately, a diagnostic driver recreated each history
+with `git fast-import --quiet --force` in a new temporary repository.
+It used file transport, `git register init --no-agents` and the installed
+`git-register` at `b26d14d`. It allowed 2,400 seconds per process.
+That choice applies only to the diagnostic. The tests still allow
+120 seconds and all three timeouts count as failures.
+
+For each row the driver checked `log`, `show main~N..main`, `blame f`
+and `blame --json f`, where N is one less than the number of commits.
+It compared the subjects, the order of commits and the truncation
+flags, and checked the number of lines attributed. A Git wrapper
+read the parent's Linux `VmHWM` after each child Git exited. The
+table gives the largest reading from the four commands, in KiB.
+The test's limit is 62,500 KiB.
+
+| History | Git 2.56.1 | Git 2.34.8 |
+|---|---:|---:|
+| 40 short messages | 7,260 | 6,908 |
+| 40 first paragraphs of 160,000 lines | 15,300 | 15,296 |
+| 40 messages with 150,000 co-author lines each | 13,516 | 13,508 |
+| 120 long first paragraphs, cloned with `--no-local` | 15,988 | 15,948 |
+
+All 32 commands passed those checks. In the clone, `show` took
+402.481 and 429.569 seconds respectively.
+
+A separate history placed a 300,000,006-byte message between two
+short commits. Git alone took 241.753 and 301.688 seconds to import
+it. On both Gits the middle subject was unavailable, `log` and
+`show` reported incomplete information in JSON, the adjacent
+messages remained readable, and `blame` returned all three lines.
+There was no memory assertion for this history.
+
 ## Timing-sensitive tests
 
 At `6c7da97` the unoptimised kernel run passed 85 of 86 tests. The
@@ -871,3 +916,16 @@ done and give no verdict about the properties.
 | `Drain.news.cfg` | 36,134 | Timed out |
 | `Drain.cfg` | 57,753 | Timed out |
 | `Drain.files.cfg` | 55,474 | Timed out |
+
+A separate diagnostic at `6c7da97` used `TLA_TIMEOUT=9000` for
+`scripts/qa/tla.sh one`, with two workers, a 1,536 MiB Java heap
+limit and `nice -n 7`. It left the gate settings, model and property
+lists unchanged. All three commands exited 124.
+
+| Configuration | Last reported distinct states | Queue | Stage at timeout |
+|---|---:|---:|---|
+| `Drain.news.cfg` | 44,282 | 1,790 | Generating states |
+| `Drain.cfg` | 78,591 | 0 | Checking three branches of temporal properties |
+| `Drain.files.cfg` | 77,757 | 4,932 | Generating states |
+
+An empty queue alone gives no verdict on the temporal properties.

@@ -143,6 +143,11 @@ targets GitHub `main`. No GitLab branch was pushed.
   test. Two fixtures were corrected later. Six cases timed out.
   The release reruns of scan, viewer and the second worktree passed.
   The three other timeouts were in `messages`.
+- [x] [Large-message diagnostic](reports/verification-integration.md#large-messages-on-both-gits).
+  All 32 measured commands returned the expected output on both Git
+  versions. The largest memory reading was 15,988 KiB against 62,500 KiB.
+  Both Gits also passed the separate oversized-message check. These
+  runs used a longer process limit and leave the three timeouts open.
 - [x] [Small fixtures](reports/verification-integration.md#performance-fixture-on-linux).
   All three built. The hooks and ledger commands finished.
   The drain sequence timed out. The earlier release executable, load
