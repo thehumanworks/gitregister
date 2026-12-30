@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-the first 205 original commits through `9c14e9c` were pushed to the separate
+the first 206 original commits through `3a860c3` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`9c14e9c` had the same tree as draft head `de89878`. The pull request
+`3a860c3` had the same tree as draft head `705ed59`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -263,7 +263,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   allowed the waiting capture to finish.
 - [x] [Pause and work in another worktree](reviews/integration-2026-12-30.md#pause-and-work-in-another-worktree).
   The four new cases and two drain properties passed together under
-  Cargo at `d7aa756`.
+  Cargo at `d7aa756`. The remaining 319 cases passed in a second run,
+  covering the entire 325-test drain target before D110.
 - [ ] Repeat the affected checks on the combined changes. No further
   independent pass is available. M7-5 item 121
   also has a correction at `97e727d` for a false cleanup warning. See

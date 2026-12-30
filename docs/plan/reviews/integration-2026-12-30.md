@@ -81,6 +81,13 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 CARGO_PROFILE_TEST_DEBUG=0 \
   round::a_start_keeps_its_scope_change_through_a_pause
 ```
 
+With the same build and environment, the remaining 319 cases passed
+in 4,760.99 s. The two runs covered all 325 distinct tests in the
+drain target, with no ignored cases. To repeat the entire set in one
+invocation, omit `-- --exact` and all six names. That revision predates
+the pushed-event extension in D110. Its test data have since gained
+the optional list of proposed updates.
+
 ## Unavailable stored evidence
 
 On the Linux binary at `949a734`, a synthetic Claude session attempted
