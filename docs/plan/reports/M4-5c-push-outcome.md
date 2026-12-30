@@ -83,6 +83,27 @@ The 30 hook tests passed in 754.50 s. The other 21 reachability
 tests passed in 2,641.34 s. Together these runs covered all 54
 tests in both targets, including signature and refusal handling.
 
+With D110 in place at `cfd2aaf`, the entire host transport target
+passed all 109 cases under Cargo in 3,025.19 s. The unoptimised test
+build used Git 2.56.1 and 2.34.8 with one test thread. It included
+the [earlier history and signing regressions](M7-5-history.md#complete-transport-rerun).
+All 50 core transport cases passed in 29.16 s with the same settings.
+
+At `bd99338` the new [configuration upgrade](../../../crates/cli/tests/cli/install/sections.rs)
+test first ran directly while Cargo was still linking the commands.
+The installer copies the program at `CARGO_BIN_EXE_gitregister`.
+That path still held the `d7aa756` binary, digest beginning `d46ec714`.
+As expected of that version, its pre-push command discarded standard
+input. The test failed because the newly installed command was
+identical to the simulated earlier one. The other 19 selected cases
+passed.
+
+After linking, Cargo ran all eight `install::sections` and all 14
+`hook::inside` cases. All 22 passed in 133.95 s. The test executable
+was unchanged (`6614750f`). The command digest began `5ae0a474`.
+The digests of both commands and the test executable matched before
+and after the second run. There was no change to the test.
+
 Run in the pinned shell with both Git versions. Build into the same
 target directory that the end-to-end tests use.
 
@@ -90,8 +111,10 @@ target directory that the end-to-end tests use.
 export GITREGISTER_TESTS=whole RUST_TEST_THREADS=1
 cargo build --locked --offline --workspace
 cargo test --locked --offline -p register-core --test event --test event_properties --test event_vectors --test install
-cargo test --locked --offline -p register-core --test sync -- transport::listing
-cargo test --locked --offline -p gitregister --test cli -- sync::auto:: hook::inside::
+cargo test --locked --offline -p register-core --test sync -- transport::
+cargo test --locked --offline -p register-host --test transport
+cargo test --locked --offline -p gitregister --test cli -- install::sections:: hook::inside::
+cargo test --locked --offline -p gitregister --test cli -- sync::auto::
 cargo test --locked --offline -p e2e --test reach --test hooks
 ```
 

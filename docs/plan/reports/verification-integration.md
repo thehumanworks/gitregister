@@ -627,6 +627,10 @@ On the same libraries the corrected test passed in 20.20 s and
 seconds and dropping one of the two recent origin markers all
 failed as expected. The observed counts were one, four and two.
 
+At `bd99338`, Cargo ran the repeated-remote test and
+`sync::auto::a_marker_without_a_process_stays_for_an_hour` together.
+Both passed in 17.59 s with Git 2.56.1 and one test thread.
+
 To repeat both cases with the ordinary CLI test executable, use
 
 ```sh
@@ -678,6 +682,11 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
   transcript::schedules::a_reader_that_finishes_late_does_not_undo_a_second_reader \
   transcript::schedules::a_replacement_without_locks_checks_what_still_keeps_the_old_state
 ```
+
+At `bd99338`, both cases passed under Cargo in 365.08 s. The
+unoptimised test executable had 1,758 cases. This selection used
+the same executable as the [configuration upgrade](M4-5c-push-outcome.md#evidence)
+and the pending-push clock checks.
 
 ### A reader during a stalled fetch
 
@@ -1044,6 +1053,41 @@ whole test includes setup and multiple commands.
 | `scan` | `a_transcript_of_ten_megabytes` | 194.57 s |
 | `viewer` | `a_large_transcript_is_shown_in_parts_that_are_named` | 133.98 s |
 | `drain_ends` | `a_commit_in_a_second_worktree_is_linked_and_commands_answer` | 215.68 s |
+
+### Waiting for a worktree on the corrected draft
+
+The rerun on [the corrected draft](#repeat-on-the-corrected-draft)
+used the same unoptimised command as the demonstration. In
+[`drain_ends`](../../../tests/e2e/tests/drain_ends.rs) an agent
+records 34 MiB of synthetic text and makes a commit in each of two
+worktrees. The test allows two minutes for each background wait.
+It failed at line 120 with three events pending after the second
+commit. An isolated repeat with the same command failed at line 94
+with two pending after the first.
+
+To distinguish a slow drain from an endless one, a temporary copy of
+the test recorded each missed deadline and continued to observe the
+same run. It retained the 50 ms polling interval and failed at the end
+if any deadline was missed. The normal test and its limits are unchanged.
+
+| Wait | At the original deadline | Elapsed until the condition held |
+|---|---|---:|
+| Settle after the first commit | Two events waiting | 146.362 s |
+| Link the second commit | Three events waiting | 257.875 s |
+| Release the lock after linking | Already finished within the limit | 0.551 s |
+
+The store passed its integrity check after 512.411 s. The diagnostic
+exited 101 because of the two late waits. The original test executable
+with the earlier installed release at `b26d14d` passed in 134.49 s
+overall. The command in the failed run had optimisation disabled.
+[Cargo.toml](../../../Cargo.toml) specifies level one for ordinary
+dev and test builds. To check those profiles together, use
+
+```sh
+cargo build --offline --locked -p gitregister --bins
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --offline --locked -p e2e --test drain_ends -- --nocapture
+```
 
 ### Large messages on both Gits
 
@@ -1440,8 +1484,13 @@ The inventory at `d060bfb` contained 7,219 mutations across the four
 crates. All seven exceptions matched. Listing them does not establish
 which tests catch them. In the [D109 trial](M3-25-real-source.md#d109-mutation-replay),
 eight mutations were caught, four survived and one could not compile.
-Two new tests caught all four survivors on replay. A complete run
-over all four crates is still due.
+Two new tests caught all four survivors on replay.
+
+The same listing command with cargo-mutants 27.1.0 on the
+[corrected draft](#repeat-on-the-corrected-draft) found 7,326 mutations.
+Of those, 361 were in kernel, 5,632 in core, 834 in adapters and 499
+in render. The seven unchanged exceptions still matched exactly.
+A complete run over all four crates is still due.
 
 ## Protocol checks (REQ-VER-007)
 
