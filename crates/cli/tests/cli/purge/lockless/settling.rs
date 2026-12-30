@@ -73,21 +73,37 @@ fn what_ends_a_removal_left_nothing_of_the_session() {
 // model: Store.FinishedHereIsGone
 #[test]
 fn a_file_left_by_git_during_the_gc_keeps_the_removal_open() {
-    for name in ["objects/pack/tmp_pack_late", "fast_import_crash_456"] {
-        let two = Two::with_session("all", gits()[0].clone());
+    let files = ["objects/pack/tmp_pack_late", "fast_import_crash_456"];
+    for (program, name) in gits()
+        .into_iter()
+        .flat_map(|git| files.map(|name| (git.clone(), name)))
+    {
+        let two = Two::with_session("all", program);
         let one = &two.a;
         let path = format!("{}/{name}", one.store());
         let mut machine = two.machine(one);
-        let late = path.clone();
-        machine.before_git = Some(Box::new(move |args| {
-            if args.contains(&"--prune=now") {
-                crate::write(&late, MARKER.as_bytes());
-            }
-        }));
+        // Git can prune tmp_pack_* itself. Leave the file as the real gc returns,
+        // after that prune and before gitregister can ask the store what remains.
+        let script = format!(
+            r#"#!/bin/sh
+for arg do
+    if [ "$arg" = --prune=now ]; then
+        '{git}' "$@" || exit $?
+        printf '%s' '{MARKER}' >'{late}'
+        exit $?
+    fi
+done
+exec '{git}' "$@"
+"#,
+            git = two.git.display().to_string().replace('\'', "'\\''"),
+            late = path.replace('\'', "'\\''"),
+        );
+        crate::support::put_program(one.dir.at("counted/git"), script, 0o755);
         let ran = run_on(&["purge", SESSION], &mut machine);
         assert_eq!(ran.status, 2, "{name}: {ran:?}");
-        assert!(one.is_open_here() && fs::exists(&path).unwrap(), "{ran:?}");
-        assert!(!ran.err.contains(MARKER));
+        assert!(one.is_open_here(), "{ran:?}");
+        assert_eq!(fs::read(&path).unwrap(), MARKER.as_bytes());
+        assert!(!ran.out.contains(MARKER) && !ran.err.contains(MARKER));
         two.purge(one, 0);
         one.is_rid();
         assert!(!fs::exists(&path).unwrap());
