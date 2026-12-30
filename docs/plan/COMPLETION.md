@@ -210,6 +210,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   preview, purge and all three `git fsck` checks passed. The [trial
   record](reports/verification-integration.md) gives the revisions, binary
   digests and commands.
+- [x] [Reproduce the demo on the exact reviewed commit](reports/verification-integration.md#demonstration-on-the-reviewed-github-commit).
+  Draft `7d957d7` passed on both Git versions, including a fresh
+  second clone and a local comment preview. This predates the four fixes.
 - [x] [Pending pushes](reports/verification-integration.md#a-pending-push-and-its-clock).
   A repeated push to the same remote counted twice. Only the expired
   marker disappeared in the offline command trial. The corrected
@@ -244,6 +247,12 @@ targets GitHub `main`. No GitLab branch was pushed.
   A failed amend move keeps its rebase evidence across worktrees (`3bcaf0a`).
   [D110](reports/M4-5c-push-outcome.md) checks an actual ref update
   before automatic publication (through `cfd2aaf`).
+- [x] [Direct rejection and hook upgrades](reports/M4-5c-push-outcome.md#evidence).
+  After a rejection, the remote had two register refs at `949a734`
+  and zero at `cfd2aaf`. The next accepted push published both
+  refs. All six local upgrade cases passed. [Missing evidence](reviews/integration-2026-12-30.md#unavailable-stored-evidence)
+  withheld a marker link on both Git versions. Restoring the source
+  allowed the waiting capture to finish.
 - [ ] Repeat the affected checks on the combined changes. No further
   independent pass is available. M7-5 item 121
   also has a correction at `97e727d` for a false cleanup warning. See
