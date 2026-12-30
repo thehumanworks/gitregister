@@ -329,6 +329,11 @@ impl Timed {
 /// group (or it fails to start), then signals only its own group, even if it has meanwhile been delayed.
 /// If the shell cannot start or does not answer we can still end the leader.
 pub(crate) fn end_group(leader: Child) {
+    let shell = join_group(&leader);
+    finish_group(leader, shell);
+}
+
+fn join_group(leader: &Child) -> Option<Child> {
     use std::os::unix::process::CommandExt;
 
     let join = |group| {
@@ -343,32 +348,56 @@ pub(crate) fn end_group(leader: Child) {
             .spawn()
             .ok()
     };
-    let mut shell = i32::try_from(leader.id())
+    i32::try_from(leader.id())
         .ok()
         .filter(|&id| id > 1)
-        .and_then(join);
-    if let Some(child) = &mut shell {
-        let end = Instant::now() + TIME_TO_END;
-        while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
-            sleep(Duration::from_millis(1));
-        }
-    }
-    kill_all(std::iter::once(leader).chain(shell));
+        .and_then(join)
 }
 
-/// Kills those of the programs that are still at work, and takes their status. One that cannot end is left to the system,
-/// which ends it as soon as it can.
-fn kill_all(children: impl Iterator<Item = Child>) {
-    let mut children: Vec<Child> = children.collect();
-    children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
-    for child in &mut children {
-        let _ = child.kill();
+fn finish_group(leader: Child, shell: Option<Child>) {
+    let mut joined: Vec<_> = shell.into_iter().collect();
+    reap(&mut joined);
+    if !joined.is_empty() {
+        // The shell can have joined without getting to run its first instruction. Try once more
+        // before taking the leader's status. Give both shells the time we spend ending the leader.
+        joined.extend(join_group(&leader));
     }
-    let end = Instant::now() + TIME_TO_END;
-    for child in &mut children {
-        while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
-            sleep(Duration::from_millis(1));
+    stop(std::iter::once(leader), joined);
+}
+
+/// Kills those of the programs that are still at work, and takes their status.
+fn kill_all(children: impl Iterator<Item = Child>) {
+    stop(children, Vec::new());
+}
+
+fn stop(children: impl Iterator<Item = Child>, mut pending: Vec<Child>) {
+    for mut child in children {
+        if matches!(child.try_wait(), Ok(None)) {
+            let _ = child.kill();
+            pending.push(child);
         }
+    }
+    reap(&mut pending);
+    if !pending.is_empty() {
+        // Even a joined shell must not be left running. A killed program can still be waiting
+        // for CPU time to exit. Make one more bounded pass without keeping a hook waiting.
+        for child in &mut pending {
+            let _ = child.kill();
+        }
+        let _ = Builder::new().spawn(move || reap(&mut pending));
+    }
+}
+
+fn reap(children: &mut Vec<Child>) {
+    let end = Instant::now() + TIME_TO_END;
+    while !children.is_empty() {
+        // Check the clock first, so a delay across the deadline still gets a final sweep.
+        let left = end.saturating_duration_since(Instant::now());
+        children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+        if left.is_zero() || children.is_empty() {
+            return;
+        }
+        sleep(left.min(Duration::from_millis(1)));
     }
 }
 
@@ -420,6 +449,30 @@ fn finish<T: Default>(job: Option<Job<T>>) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // REQ-NFR-008. The first shell joined but did not get to send its signal. Even after the
+    // leader has exited, another member must be killed. Keep a handle so the test can reap it.
+    #[test]
+    fn a_delayed_shell_cannot_spare_the_rest_of_the_group() {
+        use std::os::unix::process::CommandExt;
+
+        let hold = |group, script| {
+            Command::new("/bin/sh")
+                .args(["-c", script])
+                .process_group(group)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let mut leader = hold(0, "read line");
+        let group = i32::try_from(leader.id()).unwrap();
+        let mut member = hold(group, "read line");
+        let delayed = hold(group, "read line; kill -s KILL 0");
+        leader.kill().unwrap();
+        finish_group(leader, Some(delayed));
+        drop(member.stdin.take());
+        assert_eq!(member.wait().unwrap().signal(), Some(9));
+    }
 
     // REQ-LEDGER-004: it is told of a program at work, once, and never of one that has ended, however late that was.
     #[test]
