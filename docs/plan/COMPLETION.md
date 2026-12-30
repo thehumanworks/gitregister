@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-all 172 original commits through `e8390a4` were pushed to the separate
+all 186 original commits through `5b75be1` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`e8390a4` had the same tree as draft head `5426655`. The pull request
+`5b75be1` had the same tree as draft head `7d957d7`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -91,7 +91,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   The adapter, render, serve and performance packages passed 353 tests
   at `6c7da97`, including five of the same library tests.
   All 303 fixed drain cases passed with the D106 fixtures at `fc3df08`.
-  The 17 generated drain tests are separate.
+  At `c596b24` both groups of the full drain run passed, 321 tests in
+  total including all generated cases. Eight more targets passed 133
+  ledger, link, marker, record and session tree tests.
 - [x] [Installation and pipeline commands](reports/verification-integration.md#hook-event-counts-under-load).
   All 15 CLI installation tests and the pipeline test passed at `6c7da97`.
 - [x] [Hook counts on the installed release](reports/verification-integration.md#hook-event-counts-under-load).
@@ -233,7 +235,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   All three findings have changes in the tree. Seven new regressions
   reproduced the faults on the earlier product. The same tests and a
   control all passed on the corrected product.
-- [ ] Second independent pass over the integrated fixes and evidence.
+- [x] [Final independent review](reviews/integration-2026-12-30.md).
+  The reviewer blocked `5b75be1` on four findings. This used pass two of two.
+- [ ] Reproduce and correct the two privacy and two worktree findings
+  and repeat the affected checks. No further independent pass is available.
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
   Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
 - [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).

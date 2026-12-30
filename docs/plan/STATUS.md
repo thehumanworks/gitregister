@@ -7,6 +7,11 @@ The [completion checklist](COMPLETION.md) supersedes the older “open” and
 M0 is closed. The remaining milestones still require the closing checks
 in [ROADMAP.md](ROADMAP.md).
 
+On 30 December the [final independent review](reviews/integration-2026-12-30.md)
+blocked `5b75be1` on automatic publication, unavailable transcripts and
+two cases of lost evidence across worktrees. See the checklist for the
+disposition of each finding and the latest test results.
+
 - **Local capture and recovery (M1–M3).** The drain termination fix was
   already on main. This branch adds scan recovery, rewrite and squash
   ordering, session refs before their ledger, safer packing and lockless
