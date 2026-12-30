@@ -48,6 +48,8 @@ enum Held {
     Purged,
     /// The remote or this clone has moved since the look.
     Moved,
+    /// Another reader moved the ref while we judged a commit that was already here.
+    Overtaken,
     /// The ledger here lacks an entry for it, which may only be on its way: the last look, and the word for it.
     NotDescribed(Look, Refused),
     Refused(Refused),
@@ -144,7 +146,7 @@ impl Bringing<'_> {
                 Held::Kept { words, .. } => return Ok(Reply::Kept(words)),
                 Held::NoRef => return Ok(Reply::NoRef),
                 Held::Purged => return Ok(Reply::Purged),
-                Held::Moved => {}
+                Held::Moved | Held::Overtaken => {}
                 Held::NotDescribed(look, why) => undescribed = Some((look, why)),
                 Held::Refused(why) => return Ok(Reply::Refused(why)),
                 Held::Failed(failure) => {
@@ -208,15 +210,23 @@ impl Bringing<'_> {
             self.program,
         )?;
         let held = self.fetch_and_keep(machine, holding, look, (&mut known, at), told);
-        let is_all_kept = matches!(
-            held,
+        let state = known.ledger.session(self.session);
+        let is_scrubbed = state.is_some_and(|state| !state.scrubbed().is_empty());
+        let is_all_kept = match held {
             Ok(Held::Kept {
                 has_replaced: false,
                 ..
-            })
-        );
-        let state = known.ledger.session(self.session);
-        let is_scrubbed = state.is_some_and(|state| !state.scrubbed().is_empty());
+            }) => true,
+            // The clone's own ref can still keep the old state. Check after publication,
+            // not before: without locks it could have moved while the reader was writing.
+            // A failed fetch, a scrub or an earlier warning still needs a removal.
+            Ok(Held::Kept { .. } | Held::Overtaken)
+                if holding.lock == Locked::Unsupported && !is_scrubbed && told.left.is_none() =>
+            {
+                matches!(open(machine, self.layout).unreached(), Ok(None))
+            }
+            _ => false,
+        };
         // No redaction of this clone has seen what no ref leads to. For a session with a scrubbed snapshot it is done in any case,
         // because Git can have brought more than the ref leads to (DECISIONS D77). What an earlier removal left is tried again.
         if !is_all_kept || is_scrubbed || told.left.is_some() {
@@ -286,8 +296,8 @@ impl Bringing<'_> {
         // The last look, and whether it found the ledger where the one before did.
         let mut last = look.clone();
         let mut is_same = false;
-        match self.fetch(machine, holding, commit, limits) {
-            Ok(Came::WasHere) => {}
+        let was_here = match self.fetch(machine, holding, commit, limits) {
+            Ok(Came::WasHere) => true,
             Ok(Came::Fetched(unfit)) => {
                 let second = match holding.steps.look(machine, name) {
                     Ok(second) => second,
@@ -319,10 +329,11 @@ impl Bringing<'_> {
                         Err(error) => return Ok(self.not_got(error)),
                     }
                 }
+                false
             }
             Ok(Came::Not) => return Ok(Held::Moved),
             Err(error) => return Ok(self.not_got(error)),
-        }
+        };
         // Without locks a merge can have been cut since the first look. End it and judge by
         // the ledger that is here now, including a purge that overtook this fetch (EndsMerge, Judge).
         if holding.lock == Locked::Unsupported {
@@ -357,7 +368,11 @@ impl Bringing<'_> {
             // ref back even when our own ref still keeps its entire tree (MayKeep).
             // The transaction compares this value and the ledger again at publication.
             if old != holding.initial {
-                return Ok(Held::Moved);
+                return Ok(if was_here {
+                    Held::Overtaken
+                } else {
+                    Held::Moved
+                });
             }
             let new = Some(commit.clone());
             let mut plan = StorePlan::records(known.head.clone(), at, Word::Records, []);
