@@ -130,12 +130,13 @@ pub(super) struct StandsOn {
 }
 
 /// Only a sync can take responsibility for pushes that end while a key is waiting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) enum Origin {
     #[default]
     Deletion,
     Person,
-    Automatic,
+    /// The code remote that advertised an update for this round.
+    Automatic(RemoteName),
 }
 
 /// What the user's key answered so far, for one remote in one command. It is handed from one run at the remote to the next.

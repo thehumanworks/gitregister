@@ -195,7 +195,13 @@ fn round(
         program: PROGRAM,
         before: Some(&again.before),
     };
-    let done = command::sync(machine, layout, remote, &asking, Origin::Automatic);
+    let done = command::sync(
+        machine,
+        layout,
+        remote,
+        &asking,
+        Origin::Automatic(code.clone()),
+    );
     let next = if done.is_done() {
         known.finish(machine, layout, remote, drained)
     } else {
@@ -206,8 +212,13 @@ fn round(
 }
 
 /// Asked at the beginning and again under the lock, just before making the directory for a key.
-pub(super) fn enabled(host: &mut impl Host, remote: &RemoteName, files: &Files) -> bool {
-    follows(host, remote, files).is_some()
+pub(super) fn enabled(
+    host: &mut impl Host,
+    remote: &RemoteName,
+    files: &Files,
+    code: &RemoteName,
+) -> bool {
+    follows(host, remote, files).as_ref() == Some(code)
 }
 
 /// Which code remote a permitted sync follows right now.
