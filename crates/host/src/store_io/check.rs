@@ -245,8 +245,8 @@ impl<H: Host> Store<'_, H> {
         Ok(report)
     }
 
-    /// Checks that commits for which Git names no parent have none. Git leaves them out when a file in the store says so
-    /// (`shallow`, `info/grafts`), and then commits before them were not looked at.
+    /// Checks that commits for which Git names no parent have none. At a shallow boundary Git omits the parents
+    /// and the walk misses the commits before them. The host disables local grafts.
     fn check_first(
         &mut self,
         commits: &[CommitId],
