@@ -212,7 +212,7 @@ pub(super) fn remove_state(
             .collect();
         if let Some(bytes) = tried.without_watches(&ids).and_then(|after| after.encode()) {
             let path = format!("{}/state/tried", layout.register());
-            problems.extend(machine.write_unsynced(&path, &bytes).err());
+            problems.extend(machine.write_file_atomic(&path, &bytes).err());
         }
     }
     for directory in STATE {
