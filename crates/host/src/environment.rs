@@ -149,6 +149,12 @@ impl Environment {
         if operation == Operation::Look {
             return;
         }
+        // Git treats even /dev/null as a graft file. Keep its advice to convert that file out of the words
+        // of fetch and push, without hiding any other diagnostic. Slot zero disables the monitor.
+        command
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_1", "advice.graftFileDeprecated")
+            .env("GIT_CONFIG_VALUE_1", "false");
         // Git reads the objects of both, and writes to the store alone. A push writes none, but for an old Git in a partial
         // clone: it does not know `GIT_NO_LAZY_FETCH`, and fetches what it lacks of the old value of a ref.
         with_objects(command, &store_objects(layout));

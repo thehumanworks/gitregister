@@ -75,7 +75,7 @@ fn says_no_trace(field: &Field, a: &mut Clone) {
     assert!(!has_trace, "{words}");
 }
 
-// REQ-STORE-004, REQ-SYNC-006, REQ-SYNC-009
+// REQ-STORE-004, REQ-SYNC-006, REQ-SYNC-009, REQ-NFR-009
 #[test]
 fn only_transport_commands_reach_the_objects_of_both() {
     each_git(|program| {
@@ -108,6 +108,7 @@ fn only_transport_commands_reach_the_objects_of_both() {
         let objects = format!("{code}/.git/objects");
         let wrong = [
             ("PATH", path.as_str()),
+            ("GIT_GRAFT_FILE", "caller-grafts"),
             ("GIT_OBJECT_DIRECTORY", &objects),
             ("GIT_SHALLOW_FILE", "x"),
             ("LC_ALL", "de_DE"),
@@ -117,6 +118,7 @@ fn only_transport_commands_reach_the_objects_of_both() {
         // The helper makes no commits with the noted Git.
         let read = |name: &str| of_git(&std::fs::read_to_string(format!("{seen}/{name}")).unwrap());
         let own = "GITREGISTER_OWN_GIT=1";
+        let grafts = "GIT_GRAFT_FILE=/dev/null";
         let prompt = "GIT_TERMINAL_PROMPT=0";
         let c = "LC_ALL=C";
         let shallow = "GIT_SHALLOW_FILE=";
@@ -134,26 +136,28 @@ fn only_transport_commands_reach_the_objects_of_both() {
         let (normal, event, perf) = (normal.as_str(), event.as_str(), perf.as_str());
         assert_eq!(
             read("ls-remote"),
-            [own, prompt, normal, event, perf, c].map(str::to_string)
+            [own, grafts, prompt, normal, event, perf, c].map(str::to_string)
         );
-        assert_eq!(read("config"), [own, prompt, "LC_ALL=de_DE"]);
+        assert_eq!(read("config"), [own, grafts, prompt, "LC_ALL=de_DE"]);
 
         a.fetch_ledger(None);
         let objects = format!("GIT_OBJECT_DIRECTORY={store}");
-        assert_eq!(
-            read("fetch"),
-            [
-                own, &of_code, &objects, shallow, prompt, normal, event, perf, c
-            ]
-        );
+        let transport = [
+            own, &of_code, grafts, &objects, shallow, prompt, normal, event, perf, c,
+        ];
+        assert_eq!(read("fetch"), transport);
         // Copying reads from both, and writes with the store alone in sight.
         let given = "LC_ALL=de_DE";
         // On the store Git reads no attributes of the system.
         let own_attributes = "GIT_ATTR_NOSYSTEM=1";
-        let both = [own, &of_code, own_attributes, prompt, given];
+        let both = [own, &of_code, own_attributes, grafts, prompt, given];
         assert_eq!(read("pack-objects"), both);
         for name in ["cat-file", "index-pack", "rev-list"] {
-            assert_eq!(read(name), [own, own_attributes, prompt, given], "{name}");
+            assert_eq!(
+                read(name),
+                [own, own_attributes, grafts, prompt, given],
+                "{name}"
+            );
         }
 
         crate::make_commit(&a.layout.store(), &[("two", "2\n")], &[&one]);
@@ -163,12 +167,7 @@ fn only_transport_commands_reach_the_objects_of_both() {
             Some(one.clone()),
         )])
         .unwrap();
-        assert_eq!(
-            read("push"),
-            [
-                own, &of_code, &objects, shallow, prompt, normal, event, perf, c
-            ]
-        );
+        assert_eq!(read("push"), transport);
 
         for name in ["ls-remote", "fetch", "push", "config", "pack-objects"] {
             assert!(is_told_not_to_fetch(name), "{name}");
@@ -177,7 +176,7 @@ fn only_transport_commands_reach_the_objects_of_both() {
         a.host
             .git(Repo::Code, &["cat-file", "-e", "HEAD"], b"")
             .unwrap();
-        assert_eq!(read("cat-file"), [own, prompt, "LC_ALL=de_DE"]);
+        assert_eq!(read("cat-file"), [own, grafts, prompt, "LC_ALL=de_DE"]);
         a.look(&[Ask::Heads]).unwrap();
     });
 }
@@ -244,8 +243,8 @@ fn settings(call: &str) -> Vec<&str> {
     lines
 }
 
-// REQ-STORE-004, REQ-CAPTURE-008, REQ-NFR-003: a Git that loads the index would start the monitor of the user. The variables
-// that say so are the only ones of their kind: what the caller has set in the same way reaches no command.
+// REQ-STORE-004, REQ-CAPTURE-008, REQ-NFR-003: a Git that loads the index would start the monitor of the user.
+// Only fetch and push also turn off advice about the empty graft file. No settings of the caller come through.
 #[test]
 fn every_git_is_told_to_start_no_monitor() {
     each_git(|program| {
@@ -264,6 +263,7 @@ fn every_git_is_told_to_start_no_monitor() {
         let path = format!("{}:{}", field.at("bin"), field.path());
         let of_caller = [
             ("PATH", path.as_str()),
+            ("GIT_GRAFT_FILE", "caller-grafts"),
             ("GIT_CONFIG_PARAMETERS", "'test.one=1'"),
             ("GIT_CONFIG_COUNT", "3"),
             ("GIT_CONFIG_KEY_0", "test.two"),
@@ -295,14 +295,31 @@ fn every_git_is_told_to_start_no_monitor() {
             "GIT_CONFIG_KEY_0=core.fsmonitor",
             "GIT_CONFIG_VALUE_0=false",
         ];
+        let transport = [
+            "GIT_CONFIG_COUNT=2",
+            "GIT_CONFIG_KEY_0=core.fsmonitor",
+            "GIT_CONFIG_KEY_1=advice.graftFileDeprecated",
+            "GIT_CONFIG_VALUE_0=false",
+            "GIT_CONFIG_VALUE_1=false",
+        ];
         let calls = calls(&log);
         // Finding the repository keeps the variables as they are (ARCHITECTURE section 7.1). It loads no index.
         let (search, others) = calls.split_at(2);
         for (call, name) in search.iter().zip(["version\n", "rev-parse --path-format"]) {
             assert!(call.starts_with(name) && call.contains("\nGIT_CONFIG_COUNT=3\n"));
+            assert!(call.contains("\nGIT_GRAFT_FILE=caller-grafts\n"));
         }
+        let has = |call: &str, name: &str| {
+            let words = call.lines().next().unwrap();
+            words.split(' ').any(|word| word == name)
+        };
         for call in others {
-            assert_eq!(settings(call), expected, "{call}");
+            assert!(call.contains("\nGIT_GRAFT_FILE=/dev/null\n"), "{call}");
+            if has(call, "fetch") || has(call, "push") {
+                assert_eq!(settings(call), transport, "{call}");
+            } else {
+                assert_eq!(settings(call), expected, "{call}");
+            }
         }
         for name in [
             "init",
@@ -319,11 +336,10 @@ fn every_git_is_told_to_start_no_monitor() {
             "update-ref",
             "cat-file",
         ] {
-            let is_it = |call: &String| {
-                let words = call.lines().next().unwrap();
-                words.split(' ').any(|word| word == name)
-            };
-            assert!(others.iter().any(is_it), "{name} did not run");
+            assert!(
+                others.iter().any(|call| has(call, name)),
+                "{name} did not run"
+            );
         }
     });
 }
