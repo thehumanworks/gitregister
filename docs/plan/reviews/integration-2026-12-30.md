@@ -64,6 +64,23 @@ All four cases passed in isolation with the corrected core at
 `170f466`. These tests used the earlier failing fixtures, including
 the control for events that must not hold a commit.
 
+The combined Cargo run at `d7aa756` passed the four cases and the
+two drain properties below in 196.88 s. The turn property includes
+the earlier seed 1114. The command used the normal optimised test
+profile, with debug information off.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 CARGO_PROFILE_TEST_DEBUG=0 \
+  CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 \
+  cargo test --locked --offline -p register-core --test drain -- --exact \
+  overlooked::a_commit_waits_for_work_in_another_worktree_while_paused \
+  overlooked::a_pause_in_another_worktree_only_holds_possible_candidates \
+  overlooked::a_paused_search_in_another_worktree_can_supply_direct_evidence \
+  properties::a_drain_in_turns_leaves_what_one_drain_leaves \
+  properties::a_kept_commit_sees_work_that_had_no_room_until_the_next_round \
+  round::a_start_keeps_its_scope_change_through_a_pause
+```
+
 ## Unavailable stored evidence
 
 On the Linux binary at `949a734`, a synthetic Claude session attempted
