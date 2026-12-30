@@ -85,8 +85,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   The 17 generated drain tests are separate.
 - [x] [Cross-worktree evidence](reports/verification-integration.md#an-edit-in-another-worktree).
   Both new fixed cases passed at `fc3df08`. The test harness now accounts
-  for the edit disclosed by the other event at seed 1. All 3,000 inputs
-  to `no_event_is_held_up` passed. Three negative controls failed as expected.
+  for the edit disclosed by the other event at seed 1. All four affected
+  properties passed 3,000 inputs each. Three negative controls failed as
+  expected.
 - [x] [Unwritten marker across worktrees](reports/verification-integration.md#a-marker-kept-for-an-unwritten-state).
   The previous library failed seed 1114 and the reduced case. Both
   passed with 13 controls at `c596b24`. The complete generated test

@@ -144,16 +144,30 @@ same 320-test executable as the two new cases. This result covers
 one of the 17 generated tests. All 303 fixed cases in that executable
 passed in 3,949.19 s with one test thread.
 
-To repeat the two cases and the entire 3,000-input property in Cargo,
-use the following selection. Omit the arguments starting at the lone
-`--` to run the whole drain suite.
+Three other generated properties that failed with the earlier
+assertions passed at `fc3df08` with all 3,000 inputs each.
+`overlooked::no_link_is_overlooked` reproduced at seed 342, size 11,
+on `c1e2d16`. The corrected test passed in 5,032.61 s in the same
+320-test executable used for the held-event run. The two properties
+about every event being decided passed together in 1,779.23 s in
+the binary built by Cargo with its standard test profile. They use
+the observation associated with the event to decide whether it can
+still be waiting. All four generated runs preceded the separate
+product change for seed 1114.
+
+To repeat the two cases and the four properties in Cargo, use the
+following selection. Omit the arguments starting at the lone `--`
+to run the whole drain suite.
 
 ```sh
 GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
   cargo test --locked --offline -p register-core --test drain -- --exact \
     properties::a_commit_can_wait_for_work_seen_in_another_worktree \
     overlooked::an_edit_seen_in_another_worktree_requires_a_link \
-    held_up::no_event_is_held_up
+    held_up::no_event_is_held_up \
+    overlooked::no_link_is_overlooked \
+    properties::every_event_is_decided_by_some_drain \
+    properties::two_drains_that_take_turns_decide_every_event
 ```
 
 ### A marker kept for an unwritten state
@@ -257,6 +271,33 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
   cargo test --offline --locked -p gitregister --test cli -- \
     drain::rewrites::a_squash drain::rewrites::the_squash \
     drain::counted:: drain::due::
+```
+
+### Removing a watched session
+
+The guard in `drain::waiting::a_purge_removes_the_observations_of_its_session`
+caught a write to `state/tried` without a disk sync during `purge` on
+`6c7da97`. D39 lets the drain skip a sync for its own retry hints.
+The command that removes a session must preserve the other entries while
+removing the observations and decisions that mention this session (D108).
+
+The [locked removal](../../../crates/cli/src/sync/leaving.rs) at
+`7bf2aef` uses the durable atomic write when these entries change.
+A removal without locks still avoids rewriting the file. The
+[test at `92e03ee`](../../../crates/cli/tests/cli/drain/waiting.rs)
+combines the actual watch with an unrelated decision and a failure count
+of two. It checks the exact bytes after the last watch is gone.
+The earlier guard on unsynced writes is unchanged.
+
+Three focused checks used the changed branch, the actual `Tried` parser
+and a synthetic host. They covered the locked replacement and replay,
+the cases where the file is left alone and a write failure reaching
+the caller. Reinstating the unsynced write failed the guard.
+To run the complete CLI case in the pinned shell, use
+
+```sh
+GITREGISTER_TESTS=whole cargo test --offline --locked -p gitregister \
+  --test cli -- --exact drain::waiting::a_purge_removes_the_observations_of_its_session
 ```
 
 ### Child process cleanup
