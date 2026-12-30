@@ -135,6 +135,21 @@ CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0 \
     --exclude register-kernel --exclude e2e
 ```
 
+Also at `6c7da97` the adapter, render, serve and performance
+packages passed all 353 tests across 36 targets. These comprise
+199 adapter tests, 117 render tests, 25 serve tests and 12 tests
+of the performance tool. Five library tests overlap the first
+selection. The [report changes](#how-the-report-describes-a-short-run)
+came later. Performance tool tests do not measure response times.
+
+```sh
+CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 \
+  GITREGISTER_TESTS=whole RUST_TEST_THREADS=2 \
+  cargo test --locked --offline --no-fail-fast -p register-render \
+    -p register-adapters -p register-serve -p perf
+```
+
 The standard optimised test profile at `b3e94a4` passed 128 cases
 in eight core targets. Capture accounted for 71, policy for 17,
 events for 15 and scan for six. The event, ledger, record and session
@@ -442,6 +457,11 @@ settings, write 26 with `all` in 187.12 s and write 22 with `none`
 in 133.84 s. A control that fetched before checking local cleanup
 failed. Removing the tracking ref after the subsequent sync also
 failed, this time on the commit comparison.
+
+The same reduced harness ran the entire revised test against the
+`92e03ee` libraries. All 48 interruption points passed in 2,119.69 s,
+22 with `none` and 26 with `all`. The checkout adds a requirement
+comment to that test body. The ordinary Cargo repeat is separate.
 
 ### A pending push and its clock
 
@@ -1249,6 +1269,11 @@ completed in 17 min 1 s and TLC reported no error. The earlier
 9,000-second run had reached the same distinct count but timed out
 before completing that last step.
 
+`Drain.files.cfg` finished in 1 h 7 min with 211,819 states generated,
+121,480 distinct states, depth 100 and none left on the queue. The
+minimum is 121,000. All three branches of the temporal properties
+finished in 11 min 18 s, and TLC reported no error.
+
 ### Other configurations of the changed models
 
 The integration changed twelve TLA+ modules relative to `c90b674`.
@@ -1260,8 +1285,8 @@ sources, configurations, catalogue and TLC runner were unchanged from
 that revision through `6ee3c98`.
 
 In addition to the individual runs above, two unchanged configurations
-of the purge model and the termination check for the on-demand model
-ran at `6c7da97` with the same four-hour diagnostic limit. All three
+of the purge model and two configurations of the on-demand model
+ran at `6c7da97` with the same four-hour diagnostic limit. All four
 reported no error.
 
 | Configuration | Distinct states | Minimum | Depth | Time |
@@ -1269,10 +1294,19 @@ reported no error.
 | `Purge.pair.cfg` | 88,167 | 88,100 | 46 | 4 min 14 s |
 | `Purge.cfg` | 240,787 | 240,000 | 57 | 10 min 5 s |
 | `OnDemand.ends.cfg` | 291,522 | 290,000 | 72 | 26 min 49 s |
+| `OnDemand.cfg` | 1,270,505 | 1,200,000 | 27 | 43 min 1 s |
 
 ```sh
 export TLA_WORKERS=2 _JAVA_OPTIONS=-Xmx1536m TLA_TIMEOUT=14400
 scripts/qa/tla.sh one verification/models/purge/Purge.tla Purge.pair.cfg
 scripts/qa/tla.sh one verification/models/purge/Purge.tla Purge.cfg
 scripts/qa/tla.sh one verification/models/sharing/OnDemand.tla OnDemand.ends.cfg
+scripts/qa/tla.sh one verification/models/sharing/OnDemand.tla OnDemand.cfg
 ```
+
+The 13 Nix results and nine separate diagnostics cover all 22 fast
+configurations of the changed modules, including all 16 new or
+changed configurations. TLC found 2,558,843 distinct states summed
+across those runs. Each configuration contributes its own count.
+This does not establish the time limit for the fast gate or a result
+for any of the full configurations.
