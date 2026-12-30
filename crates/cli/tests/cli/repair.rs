@@ -3092,14 +3092,53 @@ fn a_file_that_is_no_object_waits_for_the_word() {
         put(&path, b"no object at all");
         let mut machine = Disturbed::new(&planted.fixture.code);
         machine.without_locks = true;
+        // Stop Git before it can take away a duplicate. This isolates what repair itself removes.
+        machine.refuses = Some(" gc ");
         machine.before_git = Some(Box::new(|args| assert!(!args.contains(&"--prune=now"))));
-        let _ = run_on(&["repair"], &mut machine);
-        assert!(fs::exists(&path).unwrap());
+        let plain = run_on(&["repair"], &mut machine);
+        assert_eq!(plain.status, 2, "{plain:?}");
+        assert!(machine.git.iter().any(|cmd| cmd.contains(" gc ")));
+        assert_eq!(fs::read(&path).unwrap(), b"no object at all");
         machine.before_git = None;
+        machine.refuses = None;
         let ran = run_on(&["repair", "--nothing-running"], &mut machine);
         assert_eq!(ran.status, 0, "{ran:?}");
         assert!(ran.out.contains("removed 1 damaged file"), "{ran:?}");
         assert!(!fs::exists(path).unwrap());
+        assert_eq!(planted.verify().status, 0);
+    }
+}
+
+// REQ-STORE-007, D96 point 7. Even with --prune=never, Git itself removes a loose copy
+// when the object is in a pack (Store.GcDropsIndexes). It must keep the whole transcript.
+// model: Store.WhatIsNeededIsNeverDeleted
+#[test]
+fn a_lockless_gc_takes_only_the_duplicate() {
+    for program in gits() {
+        let planted = Planted::new("sha1");
+        let copy = single_transcript(&planted);
+        let other = file_of(&planted.store, &"12".repeat(20));
+        git(&planted.store, &["repack", "-a", "-d", "-q"]);
+        put(&copy, b"no object at all");
+        put(&other, b"unrelated");
+        let mut machine = Disturbed::on(Counted::new(&planted.fixture, &program).host());
+        machine.without_locks = true;
+        let before = copy.clone();
+        machine.before_git = Some(Box::new(move |args| {
+            if args.contains(&"gc") {
+                assert!(args.contains(&"--prune=never"));
+                assert_eq!(fs::read(&before).unwrap(), b"no object at all");
+            }
+        }));
+        let ran = run_on(&["repair"], &mut machine);
+        assert_eq!(ran.status, 0, "{program:?}: {ran:?}");
+        assert!(machine.git.iter().any(|cmd| cmd.contains(" gc ")));
+        assert_eq!(says(&ran, "leftovers"), "none to remove");
+        assert!(!fs::exists(copy).unwrap());
+        assert_eq!(fs::read(other).unwrap(), b"unrelated");
+        let stored = planted.fixture.stored(&session(1));
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].as_bytes(), TRANSCRIPT);
         assert_eq!(planted.verify().status, 0);
     }
 }
