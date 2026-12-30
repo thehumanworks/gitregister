@@ -128,8 +128,10 @@ The wrapper passed and Git showed a clean tree afterwards.
 
 The inventory at `d060bfb` contained 7,219 mutations across the four
 crates. All seven exceptions matched. Listing them does not establish
-which tests catch them. The [D109 report](M3-25-real-source.md) covers
-the changed drain. A complete run over all four crates is still due.
+which tests catch them. In the [D109 trial](M3-25-real-source.md#d109-mutation-replay),
+eight mutations were caught, four survived and one could not compile.
+Two new tests caught all four survivors on replay. A complete run
+over all four crates is still due.
 
 ## Protocol checks (REQ-VER-007)
 

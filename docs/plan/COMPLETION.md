@@ -68,6 +68,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
   lists 14 focused core checks and two CLI checks. They use a focused
   harness and do not replace the workspace run.
+- [x] [D109 mutation replay](reports/M3-25-real-source.md#d109-mutation-replay).
+  All 49 baseline tests passed. Two new tests caught the four previous
+  survivors. The fifth mutation was a control and was caught again.
 - [x] Offline workspace build at `6c7da97` with the dev profile at
   optimisation level zero. Both executable digests are in the
   [integration report](reports/verification-integration.md).
