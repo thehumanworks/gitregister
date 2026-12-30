@@ -17,6 +17,38 @@ REQS: REQ-STORE-007, REQ-CAPTURE-008, REQ-NFR-004, REQ-INST-006, REQ-INST-003
 - mutation check: pending.
 - verification (V packets): existing models, unchanged.
 
+## Ten captures of a growing session
+
+The [trial](../kit/trials/drain-packing.py) drives the built binary's
+Claude Code Stop hook in a new temporary repository. The first
+transcript has 30 MiB of synthetic text. Each of the next nine turns
+appends about 160 KiB. The script waits for the detached drain to give
+up the store lock after measuring the store, checks the session ref
+and transcript size, and compares the new note with D102's rule.
+
+The second run cuts the only loose copy of another synthetic session's
+transcript in half after turn two. The session must remain referenced.
+Each packing attempt must fail and write one `drain-pack` line. There
+must be no attempt between threshold crossings. Both runs forward
+Git commands to the Git on `PATH`. Only the temporary repository is
+changed. Run from the repository root in the pinned shell.
+
+```sh
+binary="$PWD/target/release/gitregister"
+trial=docs/plan/kit/trials/drain-packing.py
+for git_dir in "$(dirname "$(command -v git)")" "$(dirname "$GITREGISTER_OLD_GIT")"
+do
+    PATH="$git_dir:$PATH" python3 -I "$trial" "$binary"
+    PATH="$git_dir:$PATH" python3 -I "$trial" "$binary" --damage
+done
+```
+
+`store_KiB` is the size on disk from `du -sk`. The next two columns
+are the D102 weights before and after the packing decision. A zero
+note includes a note that has never been written. The time is the
+elapsed time of Git's `gc` in seconds. The last column counts log
+lines since the trial began.
+
 ## Not done / known gaps
 
 Integrated tests and the two growing-session trials with each Git are pending.
@@ -29,4 +61,4 @@ None.
 
 None.
 
-GATE-BLOCKED: waiting for the shared toolchain build and the integrated run.
+GATE-BLOCKED: the [integration record](verification-integration.md) lists the model timeouts.
