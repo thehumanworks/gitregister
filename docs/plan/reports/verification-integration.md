@@ -96,11 +96,43 @@ cases passed in 4,237.58 s with one test thread. The 17 generated tests
 were excluded from this count. The generated property
 `held_up::no_event_is_held_up` failed in the Cargo run at `6c7da97`
 and in isolation at `c1e2d16`. Seed 1 shrank to size 1, input
-`(13274060131603364635, 1)`. Run the entire target with Cargo using
+`(13274060131603364635, 1)`.
+
+### An edit in another worktree
+
+Two events reported the same commit at time 140. The first was in
+`/work/project` with no marker. The second was in `/work/other` and
+named `codex:three`. That session had edited `/work/project/c/d.rs`.
+Both events could legitimately wait for the open session. The event
+in a third worktree retired. The old test used only directories from
+hooks and markers, so it treated the first wait as an error.
+
+`fc3df08` changes the test harness. It records the direct evidence
+from edits and call directories that the simulated shell actually
+handed to the round. It keeps the latest observation separately for
+each event and chooses the innermost enclosing worktree. The property
+checks now use that evidence both for which sessions can hold up an
+event and for which links must appear. The simulation does not model
+the CLI's optional search through cached facts.
+
+Both added cases passed in the 320-test executable built with
+`rustc --test` and the same libraries as above. A separate reduced
+harness passed nine properties for seeds 0–11 and the held-event
+property for seeds 0–127. Three changes in scratch copies tested the
+assertions. Ignoring the direct evidence brought back seed 1 and broke
+both new cases. Reusing stale observations broke the replaced-file
+check. Dropping the required link broke the link check.
+
+To repeat the two cases and the entire 3,000-input property in Cargo,
+use the following selection. Omit the arguments starting at the lone
+`--` to run the whole drain suite.
 
 ```sh
 GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
-  cargo test --locked --offline -p register-core --test drain
+  cargo test --locked --offline -p register-core --test drain -- --exact \
+    properties::a_commit_can_wait_for_work_seen_in_another_worktree \
+    overlooked::an_edit_seen_in_another_worktree_requires_a_link \
+    held_up::no_event_is_held_up
 ```
 
 ## Policy and forge commands
