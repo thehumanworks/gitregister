@@ -40,10 +40,10 @@ transport lost authentication. The GitHub connection saved 108 commits
 through `5adbc02` as one checkpoint at `2d1a8a9`. The two trees are
 identical (`81a60940f6c4654a5c5ce7de8d589a4b33617f10`). The next checkpoint,
 `598248f`, has the tree of `f7673f2`. After normal Git access returned,
-all 139 original commits through `1fadf49` were pushed to the separate
+all 146 original commits through `c596b24` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
-`1fadf49` had the same tree as draft head `8cf8920`. The pull request
+`c596b24` had the same tree as draft head `f21b3d5`. The pull request
 targets GitHub `main`. No GitLab branch was pushed.
 
 ## Verification and release boundaries
@@ -87,6 +87,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   Both new fixed cases passed at `fc3df08`. The test harness now accounts
   for the edit disclosed by the other event at seed 1. All 3,000 inputs
   to `no_event_is_held_up` passed. Three negative controls failed as expected.
+- [x] [Unwritten marker across worktrees](reports/verification-integration.md#a-marker-kept-for-an-unwritten-state).
+  The previous library failed seed 1114 and the reduced case. Both
+  passed with 13 controls at `c596b24`. The complete generated test
+  is part of the separate integrated run.
 - [x] [Squash recovery](reports/verification-integration.md#a-squash-interrupted-during-retirement)
   and [growing transcripts](reports/verification-integration.md#packing-and-command-counts).
   All seven failures reproduced in the earlier CLI suite. The corrected
@@ -101,6 +105,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   Both focused cases at `900712e` passed. Two negative controls failed
   as expected. All four lockless [import retries](reports/M7-5-1.md)
   recovered the full transcript. The CLI repair case passed at `6c7da97`.
+- [x] [Deferred removal and damaged copies](reports/verification-integration.md#lockless-removal-and-damaged-copies).
+  Nine corrected cases passed in focused harnesses. They include 36
+  combinations of damage, Git, format and caller. Both negative controls
+  failed as expected.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
