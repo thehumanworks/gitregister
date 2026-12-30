@@ -99,8 +99,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   wait and original commit ID.
 - [x] [Host cleanup](reports/M7-5-143.md). At `8921437` both focused
   regressions passed two series of twenty repetitions. Dropping the
-  retry and the background worker failed both. This is separate from
-  the integrated Cargo checks.
+  retry and the background worker failed both. The Cargo repeat passed
+  all 37 library tests and 168 host tests, including both earlier failures.
 - [x] [Killed writers and a missing index](reports/verification-integration.md#killed-writers-and-a-missing-index).
   Both focused cases at `900712e` passed. Two negative controls failed
   as expected. All four lockless [import retries](reports/M7-5-1.md)
@@ -109,6 +109,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   Nine corrected cases passed in focused harnesses. They include 36
   combinations of damage, Git, format and caller. Both negative controls
   failed as expected.
+- [x] [Two-step ref updates](reports/M2-10-session-refs-first.md#interrupted-ref-updates-without-a-store-lock).
+  The corrected case passed on both Git versions. Moving the ledger
+  early failed the check on the first attempt.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
