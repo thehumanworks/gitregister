@@ -222,7 +222,7 @@ fn a_history_that_is_not_whole_is_not_read() {
             );
             assert_eq!(
                 look(&mut a, &[("o", &three)], &[]).0,
-                [expected.clone()],
+                std::slice::from_ref(&expected),
                 "{file}"
             );
             // Another remote is judged all the same.
