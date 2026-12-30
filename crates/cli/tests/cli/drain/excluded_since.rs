@@ -6,6 +6,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use register_core::event::Phase;
 use register_core::ids::SessionKey;
+use register_kernel::names::{LEDGER_REF, session_ref};
 
 use super::commits::{BEGIN, link, made};
 use super::waiting::at;
@@ -291,7 +292,14 @@ fn an_unfinished_write_in_a_stored_snapshot_withholds_a_later_link() {
         (claude(CLAUDE_ID), CLAUDE, pending),
         (codex(CODEX_ID), CODEX, failed),
     ] {
-        for exclude in ["other.txt", "private.txt"] {
+        for (exclude, saved) in [
+            ("other.txt", "here"),
+            ("private.txt", "here"),
+            ("private.txt", "gone"),
+            ("private.txt", "damaged"),
+            ("other.txt", "gone"),
+            ("", "gone"),
+        ] {
             let fixture = Fixture::with_store("sha1");
             let own = fixture.commit(11, &["x"]);
             let text = fixture.told(&format!("{original}\n{call}\n"), &own);
@@ -313,16 +321,61 @@ fn an_unfinished_write_in_a_stored_snapshot_withholds_a_later_link() {
             assert!(!facts.is_partial());
             assert!(!facts.edited().any(|name| name.ends_with("private.txt")));
             fs::remove_file(transcript).unwrap();
-            fixture.configure("register.exclude", exclude);
+            // Only the transcript shows the attempt. Neither the ledger nor the facts change.
+            let name = session_ref(session.id().as_str()).unwrap();
+            match saved {
+                "gone" => {
+                    git(fixture.store(), &["update-ref", "-d", &name]);
+                }
+                "damaged" => {
+                    git(fixture.store(), &["update-ref", &name, LEDGER_REF]);
+                }
+                _ => {}
+            }
+            if !exclude.is_empty() {
+                fixture.configure("register.exclude", exclude);
+            }
             let later = fixture.commit(200, &["readme"]);
             let marker = [(session.provider(), Some(session.native()))];
             fixture.queue(2, made(&fixture.code, 200, &later, &marker));
             fixture.drain();
             assert_eq!(
                 fixture.links(&later).is_empty(),
-                exclude == "private.txt",
-                "{session:?} {exclude}"
+                exclude == "private.txt" || (saved != "here" && !exclude.is_empty()),
+                "{session:?} {exclude} {saved}"
             );
         }
     }
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-009: the missing snapshot prevents a marker link, but the Stop
+// event still has work to do. On the next drain it can capture and link the recovered file.
+#[test]
+fn an_inconclusive_exclusion_does_not_retire_a_stop() {
+    let fixture = Fixture::with_store("sha1");
+    let session = claude(CLAUDE_ID);
+    let text = fixture.told(CLAUDE, &fixture.commit(11, &["x"]));
+    let transcript = fixture.place_claude(&text);
+    fixture.stop(1, &session, &transcript);
+    fixture.drain();
+    let reference = session_ref(session.id().as_str()).unwrap();
+    git(fixture.store(), &["update-ref", "-d", &reference]);
+    fs::remove_file(&transcript).unwrap();
+    fixture.configure("register.exclude", "other.txt");
+    fixture.stop(2, &session, &transcript);
+    let later = fixture.commit(200, &["readme"]);
+    let marker = [("claude-code", Some(CLAUDE_ID))];
+    fixture.queue(3, made(&fixture.code, 200, &later, &marker));
+    fixture.drain_with(&mut at(&fixture, 210));
+    assert_eq!(fixture.queued(), [name(2), name(3)]);
+    assert!(fixture.tried().contains(&name(2)));
+    assert!(fixture.ledger().pair(&later, &session).links().is_empty());
+
+    let text = text + &fixture.told(&super::another_prompt("Recovered."), &later);
+    fixture.place_claude(&text);
+    fixture.drain_with(&mut at(&fixture, 220));
+    assert!(!fixture.queued().contains(&name(2)));
+    assert_eq!(fixture.stored(&session), [text]);
+    let expected = link(session, "agent", &["env:claude-code"]);
+    assert_eq!(fixture.links_at(&later, 221), [expected]);
 }

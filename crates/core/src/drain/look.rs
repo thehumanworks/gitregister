@@ -79,6 +79,9 @@ pub enum Looked {
     Purged,
     /// `register.exclude` names a file of it. No link names the session either.
     Excluded,
+    /// The exclusion check failed. Retry a pending capture as for `Failed`, but even a
+    /// marker that names this session must not supply a link (ARCHITECTURE section 5.3).
+    Withheld(Fault),
     /// Capture is paused, and the transcript is not as it was at the last capture. It was not read, and what the store has
     /// says too little.
     Paused,
@@ -105,6 +108,7 @@ impl Looked {
             Looked::Read { facts, .. } => Some(facts),
             Looked::Purged
             | Looked::Excluded
+            | Looked::Withheld(_)
             | Looked::Paused
             | Looked::Refused(_)
             | Looked::NoRoom
@@ -125,7 +129,7 @@ impl Looked {
     /// decided without the session.
     pub(super) fn failed(&self) -> Option<Fault> {
         match self {
-            Looked::Failed(fault) => Some(*fault),
+            Looked::Failed(fault) | Looked::Withheld(fault) => Some(*fault),
             _ => None,
         }
     }
@@ -144,7 +148,7 @@ impl Looked {
     pub(super) fn had_room(&self) -> bool {
         !matches!(
             self,
-            Looked::NoRoom | Looked::Remembered(_) | Looked::Failed(_)
+            Looked::NoRoom | Looked::Remembered(_) | Looked::Failed(_) | Looked::Withheld(_)
         )
     }
 
@@ -192,6 +196,7 @@ impl Remembered {
             | Looked::Paused
             | Looked::Remembered(_)
             | Looked::NoRoom
+            | Looked::Withheld(_)
             | Looked::Failed(_) => return None,
         };
         Some(Remembered { looked, is_former })
@@ -251,6 +256,7 @@ impl fmt::Debug for Looked {
             },
             Looked::Purged => "Purged",
             Looked::Excluded => "Excluded",
+            Looked::Withheld(fault) => return write!(f, "Withheld({fault:?})"),
             Looked::Paused => "Paused",
             Looked::Refused(refused) => return write!(f, "Refused({refused:?})"),
             Looked::Remembered(_) => "Remembered",

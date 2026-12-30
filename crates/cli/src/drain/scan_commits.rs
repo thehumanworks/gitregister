@@ -195,9 +195,13 @@ impl Round<'_> {
         let is_named: BTreeSet<&SessionKey> = open_at.iter().chain(&named).flatten().collect();
         let is_asked = |state: &&&ledger::SessionState| {
             let session = state.session();
-            refs.contains_key(session.id())
-                && (is_named.contains(session)
-                    || cases.iter().any(|case| can_be_in(state, case.commit.at)))
+            let local = refs.contains_key(session.id());
+            // A queued marker can name a recorded session even after its ref was lost.
+            if is_named.contains(session) {
+                local || !around.config.exclude.is_empty()
+            } else {
+                local && cases.iter().any(|case| can_be_in(state, case.commit.at))
+            }
         };
         let wanted = recorded
             .iter()

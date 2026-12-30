@@ -64,7 +64,9 @@ impl Round {
         let families = candidates.sessions.iter();
         let families = families.filter_map(|main| Some((main, self.families.get(main)?)));
         let mut members = families.flat_map(|(main, family)| family.members(main));
-        members.any(|(member, looked)| member == session && *looked == Looked::Excluded)
+        members.any(|(member, looked)| {
+            member == session && matches!(looked, Looked::Excluded | Looked::Withheld(_))
+        })
     }
 }
 
