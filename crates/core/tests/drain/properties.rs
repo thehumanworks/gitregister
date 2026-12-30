@@ -110,6 +110,7 @@ pub fn step(rng: &mut Rng, world: &mut World, subs: &[(&str, &str)], n: u64) {
             let bytes = match rng.below(3) {
                 0 => b"?".to_vec(),
                 1 => bytes(Body::Pushed(Pushed {
+                    updates: None,
                     pusher: None,
                     at: time(at),
                     remote: RemoteName::new("origin").unwrap(),

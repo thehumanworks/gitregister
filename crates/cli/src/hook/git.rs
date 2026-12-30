@@ -100,9 +100,14 @@ pub fn pre_push(machine: &mut impl Machine, arguments: &[OsString]) {
         }
         let pusher = register_host::pushing::pusher();
         let auto = followers.iter().any(|name| settings.of(name).auto);
-        let events = followers
-            .into_iter()
-            .map(|remote| super::event_of(Body::Pushed(Pushed { at, remote, pusher })));
+        let events = followers.into_iter().map(|remote| {
+            super::event_of(Body::Pushed(Pushed {
+                at,
+                remote,
+                pusher,
+                updates: None,
+            }))
+        });
         hook.queue(events.collect::<Result<_, _>>()?)?;
         if auto {
             let mut args = vec!["sync", "--after-push", remote.as_str()];

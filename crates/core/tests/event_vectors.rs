@@ -124,6 +124,17 @@ fn assert_says(event: &Event, value: &Json, note: &str) {
         }
         Body::Pushed(pushed) => {
             assert_eq!(pushed.remote.as_str(), field(value, "remote"), "{note}");
+            if let Some(expected) = value.get("updates") {
+                let ids: Vec<_> = expected
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| id.as_str().unwrap())
+                    .collect();
+                assert_eq!(pushed.updates.as_ref().unwrap().as_slice(), ids, "{note}");
+            } else {
+                assert!(pushed.updates.is_none(), "{note}");
+            }
             ("pushed", pushed.at)
         }
     };

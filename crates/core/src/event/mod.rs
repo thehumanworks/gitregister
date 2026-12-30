@@ -17,7 +17,7 @@ use crate::ids::{CommitId, SessionKey, Time};
 use crate::marker::Markers;
 use crate::record;
 pub use name::EventName;
-pub use parts::{AbsolutePath, Pairs, Phase, RemoteName};
+pub use parts::{AbsolutePath, Pairs, Phase, RemoteName, Updates};
 
 /// A commit was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +87,8 @@ pub struct Pushed {
     pub remote: RemoteName,
     /// The pushing Git, if the hook could identify it (ARCHITECTURE section 5.5).
     pub pusher: Option<std::num::NonZeroU32>,
+    /// The proposed code updates. A version 1 reminder carries no evidence.
+    pub updates: Option<Updates>,
 }
 
 /// What an event says.
@@ -263,7 +265,18 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, EventError> {
                 is_outside: flag(&value, "outside").ok_or(EventError::BadField("outside"))?,
             })
         }
-        ("pushed", 1) => Body::Pushed(Pushed {
+        ("pushed", 1 | 2) => Body::Pushed(Pushed {
+            updates: if v == 1 {
+                None
+            } else {
+                Some(field(&value, "updates", |value| {
+                    let ids = value
+                        .as_array()?
+                        .iter()
+                        .map(|item| Some(item.as_str()?.to_string()));
+                    Updates::new(ids.collect::<Option<_>>()?)
+                })?)
+            },
             at: at()?,
             remote: field(&value, "remote", |name| RemoteName::new(name.as_str()?))?,
             pusher: value
@@ -385,11 +398,16 @@ fn to_value(body: &Body) -> Value {
             if let Some(id) = pushed.pusher {
                 fields.push(("pusher", Value::Int(u64::from(id.get()))));
             }
+            if let Some(updates) = &pushed.updates {
+                let ids = updates.as_slice().iter().map(|id| text(id));
+                fields.push(("updates", Value::Array(ids.collect())));
+            }
             ("pushed", pushed.at, fields)
         }
     };
     let version = match body {
         Body::Session(session) if !session.also.is_empty() => 2,
+        Body::Pushed(push) if push.updates.is_some() => 2,
         _ => 1,
     };
     let envelope = [
