@@ -8,6 +8,7 @@ use register_core::drain::{
     SessionState, Standing, StateError, Tried,
 };
 use register_core::event::{self, Body, Phase};
+use register_core::ids::CommitId;
 use register_core::ledger::Ledger;
 
 use crate::events::{
@@ -720,14 +721,14 @@ fn a_commit_waits_for_a_paused_session_that_cannot_be_read() {
     assert_eq!(world.links(), ["claude-code:one assisted files:1"]);
 }
 
-// REQ-NFR-004, REQ-LINK-008 (ARCHITECTURE section 5.2, "Decided again"): a commit waits for a sub-session of which only the marker of
-// another commit told. That it waits is known, so a drain without news does nothing for it.
-#[test]
-fn a_commit_that_waits_for_a_sub_session_costs_nothing() {
+/// The first event names a child in another worktree. The second is in the parent's worktree and names nobody.
+/// The two events can refer to the same commit.
+fn commits_with_a_sub_session(at: u64, phase: Phase, here: &CommitId) -> World {
     let sub = "claude-code:one.sub";
-    let mut world = a_session();
+    let mut world = World::new(200);
+    world.add(1, Body::Session(session(at, ONE, phase)));
     world.worktrees.push("/work/other".to_string());
-    world.write(ONE, &(header(ONE, None) + &moment(155)));
+    world.write(ONE, &(header(ONE, None) + &moment(at - 5)));
     world.write(sub, &(header(sub, Some(ONE)) + &moment(90)));
     world.made(&id(), 100, &[]);
     let elsewhere = event::Commit {
@@ -736,13 +737,44 @@ fn a_commit_that_waits_for_a_sub_session_costs_nothing() {
     };
     world.add(4, Body::Commit(elsewhere));
     world.drain();
-    world.add(5, Body::Commit(commit(100, &id(), &[])));
+    if here != &id() {
+        world.made(here, 100, &[]);
+    }
+    world.add(5, Body::Commit(commit(100, here, &[])));
     world.drain();
-    for _ in 0..2 {
-        assert!(world.has_event(4) && world.has_event(5));
-        (world.git, world.reads) = (0, Vec::new());
-        world.drain();
-        assert_eq!((world.git, world.reads.len()), (0, 0));
+    assert_eq!(world.links(), ["claude-code:one.sub agent env:claude-code"]);
+    world
+}
+
+// REQ-NFR-004, REQ-LINK-008 (ARCHITECTURE section 5.2, "Decided again"): a commit waits for a sub-session of which only the marker of
+// another commit told. That it waits is known, so a drain without news does nothing for it.
+#[test]
+fn a_commit_that_waits_for_a_sub_session_costs_nothing() {
+    // A Stop leaves the parent open but its transcript has reached past both commits.
+    // With an earlier End only the child's ancestry tells the second commit to wait.
+    for (at, phase) in [(160, Phase::Stop), (95, Phase::End)] {
+        for here in [id(), commit_id('a', 2)] {
+            let mut world = commits_with_a_sub_session(at, phase, &here);
+            assert!(world.state(&key("claude-code:one.sub")).unwrap().is_open());
+            assert!(world.has_event(4) && world.has_event(5));
+            for _ in 0..2 {
+                (world.git, world.reads) = (0, Vec::new());
+                world.drain();
+                assert_eq!((world.git, world.reads.len()), (0, 0));
+                assert!(world.has_event(4) && world.has_event(5));
+            }
+        }
+    }
+}
+
+// REQ-LINK-008 (DECISIONS D106): the parent's End is later than the marker that discovered the child.
+// model: SessionEvidence.EveryCaseIsDecided
+#[test]
+fn neither_commit_waits_for_a_child_ended_by_its_parent() {
+    for here in [id(), commit_id('a', 2)] {
+        let world = commits_with_a_sub_session(160, Phase::End, &here);
+        assert!(!world.state(&key("claude-code:one.sub")).unwrap().is_open());
+        assert!(world.queue.is_empty());
     }
 }
 
