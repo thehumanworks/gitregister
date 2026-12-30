@@ -1173,3 +1173,35 @@ and found 61,819 distinct states at depth 94, exceeding the 43,000
 minimum. The queue was empty. All three branches of the temporal
 properties completed in 39 min 5 s. TLC reported no error. This run
 exceeded the small gate's 180-second limit.
+
+`Drain.cfg` finished in 1 h 3 min with 193,750 states generated,
+78,591 distinct states, depth 66 and no states left on the queue.
+The minimum is 78,000. The three branches of temporal properties
+completed in 17 min 1 s and TLC reported no error. The earlier
+9,000-second run had reached the same distinct count but timed out
+before completing that last step.
+
+### Other configurations of the changed models
+
+The integration changed twelve TLA+ modules relative to `c90b674`.
+The catalogue has 22 fast configurations for those modules, of which
+16 are new or changed. The other six exercise an updated model using
+the existing settings. The Nix check at `a3f2700` passed 13 of the 22
+(103,974 distinct states, summed across configurations). The model
+sources, configurations, catalogue and TLC runner were unchanged from
+that revision through `9efe962`.
+
+In addition to the individual runs above, two unchanged configurations
+of the purge model ran at `6c7da97` using the same four-hour diagnostic
+limit. Both reported no error.
+
+| Configuration | Distinct states | Minimum | Depth | Time |
+|---|---:|---:|---:|---:|
+| `Purge.pair.cfg` | 88,167 | 88,100 | 46 | 4 min 14 s |
+| `Purge.cfg` | 240,787 | 240,000 | 57 | 10 min 5 s |
+
+```sh
+export TLA_WORKERS=2 _JAVA_OPTIONS=-Xmx1536m TLA_TIMEOUT=14400
+scripts/qa/tla.sh one verification/models/purge/Purge.tla Purge.pair.cfg
+scripts/qa/tla.sh one verification/models/purge/Purge.tla Purge.cfg
+```
