@@ -102,6 +102,14 @@ targets GitHub `main`. No GitLab branch was pushed.
   regressions passed two series of twenty repetitions. Dropping the
   retry and the background worker failed both. The Cargo repeat passed
   all 37 library tests and 168 host tests, including both earlier failures.
+- [x] [Original ancestry during transfers](reports/M7-5-history.md#original-ancestry-during-transfers).
+  At `49194fc` eight focused cases passed. Both Gits retained a real
+  rejection diagnostic while suppressing advice about the empty graft
+  file. Three negative controls caught the old or altered settings.
+- [x] [Oversized ledger](reports/verification-integration.md#an-oversized-ledger-in-text-and-json).
+  The focused driver for `949a734` checked both output formats,
+  the 512 MiB limit and the readable narrow range. Four controls
+  rejected incorrect output or status.
 - [x] [Killed writers and a missing index](reports/verification-integration.md#killed-writers-and-a-missing-index).
   Both focused cases at `900712e` passed. Two negative controls failed
   as expected. All four lockless [import retries](reports/M7-5-1.md)
