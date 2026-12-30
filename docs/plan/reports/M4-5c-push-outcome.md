@@ -104,6 +104,13 @@ was unchanged (`6614750f`). The command digest began `5ae0a474`.
 The digests of both commands and the test executable matched before
 and after the second run. There was no change to the test.
 
+At the same revision all 25 `sync::auto` tests passed. The
+[two clock checks](verification-integration.md#a-pending-push-and-its-clock)
+took 17.59 s and the other 23 took 774.28 s. The latter included
+combining pending pushes, keeping a reminder when the worker could
+not confirm a push, manual sync, a second push while a signing key
+was busy and a change in consent.
+
 Run in the pinned shell with both Git versions. Build into the same
 target directory that the end-to-end tests use.
 
