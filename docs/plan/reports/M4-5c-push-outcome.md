@@ -73,6 +73,13 @@ clear text. For file hooks the user hook also received an input
 larger than 65,536 bytes unchanged and its exit status 31 survived.
 The oversized input produced only a reminder.
 
+The offline workspace build at `cfd2aaf` took 109 min 19 s.
+The three push-outcome tests in `reach` then passed in 164.70 s
+under Cargo. Each used Git 2.34.8 and 2.56.1. They included the
+older linked commit, an unchanged branch, a proposed copy of a
+branch, a different push endpoint, a server rejection and an
+accepted annotated tag. A setting without consent sent nothing.
+
 Run in the pinned shell with both Git versions. Build into the same
 target directory that the end-to-end tests use.
 
