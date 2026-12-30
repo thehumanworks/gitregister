@@ -490,6 +490,19 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
   cargo test --locked --offline -p register-host --test store -- index:: unreferenced::
 ```
 
+### Store suite after the fixes
+
+At `56156f1` all 207 store tests passed in 8,372.21 s on Linux.
+The selection included all twelve earlier failures. The damaged
+object cases deliberately cause Git to report empty files and invalid
+compressed data. No test was filtered out or ignored.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=2 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
+  CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 \
+  cargo test --offline --locked --no-fail-fast -p register-host --test store
+```
+
 ## Policy and forge commands
 
 The end-to-end run at `6c7da97` used the dev executable above. Four

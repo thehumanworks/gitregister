@@ -123,6 +123,8 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Two-step ref updates](reports/M2-10-session-refs-first.md#interrupted-ref-updates-without-a-store-lock).
   The corrected case passed on both Git versions. Moving the ledger
   early failed the check on the first attempt.
+- [x] [Complete store target](reports/verification-integration.md#store-suite-after-the-fixes).
+  At `56156f1`, all 207 tests passed, including the twelve earlier failures.
 - [x] [M3-22 takeover and concurrent writers](reports/M3-22-drains-without-locks.md).
   The fresh two-process trial passed 20 takeovers and 20 same-clock
   controls. Twelve fixed CLI cases passed, including 200 pairs of hooks
@@ -149,6 +151,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   All 100,000 distinct ledger links matched the commit trailers. The
   10,000 commits had ten links each and the 20,000 sessions appeared
   five times each. These are checks of the fixture, independent of timing.
+- [x] [One-link sync at full size](reports/M7-8-sync-ledger.md#one-new-link-on-the-full-fixture).
+  On identical inputs the two builds published the same tree. The release
+  read the local ledger once and the preview twice. Both full checks
+  passed for 100,201 records, 521 ledger commits and 200 transcripts.
 - [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
