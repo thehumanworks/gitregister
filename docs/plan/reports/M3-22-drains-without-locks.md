@@ -72,9 +72,28 @@ cargo test --locked --offline -p gitregister --test cli -- \
   --skip drains_without_locks_in_any_order_lose_no_event
 ```
 
+### Extended schedule trial
+
+All 100,000 seeds from 0 through 99,999 passed on Linux in
+518 min 47.642 s. The focused driver invoked the unchanged body of
+`drains_without_locks_in_any_order_lose_no_event` with the dev
+libraries used above. The [generator](../../../crates/cli/tests/cli/drain/unlocked/schedules.rs)
+uses a simulated host. It interleaves two or three drains, including
+interruption and expiry. After the last drain runs alone, the state
+must equal the result of folding every event, and no event may still
+be queued. Run that selection with Cargo using
+
+```sh
+GITREGISTER_ANNOUNCE_CASES=100000 cargo test --locked --offline \
+  -p gitregister --test cli -- \
+  --exact drain::unlocked::drains_without_locks_in_any_order_lose_no_event
+```
+
 ## Not done / known gaps
 
-The extended schedule run, product mutation and gate results are separate. The model assumes one answer about lock support for this register. It does not cover a register shared by file systems that disagree on that answer.
+The model assumes one answer about lock support for this register.
+It does not cover a register shared by file systems that disagree on
+that answer. The full mutation and gate checks remain open.
 
 GATE-BLOCKED: the [integration checks](verification-integration.md)
 record protocol configurations that timed out.
