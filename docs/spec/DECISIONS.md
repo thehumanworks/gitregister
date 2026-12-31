@@ -1578,3 +1578,40 @@ bytes in its largest object. The change selects that existing Git
 representation for a second class of input. There is no new
 transaction, state file, ref, cleanup step or retry rule. A capture
 still goes through redaction before any object is written.
+
+## D112. Remember a session when cleaning up an abandoned draft (31 December 2026)
+
+A writer can stop after creating its temporary session ref and before
+the first ref transaction. That draft can be the clone’s only evidence
+of the session. D102 point 6 removes leftovers before a fetch. D70
+then sees an empty clone and accepts a tombstone without requesting
+object removal. In a local trial on both Git versions, two fetches and
+a sync all succeeded. The session was shown as purged. Its bytes were
+still in the object store. An unrelated write before the fetch could
+cause the same loss of evidence.
+
+**Decision.** Keep both the cleanup and the empty-clone rule. Before
+discarding an abandoned session draft, put an empty file at
+`state/drafts/<session id>`. Use the synced atomic write even in a
+drain. If the write fails, leave the draft ref for the next attempt.
+This also applies when giving up a failed local write. A successful
+ref transaction already has the session ref or ledger evidence.
+A temporary ledger ref and a ref that belongs to somebody else give
+no session ID. The rules for which refs may be removed are unchanged.
+
+A receiving clone lists refs before checking the marker. With no
+lock, another writer may create the marker and remove the ref between
+those reads. In that order at least one will be seen. Either is reason
+to record the removal locally before the first ledger moves. Only
+after checking the objects, and before clearing `here`, remove the
+marker for that session. D94 still requires `repair --nothing-running`
+to finish without locks.
+
+**Cost and alternatives.** There can be one empty file per session
+with an abandoned draft, even after ordinary Git collection. Regular
+captures do not write it. It can cause one conservative cleanup if a
+tombstone arrives. Holding the ID in memory would lose it on a crash.
+Deferring cleanup just during fetch would still lose it on an earlier
+write. Checking for any unreachable object would also count a ledger
+just fetched and still without a ref. Neither a transcript nor a
+sharing decision can be recovered from the marker.

@@ -740,6 +740,11 @@ against the gate libraries passed in 624.24 s, including 286 first
 fetch and 309 later fetch interruptions, all partial inputs, and
 309 one-call failures. Each retry had to restore the expected
 ledger, session refs, files, retained remote ledger and consent.
+The same binary, with SHA-256
+`c53689dacbee7283ae768f718fc2401f7a7da4632b5938e84b606a1866758d8b`,
+passed all three cases on Git 2.34.8 in 1,165.23 s. Both runs
+exercised every cut. These checks started without an abandoned
+session draft. The next case starts with one.
 
 ```sh
 GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
@@ -748,6 +753,37 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
   fetch::ended::a_first_fetch_that_ends_anywhere_is_completed_by_the_next_one \
   fetch::ended::a_later_fetch_that_ends_anywhere_is_completed_by_the_next_one
 ```
+
+### An abandoned draft in a receiving clone
+
+The workspace test
+`purge::arrived::what_a_killed_writer_left_alone_is_something` failed
+at `65a5c81` and with the same CLI test executable in isolation. It
+expected a record of local deletion before accepting a tombstone. The
+temporary ref was the last thing naming the session. The fetch deleted
+the ref before it decided whether the clone had anything to remove.
+
+On both Git versions a normal session ref passed. The temporary one
+failed even if an unrelated write ran first. Ending the first fetch
+after the ref deletion and retrying did not remove the objects. A
+separate command trial found the synthetic bytes after two successful
+fetches and a sync. The user could see that the session was purged.
+
+The [decision and model](MODEL-draft.md) cover the order in which to
+save the session ID and retire the ref. The two new end-to-end cases
+start with a loose copy and a packed copy. Both failed on both Git
+versions with the installed draft `3ca8ec0`. Each first fetch succeeded
+and accepted a single purge tombstone. No ref of the session remained.
+`transcript` returned status 2 and reported `purged`, yet a scan of all
+objects taken just after fetch still found both a manifest and a
+transcript. The 712-case suite on the earlier tree omitted this case.
+
+In a separate trial with the same installed binary, an explicit
+`git register purge <full-session-key>` in the affected clone removed
+the remaining content in all four cases. The unrelated session and
+its link survived. The bare remote accepted the operation. This is
+an explicit order to delete, including on relevant remotes. See the
+[upgrade guidance](../../user/deleting.md#after-upgrading-a-clone-that-already-received-a-purge).
 
 ### A capture note during an interrupted scan
 
