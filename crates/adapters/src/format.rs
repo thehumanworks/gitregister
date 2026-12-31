@@ -154,6 +154,23 @@ pub fn entries(format: Format, bytes: &[u8], limits: Limits) -> Result<Entries<'
     entries_known(format, bytes, limits, Known::default())
 }
 
+/// The session key that the header of `entries_known` would give.
+pub fn session_known(
+    format: Format,
+    bytes: &[u8],
+    limits: Limits,
+    known: Known<'_>,
+) -> Result<SessionKey, AdapterError> {
+    // For Claude Code the first turn fixes the identity. Indexing the rest of
+    // the file adds only a cleaned model to the header. Keep the usual refusal
+    // of compressed files, even when a later line looks like a conversation.
+    if format == Format::ClaudeCodeJsonl && !is_compressed(bytes) {
+        return Ok(claude::initial_header(bytes, limits)?.session);
+    }
+    let entries = entries_known(format, bytes, limits, known)?;
+    Ok(entries.header().session.clone())
+}
+
 /// The entries of a transcript in any `format`, with what is known of it from outside its bytes. A format that states its
 /// session does not look at that.
 pub fn entries_known<'a>(

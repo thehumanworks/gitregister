@@ -116,8 +116,7 @@ pub(crate) struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8], limits: Limits) -> Result<Reader<'a>, AdapterError> {
-        let first = first_turn(bytes, limits).ok_or(AdapterError::NoConversation)?;
-        let mut header = header(first)?;
+        let mut header = initial_header(bytes, limits)?;
         let index = Index::new(bytes, limits, header.parent.is_none());
         header.provider = provider(
             header.provider.client(),
@@ -296,7 +295,8 @@ fn first_turn(bytes: &[u8], limits: Limits) -> Option<(String, Members)> {
 }
 
 /// What the first line of the conversation says about the session. The model is not known yet.
-fn header((session, mut line): (String, Members)) -> Result<Header, AdapterError> {
+pub(crate) fn initial_header(bytes: &[u8], limits: Limits) -> Result<Header, AdapterError> {
+    let (session, mut line) = first_turn(bytes, limits).ok_or(AdapterError::NoConversation)?;
     let key = |native: &str| SessionKey::new(&[PROVIDER, ":", native].concat());
     let main = key(&session).ok_or(AdapterError::BadValue("sessionId"))?;
     let agent = match line.is_true("isSidechain") {

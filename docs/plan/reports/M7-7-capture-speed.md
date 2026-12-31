@@ -1,5 +1,39 @@
 # M7-7-capture-speed
 
+## Large captures on 31 December
+
+GATE-BLOCKED: The first [full-size trial](verification-integration.md#an-open-session-in-the-drain-fixture)
+missed three latency limits. The [checklist](../COMPLETION.md) tracks
+the follow-up checks and the workspace gates. The stage timings below
+use CPU time on a shared Linux host. Only the end-to-end measurements
+of a release executable can establish user-visible latency.
+
+### Reading the identity without indexing every tool call
+
+When a capture needs only the identity of a Claude Code session, it
+now [reads the initial header](../../../crates/adapters/src/format.rs).
+The full reader uses the same header routine and subsequently adds a
+cleaned model name. The first conversation turn already determines the
+main and sub-agent keys. The other formats still use the full reader.
+Compressed data gets the same refusal as before. Reading facts or
+checking file exclusions still builds the index.
+
+On a generated 31,459,679-byte Claude session with 22,383 lines the
+previous full index took 109.78 ms at the median. Three batches of
+10,000 identity lookups took 28.144 ms per batch at the median.
+These are separate measurements of one stage. The narrow path returns
+the session key, without materialising entries for the caller.
+
+A focused release-linked driver checked the key and error against the
+full reader in four tests, including 20,000 generated examples. Cases
+include the first-turn search bound, line and depth limits, bad names,
+side chains, all four formats and compressed inputs. The driver also
+had the proposed JSON changes. Run the checked-in tests with
+
+```sh
+cargo test --offline --locked -p register-adapters --test claude --test claude_properties
+```
+
 ## Second pass (2026-12-28)
 
 The search for secrets finds what it found before; I found no place that the one pass misses. Reading the whole ledger now takes 0.50 to 0.53 of the time before the packet (`sessions` 2.68 to 1.41 s, `transcript` 2.65 to 1.34 s, the second with the Git 2.43.0 of the host), because the reader of Git's answers now pauses in large ones. A transcript of 30 MiB is captured in 1.3 to 1.65 s with the Git of the dev shell. **With the Git 2.43.0 of the host (Ubuntu) it takes 1.9 to 2.4 s**, so there the bound of 2 s is met only in part.
