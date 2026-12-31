@@ -648,6 +648,39 @@ cargo test --locked --offline -p gitregister --test cli -- \
   --exact drain::scenarios::silent
 ```
 
+### Real pushes and repair advice after a comment
+
+Three more cases from the same CLI binary failed again together
+at `65a5c81`. Two still expected only a version 1 reminder when a
+push had a concrete update. The third looked for a different spelling
+of the repair command after a ledger read failed.
+
+- The [push assertions](../../../crates/cli/tests/cli/hook/git.rs)
+  now build the exact [version 2 event](../../spec/FORMATS.md)
+  independently from the endpoint, destination ref and known tip.
+  The test pushes `main` while checked out on a different branch.
+  It also pushes `HEAD` to `refs/heads/two`. No update and a proposal
+  with 3,000 tags still require version 1. Git started by gitregister
+  must leave no event.
+- The [comment assertion](../../../crates/cli/tests/cli/forge.rs)
+  at `844b3a5` checks the whole sentence advising `gitregister repair`.
+  Since `5dd8c08` the advice uses the invocation name. It still checks
+  status 2, empty standard output, no secret in the error, and the
+  exact description of work done before each failure.
+
+A focused build against the gate libraries passed all five cases on
+Git 2.56.1 and 2.34.8. The two controls cover the oversized push
+and a push address. The forge test used local responses only.
+
+```sh
+cargo test --locked --offline -p gitregister --test cli -- --exact \
+  forge::a_run_says_what_it_did_whatever_stops_it \
+  hook::git::every_command_of_git_leaves_its_events_and_nothing_else \
+  hook::git::a_push_of_gitregister_leaves_no_event \
+  hook::git::a_push_of_many_refs_succeeds \
+  hook::git::the_address_of_a_push_goes_nowhere
+```
+
 ### A capture note during an interrupted scan
 
 At `92e03ee`, 90 of 94 scan tests passed together in 11,747.20 s.
