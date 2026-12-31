@@ -56,10 +56,11 @@ fn mistyped(name: &str) -> String {
 }
 
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
-/// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook and
+/// there. `doctor` answers no; `help` and `skills` need nothing; `redact` never does what it was asked without `--check`; a hook and
 /// the drain never fail.
 const STATUS_NOWHERE: [(&str, u8); COMMANDS.len()] = [
     ("init", 2),
+    ("skills", 0),
     ("import", 2),
     ("scan", 2),
     ("link", 2),
@@ -106,6 +107,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
         names,
         [
             "init",
+            "skills",
             "import",
             "scan",
             "link",
@@ -224,7 +226,7 @@ fn the_commands_are_listed_in_two_tiers() {
     assert_eq!(
         groups,
         [
-            ("Setting up", vec!["init", "uninstall", "help"]),
+            ("Setting up", vec!["init", "skills", "uninstall", "help"]),
             (
                 "Reading",
                 vec![
@@ -359,6 +361,7 @@ fn json_is_an_option_of_the_commands_that_say_so() {
     assert_eq!(
         without,
         [
+            "skills",
             "export",
             "serve",
             "mcp",
@@ -631,6 +634,7 @@ fn the_usage_line_shows_the_arguments() {
         lines,
         [
             "Usage: x init [<options>]",
+            "Usage: x skills [<verb>] [<name>] [<options>]",
             "Usage: x import <file> [<options>]",
             "Usage: x scan [<options>]",
             "Usage: x link <commit> <session> [<options>]",

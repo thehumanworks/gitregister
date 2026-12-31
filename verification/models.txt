@@ -5,6 +5,7 @@
 # fast: in every gate, under a minute each. full: in the full gate only.
 # The least number of states is what the accepted configuration reached, rounded down: a configuration that is made
 # smaller to get a pass falls below it. The properties are those the configuration must name.
+fast verification/models/skills/Skills.tla Skills.cfg 25800 TypeOK SelectionIsLocal OnlySafeInstallsWrite NoReplacement PublishedWhole HonestResult CommandsEnd
 fast verification/models/comment/Comment.tla Comment.cfg 406000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays
 fast verification/models/comment/Comment.tla Comment.ends.cfg 14300 TypeOK EveryRunEnds
 fast verification/models/comment/Comment.tla Comment.held.cfg 461000 TypeOK OneCommentInTheEnd ACommentIsThere TheLastRunWins ANewerTextIsLeft UnchangedSendsNothing ARunCreatesOnce OnlyOursIsReplaced ReportedIsThere NoEditStays HeldIsTakenOff

@@ -1,27 +1,27 @@
 //! The page of a session: what is known of it, then its log.
 
-use std::borrow::Cow;
+mod metadata;
+
 use std::fmt::{self, Write};
 use std::num::NonZeroUsize;
 
 use register_adapters::{Entry, Kind, Links};
 use register_core::http::View;
-use register_core::ids::{CommitId, SessionKey, SnapshotId};
-use register_core::query::{SessionFacts, Standing};
-use register_core::record::Manifest;
+use register_core::ids::SessionKey;
+use register_core::query::SessionFacts;
+use register_core::record::derive_title;
 
-use super::super::write_value;
 use super::bound::Bounded;
 use super::search::{MOST_MATCHES, Marks, Place, Survey};
-use super::shown::{Content, write_state};
-use super::{
-    Directories, Page, Register, attribute, count, end, end_fact, parent, start, start_fact,
-    start_link,
-};
-use crate::session::{NO_ENTRIES, Value, WHOLE_SESSION, links, numbered, sub_sessions};
-use crate::shown::{NEWER_RECORDS, Shown, State};
+use super::shown::Content;
+use super::{Directories, Page, Register, attribute, count, end, start, start_link};
+use crate::Kinds;
+use crate::session::{NO_ENTRIES, numbered};
+use crate::shown::{NEWER_RECORDS, Shown, State, short};
 use crate::words::Words;
-use crate::{Kinds, Session};
+
+/// A title can fill the entire phone screen. Keep its full text in the tab and the details.
+const HEADING_CHARS: usize = 72;
 
 /// What the page of a session is made of, without its entries.
 #[derive(Clone, Copy)]
@@ -53,32 +53,45 @@ pub fn session_page(
         content: session.content,
     };
     let key = &session.facts.key;
-    let title = shown.manifest().and_then(Manifest::title);
-    let title = title.unwrap_or(key.as_str());
+    let title = shown.manifest().and_then(|manifest| {
+        manifest
+            .title()
+            .filter(|title| !title.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| derive_title(manifest.prompt()?.start()))
+    });
     let entries = entries.filter(|_| shown.manifest().is_some());
-    start(title, &mut page)?;
-    page.ours("<header>\n<h1><bdi>")?;
-    page.text(title)?;
-    page.ours("</bdi></h1>\n<dl>\n")?;
-    facts(session, &shown, entries.clone(), &mut page)?;
-    page.ours("</dl>\n")?;
+    start(title.as_deref().unwrap_or(key.as_str()), &mut page)?;
+    page.ours("<h1><bdi>")?;
+    let full_title = if let Some(title) = title.as_deref() {
+        if let Some(prefix) = heading_prefix(title) {
+            page.text(prefix)?;
+            page.ours("…")?;
+            Some(title)
+        } else {
+            page.text(title)?;
+            None
+        }
+    } else {
+        page.ours("Session ")?;
+        page.text(short(key.id().as_str()))?;
+        None
+    };
+    page.ours("</bdi></h1>\n")?;
+    page.ours(if entries.is_some() {
+        "<div class=\"reader\">\n<header>\n"
+    } else {
+        "<div class=\"reader summary\">\n<header>\n"
+    })?;
+    metadata::facts(session, &shown, entries.clone(), full_title, &mut page)?;
     if session.facts.newer_format {
         page.ours("<p>")?;
         page.ours(NEWER_RECORDS)?;
         page.ours("</p>\n")?;
     }
-    let lacks = match shown.state() {
-        State::NotHere => Some("The transcript is not in this clone."),
-        State::Older => Some(
-            "This clone has an older state of the transcript, which is not shown here, and not the current one.",
-        ),
-        _ => None,
-    };
-    if let Some(lacks) = lacks {
-        page.ours("<p>")?;
-        page.ours(lacks)?;
+    if matches!(shown.state(), State::NotHere | State::Older) {
         page.ours(
-            " To get it from a remote that has it, run <code>git register transcript --fetch ",
+            "<p>To get the current transcript from a remote that has it, run <code>git register transcript --fetch ",
         )?;
         page.text(key.as_str())?;
         page.ours("</code>. The viewer fetches nothing.</p>\n")?;
@@ -87,106 +100,19 @@ pub fn session_page(
     if let Some(entries) = entries {
         log(key, session.view, entries, &mut page)?;
     }
+    page.ours("</div>\n")?;
     end(session.register, &mut page)
 }
 
-/// Writes the facts that the pages of `transcript` have, and what the ledger says about the snapshots.
-fn facts(
-    session: &SessionPage<'_>,
-    shown: &Shown<'_>,
-    entries: Option<impl Iterator<Item = Entry>>,
-    page: &mut Page<'_, impl Write>,
-) -> fmt::Result {
-    // Without a manifest the entry of the ledger says the same, but for the title.
-    let manifest = match shown.manifest() {
-        Some(manifest) => Some(Cow::Borrowed(manifest)),
-        None => {
-            let manifest = shown.body().map(|body| Manifest::new(body.clone(), None));
-            manifest.and_then(Result::ok).map(Cow::Owned)
-        }
-    };
-    match &manifest {
-        Some(manifest) => {
-            let known = Session {
-                manifest,
-                links: session.links,
-            };
-            for (name, value) in known.facts(entries) {
-                // It is said below, with the reason when there is none.
-                if name != "Transcript" {
-                    fact(name, &value, page)?;
-                }
-            }
-        }
-        None => {
-            let key = &session.facts.key;
-            for (name, value) in links(session.links) {
-                fact(name, &value, page)?;
-            }
-            fact("Session", &Value::Text(key.as_str()), page)?;
-            fact("Session ID", &Value::Text(key.id().as_str()), page)?;
-        }
-    }
-    // As below the facts of `transcript`, but with a link.
-    parent(shown, page)?;
-    if let Some((name, value)) = sub_sessions(session.started) {
-        fact(name, &value, page)?;
-    }
-    start_fact("Transcript", page)?;
-    write_state(shown, page)?;
-    end_fact(page)?;
-    let (current, scrubbed) = match &session.facts.standing {
-        Standing::Current(current) => (Some(current), current.scrubbed.as_slice()),
-        Standing::NoSnapshot { scrubbed } => (None, scrubbed.as_slice()),
-        Standing::NeverCaptured | Standing::Purged { .. } => (None, &[][..]),
-    };
-    if let Some(current) = current {
-        snapshots("Snapshot", std::slice::from_ref(&current.shown), page)?;
-        snapshots("Other current snapshots (diverged)", &current.others, page)?;
-    }
-    snapshots("Scrubbed snapshots", scrubbed, page)
-}
-
-fn fact(name: &'static str, value: &Value<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
-    start_fact(name, page)?;
-    match value {
-        Value::Commits(commits) if !commits.is_empty() => {
-            page.ours("<ul>")?;
-            for commit in commits {
-                page.ours("<li>")?;
-                commit_link(commit, page)?;
-                page.ours("</li>")?;
-            }
-            page.ours("</ul>")?;
-        }
-        _ => write_value(value, page)?,
-    }
-    end_fact(page)
-}
-
-fn commit_link(commit: &CommitId, page: &mut Page<'_, impl Write>) -> fmt::Result {
-    start_link("view/commit/", &[commit.as_str()], page)?;
-    page.line(commit.as_str())?;
-    page.ours("</a>")
-}
-
-fn snapshots(
-    name: &'static str,
-    ids: &[SnapshotId],
-    page: &mut Page<'_, impl Write>,
-) -> fmt::Result {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    start_fact(name, page)?;
-    page.ours("<ul>")?;
-    for id in ids {
-        page.ours("<li>")?;
-        page.line(id.as_str())?;
-        page.ours("</li>")?;
-    }
-    page.ours("</ul>")?;
-    end_fact(page)
+/// A long title ends at a word boundary unless that would lose most of the heading.
+fn heading_prefix(title: &str) -> Option<&str> {
+    let (end, next) = title.char_indices().nth(HEADING_CHARS)?;
+    let prefix = title.get(..end)?;
+    let whole_words = prefix
+        .rsplit_once(char::is_whitespace)
+        .map(|(start, _)| start)
+        .filter(|start| !next.is_whitespace() && start.chars().count() >= HEADING_CHARS / 2);
+    Some(whole_words.unwrap_or(prefix).trim_end())
 }
 
 /// Writes the log: the filter with the search, and the entries of one page.
@@ -213,8 +139,7 @@ fn log(
     if let Some(note) = kinds.note() {
         page.ours("<p>")?;
         page.ours(note)?;
-        page.ours(WHOLE_SESSION)?;
-        page.ours("</p>\n")?;
+        page.ours(" Totals cover the whole session.</p>\n")?;
     }
     pages(id, view, &survey, &place, page)?;
     let mut marks = Marks::new(view.find(), place.before, place.active);
@@ -259,7 +184,7 @@ fn form(id: &str, view: &View, kinds: Kinds, page: &mut Page<'_, impl Write>) ->
     }
     page.ours("<label>Find <input type=\"search\" name=\"find\" maxlength=\"200\" value=\"")?;
     attribute(view.find().unwrap_or_default(), page)?;
-    page.ours("\"></label>\n<button>Show</button>\n</form>\n")
+    page.ours("\"></label>\n<button>Apply</button>\n</form>\n")
 }
 
 /// Writes which match is the active one, with links to its neighbours.

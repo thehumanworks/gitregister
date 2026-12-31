@@ -50,6 +50,7 @@ use queue::{Found, Queue};
 pub(crate) use round::Around;
 use round::Given;
 pub use round::MAX_SESSION_STATE;
+pub(crate) use standing::git_directory;
 use standing::{is_busy, wait_for_ends};
 
 /// The most bytes of `state/tried` (FORMATS section 6).

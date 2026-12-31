@@ -17,6 +17,8 @@ const STARTS: &[&str] = &[
     "nav",
     "nav | class=pages",
     "header",
+    "header | class=history",
+    "header | class=revision",
     "main",
     "footer",
     "h1",
@@ -27,13 +29,20 @@ const STARTS: &[&str] = &[
     "dl",
     "div",
     "div | class=bar",
+    "div | class=byline",
+    "div | class=opening",
+    "div | class=reader",
+    "div | class=reader summary",
     "dt",
     "dd",
     "ul",
     "li",
     "p",
     "p | class=about",
+    "p | class=agent",
+    "p | class=counts",
     "p | class=matches",
+    "p | class=scope",
     "form | action=@",
     "label",
     "input | type=checkbox | name=kind | value=prompt",
@@ -166,6 +175,8 @@ fn a_page_that_is_not_inert_is_found() {
         "<img src=\"/x\">",
         "<link rel=\"stylesheet\" href=\"/x\">",
         "<article class=\"prompt\" id=\"ex\">",
+        "<details ontoggle=\"x\">",
+        "<div class=\"reader\" style=\"x\">",
         "<!-- x -->",
         "<input type=\"search\" name=\"other\" value=\"\">",
         "<input type=\"search\" name=\"find\" maxlength=\"200\" value=\"\" autofocus onfocus=\"x\">",
@@ -204,13 +215,7 @@ fn the_bytes_of_a_hostile_text() {
         "//",
         "javascript:",
     ] {
-        let is_ours = |line: &&str| !line.contains("Commits with sessions");
-        let mut lines = rest.lines().filter(is_ours);
-        assert_eq!(
-            lines.find(|line| line.contains(forbidden)),
-            None,
-            "{forbidden}"
-        );
+        assert!(!rest.contains(forbidden), "{forbidden}");
     }
     // The same with every text marked, and with the text in the search field.
     let find = "find=%3Cscript%3Ealert(1)%3C/script%3E";

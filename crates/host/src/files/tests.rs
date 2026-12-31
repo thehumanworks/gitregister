@@ -422,3 +422,41 @@ fn an_import_has_no_name_and_preserves_every_byte() {
     );
     assert!(dir.names().is_empty());
 }
+
+// REQ-SKILL-002
+// model: Skills.PublishedWhole
+// model: Skills.NoReplacement
+#[test]
+fn an_interrupted_install_leaves_no_partial_skill() {
+    for stopped in 0..=4 {
+        let dir = Dir::new();
+        let path = dir.0.join("SKILL.md");
+        let complete = b"first version\n";
+        let mut stage = Temporary::open_apart(&path).unwrap();
+        if stopped >= 1 {
+            stage.file.write_all(&complete[..5]).unwrap();
+        }
+        if stopped >= 2 {
+            stage.file.write_all(&complete[5..]).unwrap();
+        }
+        if stopped >= 3 {
+            flush(&stage.file).unwrap();
+        }
+        if stopped == 4 {
+            assert!(link(&stage, &path).unwrap());
+        }
+        let leftover = stage.path.clone();
+        drop(stage);
+        let before = fs::read(&leftover).unwrap();
+        assert_eq!(path.exists(), stopped == 4);
+        let next = b"newer version\n";
+        let count = flushes();
+        assert_eq!(create_user_file(&path, next).unwrap(), stopped != 4);
+        assert_eq!(flushes(), count + 1);
+        assert_eq!(fs::read(&leftover).unwrap(), before);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            if stopped == 4 { complete } else { next }
+        );
+    }
+}

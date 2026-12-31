@@ -6,6 +6,13 @@ A model checks the design, within small bounds. It does not check the code: the 
 
 | Model | Covers | Invariant or property | Property test that carries it |
 |---|---|---|---|
+| [`Skills`](skills/Skills.tla) | §5.9 Agent skills, D114, REQ-SKILL-001/002 | `SelectionIsLocal` returns the selected bundle even with another version on disk. Invalid requests stop before installing. | M5-12, CLI tests, `skills_use_only_the_bundle` |
+| | | `OnlySafeInstallsWrite` leaves the disk alone for list, load, invalid requests and unsafe destinations. | `skills_use_only_the_bundle`, `skills_keep_the_winner` |
+| | | `NoReplacement` preserves the winner and any existing sibling, even in a race. | `skills_keep_the_winner` |
+| | | `PublishedWhole` exposes only complete bundled bytes, including across process interruption. | `skills_keep_the_winner` |
+| | | `HonestResult` reports success only for the requested version. A matching file needs no write. Refusal needs a conflict or a failure. | `skills_keep_the_winner` |
+| | | `CommandsEnd` holds for scheduled commands whose I/O returns. | `skills_keep_the_winner` |
+| | The model | `TypeOK` | TLC checks the model's variables. |
 | `comment/Comment.tla` | §5.11 `forge comment`, where a list ends, and "Pipelines"; §5.5, what a clone holds back (REQ-FORGE-001, REQ-FORGE-002; D69, D81, D91, D95) | `OneCommentInTheEnd`: when no run of an account is at work, the request has at most one comment of ours by it, but for a run that found the newer text in a second one | In work in M5-10a, all in `crates/core/tests/forge_comment_properties.rs`: `one_comment_in_the_end` |
 | | | `ACommentIsThere`: runs that delete never delete the last one | `a_comment_is_there` |
 | | | `TheLastRunWins`: a comment of ours has a text that is not older than that of a run that has ended (the header says what suspends it). Older is judged by what other clones can have of the ledgers, and not by what was counted | `the_last_run_wins`, also with a session that is held back; `a_clone_that_holds_back_counts_as_another_does` (`crates/core/tests/forge_comment.rs`). To be written: a run of another clone is left out only when its text has a record that the clone lacks which took a text off |

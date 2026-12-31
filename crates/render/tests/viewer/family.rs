@@ -17,7 +17,7 @@ fn link_to_parent() -> String {
     )
 }
 
-// REQ-CAPTURE-010, REQ-SERVE-001: the page of a session says both as the pages of `transcript` do, below the ID, and leads to
+// REQ-CAPTURE-010, REQ-SERVE-001: the overview says both as the pages of `transcript` do, below the linked commits, and leads to
 // the session that started it, whether the transcript is here, elsewhere or purged.
 #[test]
 fn the_page_of_a_session_says_who_started_it() {
@@ -55,9 +55,10 @@ fn the_page_of_a_session_says_who_started_it() {
             let entries = case.entries.clone().map(Vec::into_iter);
             let mut out = String::new();
             session_page(&page, entries, &mut out).unwrap();
-            let (_, tail) = out.split_once("<dt>Session ID</dt>").unwrap();
+            let (_, tail) = out.split_once("<dt>Linked commits</dt>").unwrap();
             let (_, tail) = tail.split_once("</div>\n").unwrap();
-            let (said, _) = tail.split_once("<div><dt>Transcript</dt>").unwrap();
+            let (said, _) = tail.split_once("</dl>\n").unwrap();
+            let said = said.split("<div><dt>Transcript</dt>").next().unwrap();
             assert_eq!(said, lines);
         }
     }
@@ -110,8 +111,9 @@ fn the_pages_of_commits_say_who_started_a_session() {
             commits_page(&commits, Register::default(), &mut list).unwrap();
             for (page, root) in [(one, "../../"), (list, "./")] {
                 let parent = link_to_parent().replace("../../", root);
-                let first = format!("<dl>\n{parent}<div><dt>Link</dt>");
-                assert_eq!(page.contains(&first), has_parent, "{page}");
+                let details = between(&page, "<details>", "</details>");
+                let first = format!("{parent}<div><dt>Link</dt>");
+                assert_eq!(details.contains(&first), has_parent, "{page}");
                 assert_eq!(page.contains("Started by"), has_parent);
                 assert!(!page.contains("Sub-sessions"));
             }

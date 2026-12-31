@@ -1625,3 +1625,25 @@ sharing decision can be recovered from the marker.
 **Checks.** Exercise the same wire examples on both transports, including refused requests after successes. Cancel queued and running requests, change the ledger and marks during reads, and try a private ID directly. Run the MCP models in the fast gate and compare their actions with the generated tests. The last observation before release cannot prevent a change after it, nor detect a change reverted between observations.
 
 **Integration.** The circle also voted 4/4 to keep the supplied checkout as the base and check compatibility separately with `2c58b3e`. That revision carries 124 further commits, including a separate packaging change, and already uses decision numbers through D112. Renaming this decision to D113 leaves the protocol and its models unchanged.
+
+## D114. Ship the agent's guide with the command that it describes
+
+**Aztec Decision Circle, V1, adopted 5/5.** The agent workflow, CLI and packaging, filesystem, modelling and integration members all supported it. No dissent. The viewer's D113 landed on the remote branch during this work.
+
+PRODUCT §2 asks an agent to recover intent before changing code. That job needs local evidence and careful handling of earlier prompts. Diagnosing capture has a different trigger and can lead to changing hooks for every repository. Ship two independent [Agent Skills](https://agentskills.io/specification), each a single file. The default is history. The project's contributor skills describe building gitregister and stay separate.
+
+- **One source per skill.** Compile the Markdown into the binary from under `crates/cli`, already in the flake's source set. Load and install use exactly those bytes. An agent with just the executable can load them offline, even if the user edited an installed copy. A runtime directory would couple the command to an installation layout.
+- **One destination per invocation.** Use the personal locations documented by [Codex](https://learn.chatgpt.com/docs/build-skills) and [Claude Code](https://code.claude.com/docs/en/skills), including [Claude's configuration override](https://code.claude.com/docs/en/env-vars). Project installs conflict with REQ-STORE-004. Other agents can read standard output. Selecting one file avoids partial batch success. Keep skill installation separate from capture and from removing a repository's hooks.
+- **Create once.** An edit and an old release can both differ from the current bundle. Keep either and tell the user how to compare. Writing directly exposes half a guide. Renaming over a checked path can destroy a concurrent winner. Even the store's usual temporary name can belong to somebody else here. Stage under a fresh exclusive name and link into place once (§5.9).
+
+Check the publication and loading rules in `verification/models/skills/Skills.tla` before implementation. Reproduce the two competing writers, existing files, bad paths and the byte comparison with real files and both command spellings (M5-12).
+
+**Worktree check reopened, V2 adopted 5/5.** The same five members supported the revision without dissent. In a linked checkout, Git 2.34.8 and 2.56.1 both listed a separate administrative directory as the main worktree. Its name can even end in `.git`. Probing only the nearest repository misses a surrounding checkout when the user's dotfiles have their own repository. Check the resolved ancestors of the destination against the active repository as well. This keeps unrelated dotfiles usable and needs no new Git command. A broken override can also hide the repository. These are cases of a blocked destination in the model. Exercise them with the real Git layouts under `Skills.OnlySafeInstallsWrite`.
+
+## D115. Reading commits and sessions in the local viewer
+
+The design circle voted **4/4** for a commit list with branches to its sessions and a transcript with a separate column of facts (REQ-SERVE-001). No dissent. A compact key index made people open each session to learn its purpose. Putting all metadata first pushed the conversation below the fold. A continuous graph would imply ancestry across filtered commits, so each branch ends at its own commit's last session. Counts describe the whole session. They cannot tell us the order of events. The circle also voted **4/4** to let readers select a count to see those entries. A zero or a count from an unavailable transcript stays plain text.
+
+Use Blood for headlines, Blood Sans for reading and Blood Mono for identifiers and code. Embed the released WOFF2 files in the single stylesheet (REQ-SERVE-003). This costs about 90 KiB per page load. A local installation is unreliable and fetching fonts would introduce extra requests. Allow data URLs for fonts only. Keep the stylesheet constant and test the embedded fonts and absence of external resources.
+
+Verify with a commit with several sessions, a missing transcript, a search hit in a folded tool result and a narrow screen in both colour schemes.

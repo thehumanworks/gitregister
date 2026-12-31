@@ -6,6 +6,7 @@
 pub enum Action {
     Help,
     Init,
+    Skills,
     Status,
     Doctor,
     Verify,
@@ -448,6 +449,12 @@ pub const AGENT: Opt = Opt {
     summary: "Only this one, found or not: claude-code, codex, antigravity, pi",
 };
 
+pub const SKILL_AGENT: Opt = Opt {
+    repeats: false,
+    summary: "Install for codex (default) or claude-code",
+    ..AGENT
+};
+
 pub const NO_AGENTS: Opt = Opt {
     name: "--no-agents",
     value: None,
@@ -648,6 +655,39 @@ pub const COMMANDS: &[Command] = &[
             "If the agent's directory exists, init adds hooks to Claude Code's settings.json, to hooks.json for Codex and Antigravity, and to Pi's extensions/gitregister.js. These hooks serve every repository. Codex runs them after you review them with /hooks.",
             "Pi loads the extension from ~/.pi/agent or PI_CODING_AGENT_DIR. Run /reload in an open Pi session. Automatic capture reads sessions under that directory's sessions folder or PI_CODING_AGENT_SESSION_DIR. For other locations, use '{program} import <file>'.",
             "The exit status is 1 when something was not possible; the rest is done.",
+        ],
+    },
+    Command {
+        name: "skills",
+        action: Action::Skills,
+        purpose: Purpose::SettingUp,
+        is_daily: false,
+        summary: "List, load or install bundled agent skills",
+        positionals: &[
+            Positional {
+                place: Place {
+                    name: "verb",
+                    kind: Kind::Text,
+                },
+                required: false,
+                repeats: false,
+            },
+            Positional {
+                place: Place {
+                    name: "name",
+                    kind: Kind::Text,
+                },
+                required: false,
+                repeats: false,
+            },
+        ],
+        options: &[SKILL_AGENT],
+        json: false,
+        help: &[
+            "'{program} skills' or 'skills list' lists the bundled skills. Choose gitregister (the default) to recover intent from local history or gitregister-setup to diagnose capture and preview setup.",
+            "'{program} skills load [<name>]' prints just the skill's SKILL.md. Listing and loading need no repository or installation.",
+            "'{program} skills install [<name>]' installs one file at ~/.agents/skills/<name>/SKILL.md for Codex. With --agent claude-code it uses ~/.claude/skills/<name>/SKILL.md instead. CLAUDE_CONFIG_DIR overrides ~/.claude.",
+            "An identical file is left in place. For a different file, compare it with 'skills load' and move the old copy aside before installing. Installing a skill leaves hooks and capture settings unchanged.",
         ],
     },
     Command {

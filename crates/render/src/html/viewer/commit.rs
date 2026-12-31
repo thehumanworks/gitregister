@@ -1,24 +1,23 @@
 //! The pages of commits with their sessions, which say what `show` says.
 
+mod summary;
+
 use std::fmt::{self, Write};
 
 use register_adapters::Moment;
 use register_core::http::List;
 use register_core::ids::CommitId;
 use register_core::query::{LinkedSession, NamedSession};
-use register_core::record::{SessionBody, derive_title};
 
-use super::shown::{Content, write_state};
+use super::shown::Content;
 use super::{
-    Directories, Page, Register, count, end, end_fact, moment, parent, start, start_fact,
-    start_link, time,
+    Directories, Page, Register, count, end, end_fact, moment, start, start_fact, start_link,
 };
 use crate::shown::{
-    self, NAMES_MORE, NEWER_RECORDS, NO_SUBJECT, NOT_IN_CLONE, NOT_LOOKED_UP, ONLY_NAMED, Shown,
-    UNREAD, reasons, short, start_of,
+    self, NAMES_MORE, NEWER_RECORDS, NO_SUBJECT, NOT_IN_CLONE, NOT_LOOKED_UP, ONLY_NAMED, UNREAD,
+    short,
 };
 use crate::visible::blank_word;
-use crate::words::Words;
 
 /// A commit with its sessions.
 #[derive(Clone)]
@@ -84,29 +83,33 @@ pub fn commits_page(
         "Commits with sessions"
     };
     start(heading, &mut page)?;
-    page.ours("<header>\n<h1>")?;
-    page.ours(heading)?;
-    page.ours("</h1>\n")?;
+    page.ours("<header class=\"history\">\n<h1>Commits</h1>\n")?;
     if let Some(rev) = list.rev() {
         page.ours("<p>From ")?;
         page.line(&String::from_utf8_lossy(rev))?;
         page.ours("</p>\n")?;
     }
-    page.ours("<p>")?;
-    list_link(&list.with_all(!list.all()), &mut page)?;
-    page.ours(if list.all() {
-        "Leave out the commits without sessions"
+    page.ours("<p class=\"scope\">")?;
+    if list.all() {
+        list_link(&list.with_all(false), &mut page)?;
+        page.ours("With sessions</a> / <span>All commits</span>")?;
     } else {
-        "Show the commits without sessions too"
-    })?;
-    page.ours("</a></p>\n</header>\n<main>\n")?;
+        page.ours("<span>With sessions</span> / ")?;
+        list_link(&list.with_all(true), &mut page)?;
+        page.ours("All commits</a>")?;
+    }
+    page.ours("</p>\n</header>\n<main>\n")?;
     for commit in commits.commits {
-        page.ours("<article class=\"commit\">\n<h2>")?;
+        page.ours("<article class=\"commit\">\n")?;
+        if let Some(author) = commit.author {
+            byline(author, &mut page)?;
+        }
+        page.ours("<h2>")?;
         start_link("view/commit/", &[commit.id.as_str()], &mut page)?;
-        page.text(short(commit.id.as_str()))?;
-        page.ours("</a> ")?;
         subject(commit, &mut page)?;
-        page.ours("</h2>\n")?;
+        page.ours(" <code>")?;
+        page.text(short(commit.id.as_str()))?;
+        page.ours("</code></a></h2>\n")?;
         about(commit, &mut page)?;
         page.ours("</article>\n")?;
     }
@@ -114,7 +117,10 @@ pub fn commits_page(
         page.ours(match (list.after(), list.all()) {
             (Some(_), _) => "<p>No more commits.</p>\n",
             (None, true) => "<p>No commits.</p>\n",
-            (None, false) => "<p>No commit has a session.</p>\n",
+            (None, false) => concat!(
+                "<p>No commit has a session.</p>\n",
+                "<p>Run <code>git register sessions</code> to see recordings, including those without a commit.</p>\n",
+            ),
         })?;
     }
     page.ours("</main>\n")?;
@@ -147,7 +153,7 @@ pub fn commit_page(commit: &Commit<'_>, register: Register, out: &mut impl Write
         Known::Here { subject } if blank_word(subject).is_none() => start(subject, &mut page)?,
         _ => start(id, &mut page)?,
     }
-    page.ours("<header>\n<h1>")?;
+    page.ours("<header class=\"revision\">\n<h1>")?;
     subject(commit, &mut page)?;
     page.ours("</h1>\n<dl>\n")?;
     start_fact("Commit", &mut page)?;
@@ -176,6 +182,31 @@ fn list_link(list: &List, page: &mut Page<'_, impl Write>) -> fmt::Result {
     }
 }
 
+/// The list needs only the author's name and day. The commit page has the full identity and time.
+fn byline(author: Author<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
+    page.ours("<div class=\"byline\">")?;
+    if let Some(at) = author.at {
+        let stamp = at.to_rfc3339();
+        let day = stamp.split_once('T').map_or(stamp.as_str(), |(day, _)| day);
+        page.ours("<time datetime=\"")?;
+        page.text(&stamp)?;
+        page.ours("\">")?;
+        page.text(day)?;
+        page.ours("</time>")?;
+    }
+    let name = author
+        .name
+        .strip_suffix('>')
+        .and_then(|s| s.rsplit_once(" <"))
+        .map_or(author.name, |(name, _)| name);
+    if blank_word(name).is_none() {
+        page.ours("<bdi>")?;
+        page.text(name)?;
+        page.ours("</bdi>")?;
+    }
+    page.ours("</div>\n")
+}
+
 /// Writes the subject line of a commit, or why there is none.
 fn subject(commit: &Commit<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
     match commit.known {
@@ -195,7 +226,7 @@ fn subject(commit: &Commit<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result 
 /// Writes the sessions of a commit.
 fn about(commit: &Commit<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
     for one in &commit.sessions {
-        session(one, page)?;
+        summary::session(one, page)?;
     }
     if commit.sessions.is_empty() {
         page.ours("<p>no sessions linked")?;
@@ -252,109 +283,5 @@ fn named(commit: &Commit<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
 fn newer_records(page: &mut Page<'_, impl Write>) -> fmt::Result {
     page.ours("<p>")?;
     page.ours(NEWER_RECORDS)?;
-    page.ours("</p>\n")
-}
-
-fn session(linked: &Linked<'_>, page: &mut Page<'_, impl Write>) -> fmt::Result {
-    let session = linked.session;
-    let shown = Shown {
-        facts: &session.facts,
-        content: linked.content,
-    };
-    let key = &session.facts.key;
-    page.ours("<section>\n<h3>")?;
-    start_link("view/session/", &[key.id().as_str()], page)?;
-    page.text(key.as_str())?;
-    page.ours("</a></h3>\n")?;
-    if let Some(body) = shown.body() {
-        agent_and_steps(body, page)?;
-    }
-    page.ours("<dl>\n")?;
-    parent(&shown, page)?;
-    for one in session.withdrawals.iter().filter(|one| !one.answered) {
-        start_fact("Link", page)?;
-        page.ours("withdrawn at ")?;
-        time(one.at, page)?;
-        end_fact(page)?;
-    }
-    for link in &session.links {
-        for reason in reasons(link) {
-            start_fact("Link", page)?;
-            page.ours(link.kind().as_str())?;
-            page.ours(": ")?;
-            page.text(&reason)?;
-            end_fact(page)?;
-        }
-    }
-    for one in session.withdrawals.iter().filter(|one| one.answered) {
-        start_fact("Withdrawn", page)?;
-        page.ours("at ")?;
-        time(one.at, page)?;
-        page.ours(", and linked again by hand afterwards")?;
-        end_fact(page)?;
-    }
-    start_fact("Transcript", page)?;
-    write_state(&shown, page)?;
-    end_fact(page)?;
-    if let Some(current) = shown.current().filter(|current| current.diverged()) {
-        start_fact("Diverged", page)?;
-        page.words(&count(current.others.len().saturating_add(1)))?;
-        page.ours(" current captures; this is ")?;
-        page.line(short(current.shown.as_str()))?;
-        end_fact(page)?;
-    }
-    if let Some(manifest) = shown.manifest() {
-        let prompt = manifest.prompt();
-        // A title that was made from the prompt says nothing beside it.
-        let of_prompt = prompt.and_then(|prompt| derive_title(prompt.start()));
-        if let Some(title) = manifest
-            .title()
-            .filter(|_| of_prompt.as_deref() != manifest.title())
-        {
-            start_fact("Title", page)?;
-            page.line(title)?;
-            end_fact(page)?;
-        }
-        if let Some(prompt) = prompt {
-            let start = start_of(prompt);
-            start_fact("Prompt", page)?;
-            page.block(&start.text)?;
-            if start.left_out > 0 {
-                page.words(&Words::left_out(
-                    usize::try_from(start.left_out).unwrap_or(usize::MAX),
-                ))?;
-            }
-            end_fact(page)?;
-        }
-    }
-    page.ours("</dl>\n")?;
-    if session.facts.newer_format {
-        newer_records(page)?;
-    }
-    page.ours("</section>\n")
-}
-
-/// Writes which agent it was, when it ended, and how many steps it took in which time.
-fn agent_and_steps(body: &SessionBody, page: &mut Page<'_, impl Write>) -> fmt::Result {
-    let (provider, stats) = (body.provider(), body.stats());
-    page.ours("<p class=\"about\">")?;
-    page.line(provider.agent().unwrap_or(provider.kind()))?;
-    if let Some(model) = provider.model() {
-        page.ours(" ")?;
-        page.line(model)?;
-    }
-    page.ours(", ended ")?;
-    time(body.ended(), page)?;
-    page.ours(", steps: ")?;
-    page.words(&Words::steps(
-        stats.prompts(),
-        stats.tools(),
-        stats.responses(),
-    ))?;
-    if let Some(started) = body.started() {
-        let seconds = body.ended().seconds().saturating_sub(started.seconds());
-        page.ours(" in ")?;
-        page.words(&Words::duration(seconds.saturating_mul(1000)))?;
-    }
     page.ours("</p>\n")
 }

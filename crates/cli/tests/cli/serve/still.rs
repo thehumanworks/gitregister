@@ -171,10 +171,10 @@ fn what_is_made_meanwhile_is_there() {
         assert_in_order(
             &text,
             &[
-                &fixture.id("HEAD")[..12],
                 round,
-                &session,
+                &fixture.id("HEAD")[..12],
                 &format!("The {round} prompt"),
+                &session,
             ],
         );
         let page = site.get(&format!("/view/session/{session}")).page();

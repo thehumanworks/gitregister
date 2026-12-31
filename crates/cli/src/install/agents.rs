@@ -251,7 +251,7 @@ fn is_read_only(mode: u32) -> bool {
 
 /// Why a file is not changed because of where it is: inside a worktree of the repository by its real name, where the change
 /// would be one of the working tree (REQ-STORE-004), or perhaps there.
-fn why_not(host: &mut impl Host, layout: &Layout, path: &str) -> Option<String> {
+pub(crate) fn why_not(host: &mut impl Host, layout: &Layout, path: &str) -> Option<String> {
     let mut paths = RealPaths::default();
     let trees = match worktrees_of(host, layout, &mut paths) {
         Ok(trees) => trees,

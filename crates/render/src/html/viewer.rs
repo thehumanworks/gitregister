@@ -11,8 +11,9 @@ mod shown;
 
 use std::fmt::{self, Write};
 
-use register_adapters::Moment;
+use register_adapters::{Kind, Moment};
 use register_core::ids::Time;
+use register_core::record::{SessionBody, Stats};
 
 use super::page::{Directories, Page};
 use crate::session::STARTED_BY;
@@ -23,8 +24,14 @@ pub use commit::{Author, Commit, Commits, Known, Linked, commit_page, commits_pa
 pub use session::{SessionPage, session_page};
 pub use shown::Content;
 
-/// The style sheet of the pages, which they ask for at `-/assets/viewer.css` below the first page.
-pub const STYLE: &str = include_str!("viewer/viewer.css");
+/// The single stylesheet at `-/assets/viewer.css`, including the Blood fonts and their licence.
+pub const STYLE: &str = concat!(
+    "/*\n",
+    include_str!("viewer/OFL.txt"),
+    "*/\n",
+    include_str!("viewer/blood.css"),
+    include_str!("viewer/viewer.css"),
+);
 
 /// What a page says of the register beside what it is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,7 +51,7 @@ fn start(title: &str, page: &mut Page<'_, impl Write>) -> fmt::Result {
     page.text(title)?;
     page.ours("</title>\n</head>\n<body>\n<nav>")?;
     start_link("", &[], page)?;
-    page.ours("Commits with sessions</a></nav>\n")
+    page.ours("<span></span>gitregister</a><span>Local · Read-only</span></nav>\n")
 }
 
 /// Writes what the page says of the register, and its end.
@@ -132,4 +139,23 @@ fn moment(moment: Moment, page: &mut Page<'_, impl Write>) -> fmt::Result {
 
 fn count(number: usize) -> Words {
     Words::count(u64::try_from(number).unwrap_or(u64::MAX))
+}
+
+/// Time between the first and last entry, including pauses.
+fn elapsed(body: &SessionBody) -> Option<Words> {
+    let seconds = body
+        .ended()
+        .seconds()
+        .saturating_sub(body.started()?.seconds());
+    Some(Words::duration(seconds.saturating_mul(1000)))
+}
+
+/// Counts and their labels in the same order as the log filters.
+fn step_counts(stats: &Stats) -> [(Kind, u64, &'static str); 3] {
+    [
+        (Kind::Prompt, stats.prompts(), " prompt", " prompts"),
+        (Kind::Tool, stats.tools(), " tool call", " tool calls"),
+        (Kind::Response, stats.responses(), " response", " responses"),
+    ]
+    .map(|(kind, n, one, many)| (kind, n, if n == 1 { one } else { many }))
 }

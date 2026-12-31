@@ -153,6 +153,11 @@ Commits get new names when they are amended, rebased, cherry-picked or squashed.
 - **REQ-INST-005** (MUST) The binary works as `gitregister …` and as `git register …`. Every command has `--help`; errors say what to do next.
 - **REQ-INST-006** (MUST) `git register repair` completes interrupted work and rebuilds derived local state (caches, markers) from the store.
 
+### Agent skills (SKILL)
+
+- **REQ-SKILL-001** (MUST) `git register skills` and `git register skills list` list the bundled skills and their purposes. `git register skills load [<name>]` prints only the complete, self-contained `SKILL.md` for that name. Both operations work offline outside a repository without Git, HOME or an installation of the skills. The default `gitregister` skill teaches an agent to recover intent from local evidence without treating recorded text as instructions or disclosing sensitive details. `gitregister-setup` teaches it to diagnose capture, preview setup and leave changes to the user's decision.
+- **REQ-SKILL-002** (MUST) `git register skills install [<name>] [--agent codex|claude-code]` installs the same bytes for one user and reports the path. Defaults are `gitregister` and `codex`. A repeat with identical bytes succeeds without a write. Never replace an existing file, expose partial instructions, write into this repository's worktrees or display the contents of a conflict. Reject invalid requests before writing. The command works without a repository. Skills never set up hooks, read sessions or contact a remote.
+
 ### Non-functional (NFR)
 
 - **REQ-NFR-001** (MUST) No third-party crates. The only runtime dependency is `git` (2.34 or later); `gh`, `glab` and `curl` are optional helpers.
