@@ -1678,6 +1678,35 @@ no completed drain report. All three 30 MiB cases missed their limits.
 | Stop with 30 MiB | 2,138 | 2,731 | 2,000 | 6 | 99 |
 | Import a growing 30 MiB transcript | 2,074 | 2,455 | 2,000 | 10 | 98 |
 
+### Closing a synthetic session between measurements
+
+The [fixture](../../../tests/perf/src/drain.rs) now sends `SessionEnd`
+outside the timed section after each of sessions 21 to 23. The same
+helper already closed the earlier commit sessions. The benchmark
+still requires an empty queue and checks the final link for each
+series of commits and the 100-commit rebase. No time limit changed.
+
+With the same installed binary as above, the corrected driver
+completed all 11 rows on a smaller SHA-1 fixture with 100 commits,
+1,000 links, 200 sessions and two transcripts. The earlier sessions
+all had phase `end` before the marked session stopped. The 4 KiB
+marked commit read the session heads and the final rebase had ten
+links per commit. The sample limits and the load of 4.24 to 5.20
+make this a check of the workload only. The three 30 MiB cases
+still missed their bounds in that run.
+
+```sh
+cargo fmt -p perf -- --check
+cargo clippy -p perf --all-targets -- -D warnings
+cargo test -p perf
+cargo build --release -p perf
+target/release/perf fixture "$small" --format sha1 --part 100 --program "$program"
+target/release/perf drain "$small" --format sha1 --program "$program" \
+  --runs 1 --warm-ups 1 --seconds 1
+```
+
+Formatting, Clippy and all 12 performance driver tests passed.
+
 ## Kernel proofs (REQ-VER-003)
 
 The full `scripts/qa/kani.sh` run exited 1. Kani 0.69.0 and CBMC

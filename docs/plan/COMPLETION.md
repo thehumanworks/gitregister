@@ -246,7 +246,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   SHA-1 fixture. One-link sync took 6.50 s at the median.
 - [ ] [Large capture and drain timings](reports/verification-integration.md#an-open-session-in-the-drain-fixture).
   The first full-size attempt missed three bounds before an open
-  synthetic session held up a later marked commit.
+  synthetic session held up a later marked commit. With [the session
+  teardown](reports/verification-integration.md#closing-a-synthetic-session-between-measurements)
+  corrected, all 11 measurements completed on the reduced fixture.
 - [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97` and `949a734`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
