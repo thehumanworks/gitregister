@@ -333,6 +333,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   All 23 have a result without errors. Thirteen came from the Nix
   check, nine from separate diagnostics with longer limits and one
   from the [push model](reports/MODEL-push-witness.md).
+- [x] [All 49 fast configurations](reports/verification-integration.md#all-49-fast-configurations-at-the-original-limit).
+  At `67bdfbe` the standalone model step passed in 20 min 11 s with
+  the original 180 s limit. Thirty ran afresh and 19 came from the cache.
+  Together they accounted for 6,844,751 states across separate searches.
 - [x] [Eight changed full configurations](reports/verification-integration.md#changed-full-configurations).
   Both lockless on-demand checks passed. The three scan and three drain
   checks reached the one-hour limit on this run. All six passed on
@@ -345,6 +349,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   configurations. Fifteen passed, and 33 timed out. In the
   [49-configuration fast run](reports/verification-integration.md#repeat-with-all-49-fast-configurations)
   at `873a09b`, 19 passed including six cached results and 30 timed out.
+  The standalone repeat above passed after the host restarted.
   Strict Nix sandboxing could not start on this host.
   [Linux checks](reports/M7-4-linux.md)
   distinguish evaluation from a build in the sandbox.
