@@ -1211,6 +1211,36 @@ cargo test --locked --offline --no-fail-fast -p e2e \
 cargo test --locked --offline -p e2e --test messages -- --nocapture
 ```
 
+### Uninterrupted run against the installed release
+
+All **712 integration tests** in the 37 targets of `e2e` and the
+documentation test passed in one Cargo invocation. There were no
+ignored or filtered tests. This includes the second worktree, all
+four large-message tests, scan and the viewer. The earlier failed
+runs remain recorded above and below.
+
+The [installed draft](#installed-draft-with-all-product-corrections)
+at `1a5212010f1593dce9e7558b1bb483910f1322a3` ran on Linux x86-64.
+The pinned shell supplied Git 2.56.1 and 2.34.8. Cargo compiled the
+test harnesses at normal test optimisation in 3 min 03 s. The
+single-threaded run took 53 min 28 s and exited zero. The executable
+was byte-identical to the installed `gitregister` both before and
+after the run. Its SHA-256 began `e2c1aafe`. The checkout stayed clean.
+
+After the installation above, run these commands in the same shell.
+The harness finds the command in the parent of its `deps` directory.
+
+```sh
+export CARGO_TARGET_DIR="$(mktemp -d)" CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1
+export GITREGISTER_TESTS=whole RUST_TEST_THREADS=1
+unset CARGO_PROFILE_TEST_OPT_LEVEL CARGO_PROFILE_DEV_OPT_LEVEL
+cargo test --locked --offline -p e2e --no-run
+cp "$prefix/bin/gitregister" "$CARGO_TARGET_DIR/debug/gitregister"
+cmp "$prefix/bin/gitregister" "$CARGO_TARGET_DIR/debug/gitregister"
+cargo test --locked --offline --no-fail-fast -p e2e
+cmp "$prefix/bin/gitregister" "$CARGO_TARGET_DIR/debug/gitregister"
+```
+
 ### Waiting for a worktree on the corrected draft
 
 The rerun on [the corrected draft](#repeat-on-the-corrected-draft)
