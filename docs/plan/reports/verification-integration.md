@@ -209,6 +209,43 @@ blob stayed off the remote, the peer fetched the 14,998 redacted bytes
 of the other session, and purge stopped the next fetch. The three
 integrity checks passed in each run.
 
+### Installed draft with all product corrections
+
+The host restarted during a build of the earlier draft. A new offline
+installation from the GitHub commit
+`1a5212010f1593dce9e7558b1bb483910f1322a3` used an empty Cargo
+home and an empty target directory outside the checkout. It took
+19 min 30 s. The release includes the reader correction. Both Git
+versions found both commands and displayed the installed manual pages.
+
+```sh
+prefix=$(mktemp -d)
+export GITREGISTER_REV="$(git rev-parse HEAD)" GIT_ALLOW_PROTOCOL=file
+export CARGO_BUILD_JOBS=1 CARGO_HOME="$prefix/cargo" CARGO_TARGET_DIR="$prefix/target"
+mkdir "$CARGO_HOME"
+cargo install --path crates/cli --locked --offline --root "$prefix"
+"$prefix/bin/gitregister-man" "$prefix/share/man/man1"
+for git in "$(command -v git)" "$GITREGISTER_OLD_GIT"; do
+  (
+    export PATH="$(dirname "$git"):$PATH"
+    bash scripts/qa/check-install.sh "$prefix" "gitregister 0.1.0 ($GITREGISTER_REV)"
+    scripts/demo "$prefix/bin"
+  )
+done
+```
+
+| Installed executable | SHA-256 |
+|---|---|
+| `gitregister` | `e2c1aafed38413c0e6fea429e24708800787210493a837ae8bbbd904cbd40e4c` |
+| `git-register` | `6e7f7bbeb90f297d2683e219b170d5b2c32f2af425ea3b3e737319b4dde569b9` |
+
+The [two-clone trial](#two-clones-on-linux) passed on Git 2.56.1 in
+40.47 s and Git 2.34.8 in 38.94 s. Each run also generated a local
+page with `--page`. The peer was refused the first transcript. It
+retrieved 14,998 matching redacted bytes from the separately authorised
+session. The loopback forge proposed one comment. The purge stopped
+a subsequent fetch and all three stores passed `fsck`.
+
 ## Drain and library tests
 
 At `6c7da97` all 177 library tests in the following selection passed
@@ -539,6 +576,27 @@ the [first review selection](../reviews/integration-2026-12-29.md#combined-cargo
 These overlap with earlier runs. On the same build, `cargo test
 --locked --offline -p gitregister --lib --bins` passed all 122 library
 tests in 1,433.37 s. The three binary test targets had no cases.
+
+### CLI test selection since the handoff
+
+The CLI target registered 1,758 tests at both `bd99338` and `85235f4`.
+The selection matches the last component of each registered name
+against added zero-argument function names in
+`git diff -U0 c90b674 85235f4 -- crates/cli/tests/cli`.
+It includes 301 distinct cases. This method can include a renamed
+test and misses edits confined to a test body. All 301 and 21 other
+cases passed across the selections, using one test thread and
+`GITREGISTER_TESTS=whole`. This is a subset of the workspace suite.
+
+At `bd99338` the first selections covered 159 distinct cases. A
+further 161-case selection logged 94 passes and the
+[paused drain failure](../reviews/integration-2026-12-30.md#a-paused-drain-with-an-unwritable-state-file)
+before the host restarted. Both command digests and the test executable
+matched their recorded values at restart. The two CLI builds differ
+only in the pause test. At `85235f4`, Cargo passed all 13 related
+cases and then all 66 unfinished cases in 1,390.66 s. The final
+selection covered purge, repair, scrub, status, sync, transcript and
+verification. It included the previously interrupted case.
 
 ### A capture note during an interrupted scan
 
@@ -1552,7 +1610,10 @@ and total. It cannot establish the cause of all 72 failures.
 Two individual repeats at `8258a46` reported `CBMC timed out`. The
 default ten-minute limit on each harness was unchanged. Including
 preparation, the two commands took 13 min 16 s and 13 min 58 s. Neither
-run produced a counterexample or a proof.
+run produced a counterexample or a proof. Both passed after the
+host restarted. At `a176744` the individual commands below took
+109.08 s and 82.29 s respectively, including preparation, under
+the original ten-minute limit. A complete green run is still due.
 
 ```sh
 scripts/qa/kani.sh
