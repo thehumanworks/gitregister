@@ -99,6 +99,33 @@ GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
   queue:: overlooked:: round::a_start_keeps_its_scope_change_through_a_pause
 ```
 
+### A paused drain with an unwritable state file
+
+A wider CLI run at `bd99338` failed
+[`unwritten_paused`](../../../crates/cli/tests/cli/drain/scenarios.rs).
+It failed again alone under Cargo in 5.43 s. The drain kept the
+Stop at second 95 and the other worktree's commit at second 60.
+The test assumed that commit could retire. It was within the 30-day
+window and only the unread transcript could rule out a direct edit.
+
+At `85235f4` the independent trigger is one second outside the window.
+A second markerless commit inside it touches a path in the transcript.
+It must stay in the queue without a try or a link. Recovery must give
+it exactly `assisted` with `files:1`. If capture stays paused, the drain
+must neither read nor store the transcript. Both original paths still
+check the failed state write and the arrival of the first worktree's
+commit between rounds.
+
+A focused Rust harness against the same `bd99338` libraries reproduced
+the previous failure and passed the revised case in 3.62 s. Only the
+test changed. To repeat the case as an unprivileged user, run
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --locked --offline -p gitregister --test cli -- --exact \
+  drain::scenarios::unwritten_paused
+```
+
 ## Unavailable stored evidence
 
 On the Linux binary at `949a734`, a synthetic Claude session attempted
