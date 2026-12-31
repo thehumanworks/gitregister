@@ -136,7 +136,10 @@ fn silent() {
 
     // Whether what it learned of the transcript is on the disk, when `tried` calls the commit decided.
     let mut seen = Vec::new();
-    let ends = machine.changes.iter().map(|at| (Some(*at), None));
+    // This small store needs no packing (D102). Cut at the final unlock too, which is not a write.
+    assert!(machine.changes.last().is_some_and(|&at| at < machine.calls));
+    let cuts = machine.changes.into_iter().chain([machine.calls]);
+    let ends = cuts.map(|at| (Some(at), None));
     let unwritten = ["/state/captured/", "/state/facts/"].map(|part| (None, Some(part)));
     for (at_call, part) in ends.chain(unwritten) {
         copy(&start, &register);
@@ -145,8 +148,14 @@ fn silent() {
         machine.fault = at_call.map(|at| (at, Fault::EndsAfter));
         machine.unwritten = part;
         fixture.drain_with(&mut machine);
+        if let Some(call) = at_call {
+            assert!(machine.calls >= call, "did not reach call {call}");
+        }
         drop(machine);
         assert_eq!(fixture.queued(), [name(1)]);
+        if let Some(path) = part {
+            assert!(fixture.names(path.trim_matches('/')).is_empty(), "{path}");
+        }
         if fixture.tried().contains(&name(1)) {
             seen.push(fixture.states().len() - 1);
         }

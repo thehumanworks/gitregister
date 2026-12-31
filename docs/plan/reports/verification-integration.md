@@ -621,6 +621,33 @@ cargo test --locked --offline -p gitregister --test cli -- \
   --exact doctor::the_lock_is_free_or_held_or_not_supported
 ```
 
+### The last cut in a silent capture
+
+The [silent-session scenario](../../../crates/cli/tests/cli/drain/scenarios.rs)
+at `65a5c81` finished all its recovery checks but saw only five of
+six expected states. `be38001` had replaced an unconditional
+`git gc --auto` with a read-only weight check on this small store.
+The test counted writes. The last one used to be the collection
+command, even though the test called it the unlock.
+
+A trace showed writes at host calls 82 to 88. The last three
+recorded the attempt, the capture and the facts. The unlock was
+at call 94. The revised case cuts after every write and also at the
+last call. It checks that every cut was reached and each requested
+cache write really was missing. The six expected states, one read
+of the grown transcript, stored bytes, queue, log and unique link
+are unchanged.
+
+A focused build against the gate libraries passed with Git 2.56.1
+and 2.34.8. Moving the final cut one call later failed because call
+95 was never reached. Omitting the cut reproduced the original
+failure. To run the case under Cargo use
+
+```sh
+cargo test --locked --offline -p gitregister --test cli -- \
+  --exact drain::scenarios::silent
+```
+
 ### A capture note during an interrupted scan
 
 At `92e03ee`, 90 of 94 scan tests passed together in 11,747.20 s.
