@@ -44,7 +44,10 @@ the first 206 original commits through `3a860c3` were pushed to the separate
 branch `codex/gitregister-original-history-1229`. In an independent bare repository
 the fetched commit list matched exactly, `git fsck --full` passed and
 `3a860c3` had the same tree as draft head `705ed59`. The pull request
-targets GitHub `main`. No GitLab branch was pushed.
+targets GitHub `main`. No GitLab branch was pushed. A fresh fetch
+of both branches through `018b9c8` verified all 228 original commits,
+passed `git fsck --full` and matched the draft at `3ca8ec0` (tree
+`2ac4442a7436b3a68288e817636dc19779b62478`).
 
 ## Verification and release boundaries
 
@@ -62,7 +65,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   format checks and `nixfmt --check flake.nix` passed on `5205e35`,
   `d7aa756`, `873a09b`, `9c14e9c`, `f54a4b2` and `85235f4`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
-  passed on `6ee3c98`, `8ae5e4f` and `3d04787`.
+  passed on `6ee3c98`, `8ae5e4f`, `3d04787` and draft `3ca8ec0`.
 - [x] `cargo check --workspace --all-targets --locked --offline --keep-going`
   passed in a separate checkout at `9c14e9c`. Cargo 1.99.0 checked all
   targets without optimisation in 89 min 14 s. The repeat at
@@ -90,7 +93,12 @@ targets GitHub `main`. No GitLab branch was pushed.
   seven exceptions matched. Of 14 targeted [advertisement changes](reports/M4-5c-push-outcome.md#checking-the-whole-advertisement),
   two survived. A new regression caught both in isolation. It passed
   with all 50 earlier transport cases at `f54a4b2`. The replay caught
-  all 14 mutations. The full run is still due.
+  all 14 mutations.
+- [x] [Mutation checks for large captures](reports/verification-integration.md#mutations-of-the-new-readers).
+  At `a4c53bf` the tests caught 16 of 23 changes. Five would not
+  compile. The other two were equivalent for every byte. Draft
+  `3ca8ec0` lists 7,339 mutations and all nine exceptions match.
+  The full run is still due.
 - [x] [D109](reports/MODEL-real-source.md) checked 378 and 4,286 distinct
   states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
   lists 14 focused core checks and two CLI checks. They use a focused
