@@ -81,7 +81,7 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         let format = format_of(session);
         let facts = self.facts(session);
         if let Some(facts) = facts.filter(|facts| facts.snapshot() == snapshot) {
-            if self.names_excluded(&facts) {
+            if self.names_excluded(format, &facts) {
                 return Ok(true);
             }
             // Only generic entries name all attempts in their link facts. The other readers also
@@ -115,9 +115,10 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
         ))
     }
 
-    fn names_excluded(&mut self, facts: &SessionFacts) -> bool {
+    fn names_excluded(&mut self, format: Format, facts: &SessionFacts) -> bool {
         read::are_excluded(
             self.machine,
+            format,
             facts.edited().map(|path| (path.to_string(), None)),
             &[],
             &self.around.config.exclude,

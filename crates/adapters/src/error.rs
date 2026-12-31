@@ -16,6 +16,8 @@ pub enum AdapterError {
     NoConversation,
     /// The first object of the file does not state a Codex thread.
     NoThread,
+    /// The first line does not identify a Pi session.
+    NoPiSession,
     /// The first object of the file is no step of a conversation in Antigravity.
     NoStep,
     /// The format does not state its session, and nothing else says which one it is.
@@ -48,7 +50,7 @@ impl fmt::Display for AdapterError {
         match self {
             AdapterError::UnsupportedFormat => write!(
                 f,
-                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl, claude-code-jsonl, codex-jsonl, antigravity-jsonl"
+                "this version of gitregister cannot read that transcript format; it reads: generic-jsonl, claude-code-jsonl, codex-jsonl, antigravity-jsonl, pi-jsonl"
             ),
             AdapterError::NoConversation => write!(
                 f,
@@ -57,6 +59,10 @@ impl fmt::Display for AdapterError {
             AdapterError::NoThread => write!(
                 f,
                 "this is not a rollout file of Codex: its first line does not state the thread (`session_meta` with an `id`)"
+            ),
+            AdapterError::NoPiSession => write!(
+                f,
+                "this is not a Pi session file. Its first line must have type `session` and strings `id`, `timestamp` and `cwd`"
             ),
             AdapterError::NoStep => write!(
                 f,
@@ -96,6 +102,10 @@ impl fmt::Display for AdapterError {
             AdapterError::BadValue(key @ ("id" | "parent_thread_id")) => write!(
                 f,
                 "`{key}` in the first line of this rollout file of Codex cannot be the ID of a session, which has 1 to 128 letters, digits, `.`, `_` and `-` and is not that of its parent"
+            ),
+            AdapterError::BadValue("Pi session id") => write!(
+                f,
+                "the `id` in the Pi session header must have 1 to 128 letters, digits, `.`, `_` and `-`"
             ),
             AdapterError::BadValue(key) => write!(
                 f,

@@ -1,8 +1,8 @@
 //! The hooks in the files of the agents. They are files of the user and serve every repository.
 
 use register_adapters::{Format, own_directory};
-use register_core::install::agent::{Agent, Reason, add, programs, remove};
-use register_core::install::{Change, Program};
+use register_core::install::agent::{Agent, Reason, add, pi_extension, programs, remove};
+use register_core::install::{Change, Program, Removal};
 use register_core::json::Json;
 use register_host::{Host, HostError, Layout};
 use register_render::terminal::Safe;
@@ -45,10 +45,7 @@ pub struct Place {
 
 /// Looks at the file of an agent. The error says why it is not known where that is.
 pub fn place(host: &mut impl Host, agent: Agent) -> Result<Place, String> {
-    let (path, is_found, is_absent) = match agent {
-        Agent::Antigravity => of_antigravity(host)?,
-        Agent::ClaudeCode | Agent::Codex => of_one_directory(host, agent)?,
-    };
+    let (path, is_found, is_absent) = find(host, agent)?;
     Ok(Place {
         agent,
         is_found,
@@ -74,14 +71,20 @@ fn of_antigravity(host: &mut impl Host) -> Result<Found, String> {
     Ok((format!("{home}/config/hooks.json"), is_found, is_absent))
 }
 
-fn of_one_directory(host: &mut impl Host, agent: Agent) -> Result<Found, String> {
+fn find(host: &mut impl Host, agent: Agent) -> Result<Found, String> {
     let (format, name, variable) = match agent {
         Agent::ClaudeCode => (
             Format::ClaudeCodeJsonl,
             "settings.json",
             "CLAUDE_CONFIG_DIR",
         ),
-        _ => (Format::CodexJsonl, "hooks.json", "CODEX_HOME"),
+        Agent::Pi => (
+            Format::PiJsonl,
+            "extensions/gitregister.js",
+            "PI_CODING_AGENT_DIR",
+        ),
+        Agent::Codex => (Format::CodexJsonl, "hooks.json", "CODEX_HOME"),
+        Agent::Antigravity => return of_antigravity(host),
     };
     let directory = own_directory(format, |name| host.env(name)).ok_or_else(|| {
         format!("where its files are cannot be told; set {variable} to an absolute path, or unset it and set HOME to one")
@@ -111,9 +114,11 @@ impl Place {
             return false;
         };
         match remove(bytes, self.agent) {
-            Ok(change) => change != Change::Unchanged,
+            Ok(change) => change != Removal::Unchanged,
+            // An edited extension may still mention us but cannot be counted as installed.
+            Err(Reason::SomebodysExtension) => false,
             // It cannot be read as what it should be. Then a name that only our commands have tells.
-            Err(_) => bytes.windows(MARK.len()).any(|part| part == MARK),
+            Err(_) => has_marker(bytes),
         }
     }
 
@@ -159,7 +164,10 @@ impl Place {
 
     /// Takes the handlers out of the file. None when there are none.
     pub fn uninstall(&self, host: &mut impl Host, manner: &Manner<'_>) -> Option<Step> {
-        if !self.has_ours() {
+        let bytes = self.file.bytes()?;
+        let removal = remove(bytes, self.agent);
+        // A marker alone is reason to warn about a damaged hook, never to delete it.
+        if removal == Ok(Removal::Unchanged) || (removal.is_err() && !has_marker(bytes)) {
             return None;
         }
         let why = match &self.file {
@@ -167,9 +175,13 @@ impl Place {
             _ if self.why_not.is_some() => self.why_not.clone().unwrap_or_default(),
             File::Other { why, .. } => why.clone(),
             File::Regular { mode, .. } if is_read_only(*mode) => "it is read-only".to_string(),
-            File::Regular { bytes, mode } => match remove(bytes, self.agent) {
-                Ok(Change::Unchanged) => return None,
-                Ok(Change::Write(new)) => {
+            File::Regular { bytes, mode } => match removal {
+                Ok(Removal::Unchanged) => return None,
+                Ok(Removal::Delete) => {
+                    let done = manner.delete(host, &self.path, (bytes, *mode), Done::Deleted);
+                    return Some(self.step(done));
+                }
+                Ok(Removal::Write(new)) => {
                     let edit = Edit {
                         old: Some(bytes),
                         new: &new,
@@ -181,7 +193,11 @@ impl Place {
                 Err(reason) => reason.to_string(),
             },
         };
-        let why = format!("{why}; delete the handlers that call gitregister from it by hand");
+        let why = if self.agent == Agent::Pi {
+            format!("{why}; review the extension and remove the calls to gitregister by hand")
+        } else {
+            format!("{why}; delete the handlers that call gitregister from it by hand")
+        };
         Some(self.step(Done::NotPossible(why)))
     }
 
@@ -189,8 +205,14 @@ impl Place {
         Step::new(self.agent.name(), &self.path, done)
     }
 
-    /// What goes into the file: the group for the list of each event, or all of the hook that has a name.
+    /// What goes into the file: a group, a named hook or the whole extension.
     fn by_hand(&self, program: &Program) -> ByHand {
+        if self.agent == Agent::Pi {
+            return ByHand {
+                how: "to install by hand, save this as a new Pi extension in your extensions directory".to_string(),
+                text: pi_extension(program),
+            };
+        }
         let command = self.agent.command(program);
         let (kind, command) = (("type", text("command")), ("command", text(&command)));
         if let Some(seconds) = self.agent.timeout() {
@@ -216,6 +238,10 @@ impl Place {
             text: Safe::json(&group).as_str().to_string(),
         }
     }
+}
+
+fn has_marker(bytes: &[u8]) -> bool {
+    bytes.windows(MARK.len()).any(|part| part == MARK)
 }
 
 /// Whether the owner took the permission to write away.

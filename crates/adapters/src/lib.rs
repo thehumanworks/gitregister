@@ -25,12 +25,14 @@ mod codex;
 mod entry;
 mod error;
 mod facts;
+mod file_url;
 mod format;
 mod generic;
 mod home;
 mod known;
 mod line;
 mod moment;
+mod pi;
 mod places;
 mod sub_sessions;
 mod typed;
@@ -48,9 +50,10 @@ pub use format::{
     Entries, Format, Header, Limits, detect, entries, entries_known, is_compressed, session_known,
     tried_files,
 };
-pub use home::{own_directories, own_directory, transcript_folders};
+pub use home::{own_directories, own_directory, pi_path, pi_session_directory, transcript_folders};
 pub use known::Known;
 pub use moment::Moment;
+pub use pi::{pi_fork, pi_resolve};
 pub use places::places;
 pub use sub_sessions::{sub_session, sub_sessions};
 pub use view::{Links, active_millis, write_filtered_view, write_summary, write_view};

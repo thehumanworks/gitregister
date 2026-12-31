@@ -14,6 +14,10 @@ Review the installed hooks in Codex with `/hooks`. **Codex runs them only after 
 
 The user hook file is `~/.gemini/config/hooks.json`. Import a transcript from its original conversation directory when handling it manually. The conversation ID comes from the enclosing folder above `.system_generated/logs/`. Moving the log alone loses that information.
 
+## Pi
+
+Run `git register init --agent pi` and use `/reload` in any open Pi session. The extension lives in `~/.pi/agent/extensions/gitregister.js` by default. For a missed session, use `git register import <file>`. The scan command searches Claude Code and Codex only. See [Recording Pi sessions](../pi.md) for custom directories and commit attribution.
+
 ## Cursor and Grok Build
 
 Use a transcript you are entitled to read. Keep the original private. Convert the available prompt and response text into JSON Lines, one JSON object per line, starting with a header. Use real session identifiers and Unix timestamps in seconds for your own entries. Omit information you cannot establish. In particular, an editor transcript need not contain tool results or reliable times. Do not infer them. Loading another agent’s hooks does not establish that the session came from that agent.

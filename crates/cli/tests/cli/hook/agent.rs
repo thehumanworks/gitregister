@@ -150,6 +150,39 @@ fn a_session_elsewhere_is_nobodys_business() {
     assert_eq!(fs::read_dir(nowhere).unwrap().count(), 0);
 }
 
+// REQ-CAPTURE-004, REQ-CAPTURE-009: Pi identifies the session even when the hook runs outside the project.
+#[test]
+fn pi_events_only_name_a_persistent_session() {
+    let wired = Wired::new("sha1");
+    let hook = TempDir::new();
+    let cwd = wired.code();
+    let path = "/home/me/.pi/agent/sessions/--code--/2026-01-02T01-02-03-000Z_id.jsonl";
+    for (event, phase) in [
+        ("SessionStart", "start"),
+        ("Stop", "stop"),
+        ("SessionEnd", "end"),
+    ] {
+        let input = format!(
+            r#"{{"hook_event_name":"{event}","session_id":"id","transcript_path":"{path}","cwd":"{cwd}"}}"#
+        );
+        let report = |data: &str| {
+            call(
+                hook.path().to_str().unwrap(),
+                &["agent", "pi"],
+                &[],
+                data.as_bytes(),
+            );
+            timeless(&wired.take())
+        };
+        let expected = format!(
+            r#"{{"cwd":"{cwd}","native":"id","phase":"{phase}","provider":"pi","t":"session","transcript":"{path}","v":1}}"#
+        );
+        assert_eq!(report(&input), [expected]);
+        assert!(report(&input.replace(&format!(r#""{path}""#), "null")).is_empty());
+    }
+    assert!(wired.log().is_empty());
+}
+
 // REQ-CAPTURE-009. SubagentStop remains a Stop for the main session. It can also end a known child.
 #[test]
 fn a_known_child_ends_without_losing_the_parent_event() {

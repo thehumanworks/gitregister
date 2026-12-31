@@ -1,11 +1,11 @@
 //! Adding to a generated file and removing again.
 
-use register_core::install::agent::{Agent, Event, Reason, add, is_ours, remove};
-use register_core::install::{Change, Program};
+use register_core::install::agent::{Agent, Event, add, is_ours, remove};
+use register_core::install::{Change, Program, Removal};
 use register_core::json::{Json, Limits, parse};
 
-use crate::program;
 use crate::support::{Rng, check};
+use crate::{program, written as write};
 
 /// Blanks as somebody might leave them: mostly in one style, sometimes any.
 struct Blanks {
@@ -125,13 +125,6 @@ fn settings(rng: &mut Rng, size: usize) -> String {
     out
 }
 
-fn write(change: Result<Change, Reason>) -> Vec<u8> {
-    match change {
-        Ok(Change::Write(new)) => new,
-        other => panic!("{other:?}"),
-    }
-}
-
 fn json(file: &[u8]) -> Json {
     parse(file, Limits::TRANSCRIPT_LINE).unwrap()
 }
@@ -184,7 +177,7 @@ fn adding_changes_no_other_byte_and_removing_gives_the_file_back() {
             && add(Some(&new), agent, &program()) == Ok(Change::Unchanged)
             && write(remove(&new, agent)) == file
             && write(remove(&moved, agent)) == file
-            && remove(file, agent) == Ok(Change::Unchanged)
+            && remove(file, agent) == Ok(Removal::Unchanged)
     });
 }
 

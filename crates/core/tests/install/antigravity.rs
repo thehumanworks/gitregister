@@ -1,20 +1,13 @@
 //! The edits of Antigravity's `hooks.json`, whose top level maps the name of a hook to its events.
 
 use register_core::install::agent::{Agent, Event, Reason, add, is_ours, programs, remove};
-use register_core::install::{Change, Program};
+use register_core::install::{Change, Program, Removal};
 use register_core::json::{Json, Limits, parse, write as compact};
 
-use crate::program;
 use crate::support::{Rng, check};
+use crate::{change, program};
 
 const AGENT: Agent = Agent::Antigravity;
-
-fn change(change: Result<Change, Reason>) -> String {
-    match change {
-        Ok(Change::Write(new)) => String::from_utf8(new).unwrap(),
-        other => panic!("{other:?}"),
-    }
-}
 
 /// The file with our hook, which a second time does not change.
 fn added(file: &str) -> String {
@@ -64,7 +57,7 @@ fn a_new_file_has_only_the_named_hook() {
     assert_eq!(new, fill(NEW, &program()));
     assert_eq!(added("{}\n"), new);
     assert_eq!(removed(&new), "{}\n");
-    assert_eq!(remove(b"{}\n", AGENT), Ok(Change::Unchanged));
+    assert_eq!(remove(b"{}\n", AGENT), Ok(Removal::Unchanged));
 }
 
 // REQ-INST-002, REQ-INST-004: what others have there keeps every byte, whatever stands before and after our hook.
@@ -158,7 +151,11 @@ fn a_hook_of_this_name_that_is_not_ours_is_left_alone() {
             foreign,
             "{file}"
         );
-        assert_eq!(remove(file.as_bytes(), AGENT), foreign, "{file}");
+        assert_eq!(
+            remove(file.as_bytes(), AGENT),
+            Err(Reason::SomebodysHook),
+            "{file}"
+        );
         let found = programs(file.as_bytes(), AGENT);
         assert_eq!(found, Err(Reason::SomebodysHook), "{file}");
     }
@@ -171,7 +168,7 @@ fn a_file_that_is_no_object_is_left_alone() {
     for file in ["[]", "7", "null"] {
         let refused = Err(Reason::NotAnObject);
         assert_eq!(add(Some(file.as_bytes()), AGENT, &program()), refused);
-        assert_eq!(remove(file.as_bytes(), AGENT), refused);
+        assert_eq!(remove(file.as_bytes(), AGENT), Err(Reason::NotAnObject));
     }
     let twice = b"{\"gitregister\": {}, \"gitregister\": {}}";
     assert_eq!(
@@ -206,7 +203,7 @@ fn a_file_tells_the_program_of_its_two_events() {
 #[test]
 fn the_command_ends_with_an_object() {
     assert_eq!(AGENT.name(), "antigravity");
-    assert_eq!(Agent::ALL.map(Agent::timeout), [None, None, Some(5)]);
+    assert_eq!(Agent::ALL.map(Agent::timeout), [None, None, Some(5), None]);
     let command = AGENT.command(&program());
     let like_the_others = Agent::Codex.command(&program());
     let like_the_others = like_the_others.replace("agent codex", "agent antigravity");
@@ -251,6 +248,6 @@ fn adding_changes_no_other_byte_and_removing_gives_the_file_back() {
             && members.last() == Some(&("gitregister".to_string(), ours))
             && removed(&new) == *file
             && removed(&moved) == *file
-            && remove(file.as_bytes(), AGENT) == Ok(Change::Unchanged)
+            && remove(file.as_bytes(), AGENT) == Ok(Removal::Unchanged)
     });
 }

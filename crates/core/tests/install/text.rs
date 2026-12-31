@@ -98,14 +98,14 @@ fn a_command_of_ours_is_known_by_its_whole_text() {
     ];
     let mut programs: Vec<Program> = paths.map(|path| Program::at(path).unwrap()).into();
     programs.push(Program::on_path());
-    let names = ["claude-code", "codex", "antigravity"];
+    let names = ["claude-code", "codex", "antigravity", "pi"];
     assert_eq!(Agent::ALL.map(Agent::name), names);
     for (agent, name) in Agent::ALL.into_iter().zip(names) {
         let command = agent.command(&program());
         // Antigravity expects an object, whatever became of the program.
         let end = match agent {
             Agent::Antigravity => "; echo '{}' 2>/dev/null || :",
-            Agent::ClaudeCode | Agent::Codex => "",
+            Agent::ClaudeCode | Agent::Codex | Agent::Pi => "",
         };
         let run = format!(
             "{FIND}; if command -v \"$gitregister_bin\" >/dev/null 2>&1; then command \"$gitregister_bin\" hook agent {name} >/dev/null 2>&1 || :; fi{end}"
@@ -113,7 +113,8 @@ fn a_command_of_ours_is_known_by_its_whole_text() {
         assert_eq!(command, run);
         for program in &programs {
             let command = agent.command(program);
-            assert!(is_ours(&command), "{command}");
+            // Pi installs a JavaScript extension and never puts a shell command in a settings file.
+            assert_eq!(is_ours(&command), agent != Agent::Pi, "{command}");
             for other in [
                 format!("{command} "),
                 format!(" {command}"),

@@ -7,8 +7,9 @@ mod way;
 
 use super::Program;
 
+pub use super::Removal;
 pub use call::calls;
-pub use file::{Holds, Reason, Removal, add, holds, program, remove};
+pub use file::{Holds, Reason, add, holds, program, remove};
 pub use way::{Asked, Found, Mechanism, Refusal, Way, choose};
 
 /// A hook of Git that `init` installs.

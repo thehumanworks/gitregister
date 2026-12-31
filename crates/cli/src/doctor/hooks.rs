@@ -5,7 +5,7 @@ mod fix;
 mod switch;
 
 use register_core::install::Program;
-use register_core::install::agent::{Agent, Event};
+use register_core::install::agent::{Agent, Event, Reason};
 use register_core::install::git::Hook;
 use register_host::{Host, HostError, Layout};
 
@@ -22,7 +22,7 @@ pub struct Hooks {
     git: Result<State, HostError>,
     /// What switches a hook of the configuration off that is whole there, in the order of `Hook::ALL`.
     switches: [Option<Switch>; 4],
-    agents: [Result<Place, String>; 3],
+    agents: [Result<Place, String>; Agent::ALL.len()],
     /// The directory of Grok Build, once Cursor, if one is there.
     grok_build: Option<String>,
     /// The paths in the hooks where no program is.
@@ -433,6 +433,12 @@ fn of_agent(place: &Result<Place, String>, agent: Agent, init: &str) -> Outcome 
     let path = &place.path;
     let programs = match place.programs() {
         Ok(programs) => programs,
+        Err(reason @ Reason::SomebodysExtension) => {
+            return warn(
+                format!("{path} cannot be used: {reason}"),
+                format!("move this file aside, then run '{init}'"),
+            );
+        }
         Err(reason) => return warn(format!("{path} cannot be used: {reason}"), init),
     };
     let events = Event::ALL.into_iter().zip(&programs);
@@ -442,6 +448,7 @@ fn of_agent(place: &Result<Place, String>, agent: Agent, init: &str) -> Outcome 
     if missing.is_empty() {
         return ok(match agent {
             Agent::ClaudeCode | Agent::Antigravity => format!("hooks in {path}"),
+            Agent::Pi => format!("extension in {path}"),
             Agent::Codex => format!(
                 "hooks in {path}; whether you have reviewed them in codex (/hooks), without which it does not run them, cannot be seen from here"
             ),

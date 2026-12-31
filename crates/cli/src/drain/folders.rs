@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use register_adapters::{Format, own_directories, transcript_folders};
+use register_adapters::{Format, own_directories, pi_session_directory, transcript_folders};
 use register_host::{Host, HostError};
 
 use crate::antigravity;
@@ -90,10 +90,23 @@ impl Folders {
             return false;
         };
         let mut folders = self.of(host, format).iter();
-        folders.any(|folder| {
+        if folders.any(|folder| {
             let rest = real.strip_prefix(folder.real.trim_end_matches('/'));
             rest.is_some_and(&is_asked)
-        })
+        }) {
+            return true;
+        }
+        // Pi also accepts a flat session directory. Only the environment can name one.
+        // A hook cannot expand what we trust, even through a symlink.
+        if format == Format::PiJsonl
+            && let Some(directory) = pi_session_directory(|name| host.env(name))
+            && let Some((parent, _)) = real.rsplit_once('/')
+        {
+            return !parent.is_empty()
+                && on_time(host, &directory).as_deref() == Some(parent)
+                && real.strip_prefix(parent).is_some_and(is_asked);
+        }
+        false
     }
 }
 
@@ -182,6 +195,51 @@ mod tests {
         host.env
             .insert("CLAUDE_CONFIG_DIR".to_string(), "/me/.claude/".to_string());
         assert_eq!(Folders::default().of(&mut host, claude).len(), 1);
+    }
+
+    // REQ-NFR-008, REQ-CAPTURE-004: only Pi's session roots, and none added by a hook or a symlink.
+    #[test]
+    fn pi_uses_the_default_and_explicit_session_roots() {
+        let mut host = FakeHost::new();
+        for (name, value) in [
+            ("HOME", "/me"),
+            ("PI_CODING_AGENT_DIR", "/agent"),
+            ("PI_CODING_AGENT_SESSION_DIR", "/archive/"),
+        ] {
+            host.env.insert(name.into(), value.into());
+        }
+        for file in ["/archive/t_id.jsonl", "/else/t_id.jsonl"] {
+            host.write_file_atomic(file, b"").unwrap();
+        }
+        host.links
+            .insert("/archive/out".into(), "/else/t_id.jsonl".into());
+        let mut folders = Folders::default();
+        let pi = Format::PiJsonl;
+        for (path, ok) in [
+            ("/me/.pi/agent/sessions/--code--/t_id.jsonl", true),
+            ("/agent/sessions/--code--/t_id.jsonl", true),
+            ("/archive/t_id.jsonl", true),
+            ("/archive/out", false),
+            ("/archive/other/private.jsonl", false),
+            ("/agent/extensions/gitregister.js", false),
+            ("/me/.pi/agent/sessions.old/t_id.jsonl", false),
+            ("/else/t_id.jsonl", false),
+        ] {
+            assert_eq!(folders.have(&mut host, pi, path), ok, "{path}");
+        }
+        assert!(!folders.have(&mut host, Format::CodexJsonl, "/archive/t_id.jsonl"));
+        for late in ["/archive/t_id.jsonl", "/archive"] {
+            host.env
+                .insert("PI_CODING_AGENT_SESSION_DIR".into(), "/archive".into());
+            host.late_resolution = Some(late.into());
+            assert!(!folders.have(&mut host, pi, "/archive/t_id.jsonl"));
+        }
+        host.late_resolution = None;
+        for root in ["", "relative", "/", "/archive/.."] {
+            host.env
+                .insert("PI_CODING_AGENT_SESSION_DIR".into(), root.into());
+            assert!(!Folders::default().have(&mut host, pi, "/else/t_id.jsonl"));
+        }
     }
 
     // REQ-NFR-008. Timing out where a link may be gives no permission to read.

@@ -27,7 +27,7 @@ struct Provider {
 /// Every one, with what is known of others that run its hooks (`docs/research/more-agents.md`). Grok Build, once Cursor, is
 /// two programs, and the settings of Claude Code are read by both. What the one in the terminal gives a hook has keys that
 /// Claude Code does not have, and none of those that it has.
-const PROVIDERS: [Provider; 3] = [
+const PROVIDERS: [Provider; 4] = [
     Provider {
         name: "claude-code",
         foreign_keys: &["cursor_version"],
@@ -35,6 +35,11 @@ const PROVIDERS: [Provider; 3] = [
     },
     Provider {
         name: "codex",
+        foreign_keys: &[],
+        foreign_variables: &[],
+    },
+    Provider {
+        name: "pi",
         foreign_keys: &[],
         foreign_variables: &[],
     },

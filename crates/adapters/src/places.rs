@@ -42,7 +42,7 @@ pub fn places(
             let days = of_days(bound, today);
             vec![("/sessions", days), ("/archived_sessions", archived)]
         }
-        Format::GenericJsonl | Format::AntigravityJsonl => return Vec::new(),
+        Format::GenericJsonl | Format::AntigravityJsonl | Format::PiJsonl => return Vec::new(),
     };
     let homes = homes.iter().map(|home| home.trim_end_matches('/'));
     let candidates = homes.flat_map(|home| {

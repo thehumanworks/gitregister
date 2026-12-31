@@ -68,7 +68,7 @@ pub struct Step {
 pub struct ByHand {
     /// Where it goes.
     pub how: String,
-    /// One line, to be copied.
+    /// Text to be copied, including line breaks for a complete extension.
     pub text: String,
 }
 
@@ -120,7 +120,11 @@ impl Step {
         let mut lines = vec![line];
         if let Some(by_hand) = &self.by_hand {
             lines.push(format!("    {}:", by_hand.how));
-            lines.push(format!("    {}", by_hand.text));
+            if by_hand.text.contains('\n') {
+                lines.extend(by_hand.text.lines().map(str::to_string));
+            } else {
+                lines.push(format!("    {}", by_hand.text));
+            }
         }
         if let Some(run_again) = &self.run_again {
             lines.push(format!("    {}; to have it run:", run_again.why));

@@ -77,6 +77,24 @@ fn two_markers_make_two_trailers() {
     assert_eq!(message(wired.code()), given.as_bytes());
 }
 
+// REQ-LINK-005: an ephemeral Pi session has no file and leaves no trailer. Other markers still count.
+#[test]
+fn pi_names_only_a_persistent_session() {
+    let wired = ready("sha1");
+    let args = ["commit", "-q", "--allow-empty", "-m", "one"];
+    let pi = ("PI_SESSION_ID", "project_1");
+    wired.git(&args, &[pi, ("PI_CODING_AGENT", "true")]);
+    assert_eq!(message(wired.code()), b"one\n");
+    let env = [
+        pi,
+        ("PI_SESSION_FILE", "/private/custom.jsonl"),
+        ("CODEX_THREAD_ID", THREAD),
+    ];
+    wired.git(&args, &env);
+    let expected = format!("one\n\nAgent-Session: codex:{THREAD}\nAgent-Session: pi:project_1\n");
+    assert_eq!(message(wired.code()), expected.as_bytes());
+}
+
 // REQ-LINK-005: the bytes that were given stay.
 #[test]
 fn a_message_of_any_bytes_keeps_them() {

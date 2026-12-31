@@ -3,13 +3,16 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read};
 
-use register_core::event::{AbsolutePath, Body, Commit, Pairs, Pushed, RemoteName, Rewrite};
+use register_core::event::{
+    AbsolutePath, Body, Commit, Pairs, Phase, Pushed, RemoteName, Rewrite, Session,
+};
 use register_core::ids::CommitId;
+use register_core::marker;
 use register_core::record;
 use register_core::sync::transport::{MAX_PUSH_BYTES, proposed_updates};
 use register_host::log::Kind;
 
-use super::{Hook, Problem, markers, within, wrong_call};
+use super::{Hook, Problem, event_of, within, wrong_call};
 use crate::machine::Machine;
 use crate::sync::settings::Settings;
 
@@ -23,13 +26,28 @@ const MAX_LINE: u64 = 1024;
 pub fn post_commit(machine: &mut impl Machine) {
     within(machine, "hook-post-commit", None, true, |hook| {
         let commit = hook.place.head.clone();
+        let (markers, file) = marker::read_with_transcript(|name| hook.machine.env(name));
         let commit = Commit {
             at: hook.at()?,
             commit: commit.ok_or(Problem::Is(Kind::Repository))?,
             worktree: worktree(hook)?,
-            markers: markers(hook.machine),
+            markers,
         };
-        hook.record(Body::Commit(commit))?;
+        let mut events = Vec::new();
+        if let Some((session, transcript)) = file {
+            // The drain checks the path and ID just as it does for an agent hook.
+            events.push(event_of(Body::Session(Session {
+                at: commit.at,
+                session,
+                phase: Phase::Start,
+                transcript,
+                cwd: commit.worktree.clone(),
+                also: Vec::new(),
+                is_outside: false,
+            }))?);
+        }
+        events.push(event_of(Body::Commit(commit))?);
+        hook.queue(events)?;
         hook.start_drain()
     });
 }

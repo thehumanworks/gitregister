@@ -13,6 +13,7 @@ pub mod machine;
 mod moved;
 mod news;
 mod passed_by;
+mod pi;
 mod rewritten;
 mod sections;
 mod serial;

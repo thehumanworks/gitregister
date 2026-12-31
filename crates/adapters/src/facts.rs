@@ -48,6 +48,8 @@ pub struct Facts {
     pub directories: Bounded<Arc<str>>,
     /// The tool calls whose result was not looked for (`Entries::unpaired`). What they wrote is not among the edits.
     pub unpaired: u64,
+    /// The agent omitted tool calls or their arguments, so its file edits may be incomplete.
+    pub incomplete_tools: bool,
     /// The text that the title is derived from: that of the first prompt, or a title that the transcript states.
     pub title: Option<String>,
     /// How the session began: the first prompt that a person typed and that has any text, also when the title is another
@@ -59,6 +61,7 @@ impl Facts {
     /// True when a list has less than the transcript says, because of a limit.
     pub fn is_partial(&self) -> bool {
         self.unpaired > 0
+            || self.incomplete_tools
             || self.edits.left_out > 0
             || self.calls.left_out > 0
             || self.directories.left_out > 0
@@ -149,6 +152,7 @@ pub fn facts_known(
     let mut facts = sum.finish();
     facts.other_lines = entries.other_lines();
     facts.unpaired = entries.unpaired();
+    facts.incomplete_tools = entries.incomplete_tools();
     if let Some(began) = entries.began() {
         (facts.title, facts.prompt) = began;
     }
@@ -183,6 +187,7 @@ impl Sum {
                 calls: Bounded::new(),
                 directories: Bounded::new(),
                 unpaired: 0,
+                incomplete_tools: false,
                 title: None,
                 prompt: None,
             },
@@ -313,6 +318,7 @@ impl fmt::Debug for Facts {
             .field("calls", &self.calls.items.len())
             .field("directories", &self.directories.items.len())
             .field("unpaired", &self.unpaired)
+            .field("incomplete_tools", &self.incomplete_tools)
             .field("is_partial", &self.is_partial())
             .field("title", &len(&self.title))
             .field("prompt", &self.prompt)

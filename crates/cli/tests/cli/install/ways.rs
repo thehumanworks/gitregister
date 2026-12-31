@@ -186,6 +186,7 @@ fn a_plan_says_what_would_be_done_and_does_nothing() {
     for (_, has_hooks, args) in WAYS {
         let world = world(has_hooks, "sha1");
         fs::create_dir_all(world.dir.at("home/.gemini/antigravity")).unwrap();
+        fs::create_dir_all(world.dir.at("home/.pi/agent")).unwrap();
         let before = world.files();
         let plan = world.ok(&[args, &["--dry-run"]].concat());
         assert_eq!(world.files(), before);
@@ -207,8 +208,8 @@ fn a_plan_says_what_would_be_done_and_does_nothing() {
                 .collect()
         };
         assert_eq!(places(&plan), places(&deed));
-        // Four hooks of Git and three agents.
-        assert_eq!(places(&deed).len(), 7);
+        // Four hooks of Git and four agents.
+        assert_eq!(places(&deed).len(), 8);
         assert!(!deed.contains("would"), "{deed}");
         // The second time there is nothing to do, and the plan says so.
         let after = world.files();

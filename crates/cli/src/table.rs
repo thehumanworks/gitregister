@@ -422,7 +422,7 @@ pub const AGENT: Opt = Opt {
         kind: Kind::Text,
     }),
     repeats: true,
-    summary: "Only this one, found or not: claude-code, codex, antigravity",
+    summary: "Only this one, found or not: claude-code, codex, antigravity, pi",
 };
 
 pub const NO_AGENTS: Opt = Opt {
@@ -622,7 +622,8 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Creates the register, a private repository inside the Git directory, where sessions and their links to commits are kept, and installs the hooks that fill it. Nothing is sent anywhere. Running it again puts right what is missing.",
             "Git hooks: files of their own where the repository has no hooks; else settings in its configuration, which Git 2.54 and later runs beside your hooks; else lines in your hook scripts. A directory that core.hooksPath names is changed only with --shared-hooks.",
-            "Agent hooks: Claude Code's settings.json and the hooks.json of Codex and of Antigravity in your home, which serve every repository, if the agent's directory is there. Codex runs them after you have reviewed them with /hooks.",
+            "If the agent's directory exists, init adds hooks to Claude Code's settings.json, to hooks.json for Codex and Antigravity, and to Pi's extensions/gitregister.js. These hooks serve every repository. Codex runs them after you review them with /hooks.",
+            "Pi loads the extension from ~/.pi/agent or PI_CODING_AGENT_DIR. Run /reload in an open Pi session. Automatic capture reads sessions under that directory's sessions folder or PI_CODING_AGENT_SESSION_DIR. For other locations, use '{program} import <file>'.",
             "The exit status is 1 when something was not possible; the rest is done.",
         ],
     },
@@ -636,7 +637,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[PROVIDER, FORMAT],
         json: true,
         help: &[
-            "Reads the transcript of a session, replaces the secrets in it, and records it in the register. The file is a session file of Claude Code (format claude-code-jsonl), a rollout file of Codex (format codex-jsonl), a transcript of Antigravity (format antigravity-jsonl), or one in the format generic-jsonl: JSON lines, of which the first names the agent and the session. Which of the four it is shows in the file itself.",
+            "Reads the transcript of a session, replaces the secrets in it, and records it in the register. The file identifies its format. Supported formats are Claude Code (claude-code-jsonl), Codex (codex-jsonl), Antigravity (antigravity-jsonl), Pi (pi-jsonl), and generic-jsonl, where the first line names the agent and session.",
             "Antigravity's file does not name its session. The ID is that of the folder <id> in <id>/.system_generated/logs/, so import the file from where Antigravity wrote it. Of transcript.jsonl and transcript_full.jsonl the full one is taken when both are there.",
             "Import the file again when it has grown, and the new state takes the place of the old one. For a file that did not change nothing is written. When the file was rewritten both states are kept.",
             "A file over register.maxTranscriptBytes is refused and never cut. A session that changed a file which register.exclude names is not recorded: paths from the top of the repository, with '*' and '?', and without the ':' forms of Git.",

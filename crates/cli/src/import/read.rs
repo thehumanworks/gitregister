@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use register_adapters::{
-    AdapterError, Format, Known, Limits, detect, facts_known, session_known, tried_files,
+    AdapterError, Format, Known, Limits, detect, facts_known, pi_fork, pi_path, pi_resolve,
+    session_known, tried_files,
 };
 use register_core::capture::{Exclude, Facts, Given, Unread};
 use register_core::ids::SessionKey;
@@ -76,9 +77,19 @@ pub fn facts(format: &str, given: Given<'_>, transcript: &Redacted) -> Result<Fa
         tools: facts.tools,
         tokens: facts.tokens,
         directories: directories.map(|one| one.to_string()).collect(),
-        has_more_directories: facts.directories.left_out > 0,
-        // What a call wrote whose result was not looked for is not known.
-        has_more_files: facts.edits.left_out > 0 || facts.unpaired > 0,
+        // Pi copies earlier messages into a fork without their original working directory.
+        has_more_directories: facts.directories.left_out > 0
+            || (format == Format::PiJsonl && pi_fork(transcript.as_bytes(), Limits::TRANSCRIPT)),
+        // A Pi path still relative after resolution (such as ~/notes) has no known original home.
+        has_more_files: facts.edits.left_out > 0
+            || facts.unpaired > 0
+            || facts.incomplete_tools
+            || (format == Format::PiJsonl
+                && facts
+                    .edits
+                    .items
+                    .iter()
+                    .any(|edit| !edit.path.starts_with('/'))),
         files: facts
             .edits
             .items
@@ -105,7 +116,7 @@ pub fn is_excluded_known(
         return false;
     }
     match tried_files(format, bytes, Limits::TRANSCRIPT, known) {
-        Ok(files) => are_excluded(host, files, directories, exclude, worktrees, paths),
+        Ok(files) => are_excluded(host, format, files, directories, exclude, worktrees, paths),
         Err(_) => false,
     }
 }
@@ -113,6 +124,7 @@ pub fn is_excluded_known(
 /// The same for the names of files, each with the directory that it is told from when that is known.
 pub fn are_excluded(
     host: &mut impl Host,
+    format: Format,
     files: impl Iterator<Item = (String, Option<Arc<str>>)>,
     directories: &[&str],
     exclude: &Exclude,
@@ -133,6 +145,18 @@ pub fn are_excluded(
     let exclude = exclude.with_real_roots(&roots);
     let mut places = BTreeSet::new();
     for (file, directory) in files {
+        let file = if format == Format::PiJsonl {
+            // If even the present home is unknown, a home-relative edit may be excluded.
+            let Some(file) = pi_path(file, |name| {
+                host.env(name).filter(|home| home.starts_with('/'))
+            }) else {
+                return true;
+            };
+            // Pi removes .. before the file system follows any symbolic link.
+            pi_resolve(file, directory.as_deref())
+        } else {
+            file
+        };
         // An absolute name is the same from everywhere.
         let others = match file.starts_with('/') {
             true => &[][..],
@@ -172,6 +196,54 @@ mod tests {
     use register_host::fake::FakeHost;
 
     use super::*;
+
+    // REQ-PRIV-004: Pi expands ~ before trying a write, even a write that fails.
+    #[test]
+    fn a_pi_home_path_is_not_a_file_in_the_checkout() {
+        let mut host = FakeHost::new();
+        host.env.insert("HOME".into(), "/me".into());
+        for file in ["/work/x", "/me/.ssh/config", "/else/sub/x"] {
+            host.write_file_atomic(file, b"").unwrap();
+        }
+        host.links.insert("/work/link".into(), "/else/sub".into());
+        host.links.insert("/work/alias".into(), "/me/.ssh".into());
+        let exclude = Exclude::new(&["/me/.ssh".into()]).unwrap();
+        let session = SessionKey::new("pi:s").unwrap();
+        let given = Given {
+            session: &session,
+            path: None,
+            directory: None,
+        };
+        let custom = Custom::new(&[], &[]).unwrap();
+        let options = Options {
+            custom: &custom,
+            max_bytes: 4096,
+            line: Limits::TRANSCRIPT.line,
+        };
+        let input = r#"{"type":"session","id":"s","version":3,"timestamp":"2026-01-01T00:00:00Z","cwd":"/work"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"w","name":"write","arguments":{"path":"~/.ssh/config"}}]}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"w","isError":false}}"#;
+        for (file, excluded, uncertain) in [
+            (input.to_string(), true, true),
+            (input.replace("false", "true"), true, false),
+            (input.replace("~/.ssh", ".ssh"), false, false),
+            (input.replace("~/.ssh", "link/../alias"), true, false),
+        ] {
+            let bytes = file.as_bytes();
+            let found = is_excluded_known(
+                &mut host,
+                (bytes, Format::PiJsonl, Known::default()),
+                &[],
+                &exclude,
+                &["/work".into()],
+                &mut RealPaths::default(),
+            );
+            assert_eq!(found, excluded);
+            let clean = redact_transcript(bytes, &options).unwrap();
+            let facts = facts("pi-jsonl", given, &clean.transcript).unwrap();
+            assert_eq!(facts.has_more_files, uncertain);
+        }
+    }
 
     // REQ-CAPTURE-004: what is given with a transcript reaches the reader of a format that does not state it.
     #[test]
@@ -355,6 +427,7 @@ mod tests {
             let files = [("/w/hung/f".to_string(), None)];
             let answer = are_excluded(
                 &mut host,
+                Format::GenericJsonl,
                 files.into_iter(),
                 &["/w"],
                 &exclude,

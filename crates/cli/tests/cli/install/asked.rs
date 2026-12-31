@@ -27,7 +27,7 @@ fn a_wrong_choice_stops_everything() {
         ),
         (
             &["--agent", "gemini"],
-            "'gemini' is no agent that hooks are installed for: claude-code, codex, antigravity.",
+            "'gemini' is no agent that hooks are installed for: claude-code, codex, antigravity, pi.",
         ),
         (
             &["--agent", "codex", "--no-agents"],

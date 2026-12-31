@@ -189,8 +189,8 @@ fn init_says_when_the_shared_lines_do_not_work() {
             let failed = lines(&ran.out, "not possible");
             assert_eq!(failed.len(), broken, "{}", ran.out);
             let left = lines(&ran.out, "left").into_iter();
-            // There is no Antigravity in this home, which a run that asks for agents says too.
-            let left = left.filter(|line| !line.contains("/.gemini/"));
+            // Neither Antigravity nor Pi is in this home, which a run that asks for agents says too.
+            let left = left.filter(|line| !line.contains("/.gemini/") && !line.contains("/.pi/"));
             assert_eq!(left.count(), 4 - broken);
             for line in failed {
                 assert!(line.contains(&format!("'{again}'")), "{line}");

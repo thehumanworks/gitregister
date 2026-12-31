@@ -246,7 +246,7 @@ fn by_its_name(format: Format, path: &str) -> Option<SessionKey> {
             let id = name.get(name.len().checked_sub(36)?..)?;
             SessionKey::new(&format!("codex:{id}"))
         }
-        Format::GenericJsonl | Format::AntigravityJsonl => None,
+        Format::GenericJsonl | Format::AntigravityJsonl | Format::PiJsonl => None,
     }
 }
 

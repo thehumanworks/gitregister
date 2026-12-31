@@ -5,7 +5,7 @@
 use std::fmt;
 
 use super::{Hook, Program};
-use crate::install::Change;
+use crate::install::{Change, Removal};
 
 const BEGIN: &str = "# >>> gitregister >>>";
 const END: &str = "# <<< gitregister <<<";
@@ -52,17 +52,6 @@ impl fmt::Display for Reason {
 }
 
 impl std::error::Error for Reason {}
-
-/// What becomes of a hook file that the lines are removed from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Removal {
-    /// The file has no lines of `init`.
-    Unchanged,
-    /// The file gets these bytes.
-    Write(Vec<u8>),
-    /// The file has nothing but what `init` wrote.
-    Delete,
-}
 
 /// What is at the place of a hook file, as far as it matters to the choice of a way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

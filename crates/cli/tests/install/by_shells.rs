@@ -439,7 +439,7 @@ fn the_command_of_an_agent_hands_on_what_the_agent_says() {
                 command.args(["-c", &agent.command(&case.program)]);
                 let says = match agent {
                     Agent::Antigravity => "{}\n",
-                    Agent::ClaudeCode | Agent::Codex => "",
+                    Agent::ClaudeCode | Agent::Codex | Agent::Pi => "",
                 };
                 world.run_and_say(&mut command, input.as_bytes(), 0, says, &what);
                 let ours = case.is_found.then(|| Given {
