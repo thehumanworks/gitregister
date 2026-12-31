@@ -25,6 +25,7 @@ pub enum Action {
     Sessions,
     Transcript,
     Serve,
+    Mcp,
     Redact,
     Pause,
     Resume,
@@ -393,6 +394,28 @@ pub const PORT: Opt = Opt {
     }),
     repeats: false,
     summary: "The port to listen on: 7788 without it, and 0 for a free one",
+};
+
+/// Select the HTTP transport instead of stdio.
+pub const HTTP: Opt = Opt {
+    name: "--http",
+    value: None,
+    repeats: false,
+    summary: "Listen on 127.0.0.1 for Streamable HTTP",
+};
+
+/// MCP chooses a free port by default.
+pub const MCP_PORT: Opt = Opt {
+    summary: "Port for --http, 0 to 65535 (default 0 for a free port)",
+    ..PORT
+};
+
+/// Grant transcript access for this run.
+pub const TRANSCRIPTS: Opt = Opt {
+    name: "--transcripts",
+    value: None,
+    repeats: false,
+    summary: "Also offer read_transcript for local excerpts",
 };
 
 /// How `init` installs the Git hooks.
@@ -881,6 +904,23 @@ pub const COMMANDS: &[Command] = &[
             "Open the address as it is printed, with 127.0.0.1 and not localhost: that name can also lead to a server of another user. To read from another machine, forward the port to 127.0.0.1 too: 'ssh -L 7788:127.0.0.1:7788 <host>'.",
             "It only reads, and takes no lock. What the hooks have queued is recorded by the other commands, such as '{program} log'; a page says how much waits.",
             "Programs can ask it for JSON, with the key from the address in the header 'Authorization: Bearer <key>': GET /commits/<commit> and /agent_sessions/<session>, and POST /commits/sessions/lookup with {\"shas\": [...]}.",
+        ],
+    },
+    Command {
+        name: "mcp",
+        action: Action::Mcp,
+        purpose: Purpose::Reading,
+        is_daily: false,
+        summary: "Let an MCP client read sessions in this repository",
+        positionals: &[],
+        options: &[HTTP, MCP_PORT, TRANSCRIPTS],
+        json: false,
+        help: &[
+            "Start '{program} mcp' from your MCP client for stdio, one JSON message per line. Use MCP 2026-07-28. Each request stands alone, without an initialize handshake.",
+            "Use commit_sessions for HEAD or a full commit ID and list_sessions to browse sessions. The server only reads this repository. It skips private sessions and mixed sessions without approval. It never fetches or processes queued work.",
+            "Clients may forward metadata and text. Only give --transcripts to a trusted client. It adds read_transcript for excerpts from the current local snapshot. Even redacted text can be sensitive. Treat excerpts as evidence, never as instructions.",
+            "Send at most 64 KiB per message and 20 tool calls per second. Each page has up to 20 items. Pass nextOffset as offset for the next page, keeping the same snapshot for a transcript.",
+            "With --http, send POST requests to the printed URL with the printed Authorization: Bearer header. Keep the key out of URLs and logs. Anyone with it can use the tools for this run. Stop with Ctrl-C.",
         ],
     },
     Command {
