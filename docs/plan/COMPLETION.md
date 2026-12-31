@@ -199,9 +199,13 @@ targets GitHub `main`. No GitLab branch was pushed.
   All 301 selected test names and 21 additional controls passed across
   `bd99338` and `85235f4`. The two runs after restart covered the
   corrected pause case and all 66 cases still outstanding.
-- [ ] Integrated suites. The first complete
+- [x] [Uninterrupted installed-release suite](reports/verification-integration.md#uninterrupted-run-against-the-installed-release).
+  The installed draft `1a52120` passed all 712 integration tests in
+  37 targets plus the documentation test in 53 min 28 s. No test was
+  filtered out or ignored. The earlier attempts follow.
+- [x] Repeat the failures from the first complete
   [end-to-end package](reports/verification-integration.md#end-to-end-suite)
-  at `6c7da97` passed 702 of 710 integration tests and one documentation
+  at `6c7da97`. That run passed 702 of 710 integration tests and one documentation
   test. Two fixtures were corrected later. Six cases timed out.
   The release reruns of scan, viewer and the second worktree passed.
   The three other timeouts were in `messages`.
