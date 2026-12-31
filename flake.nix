@@ -169,14 +169,23 @@
         };
     in
     {
-      packages = forEachSupportedSystem (
-        { pkgs, ... }:
-        {
-          kani = kaniFor pkgs;
-          git-old = gitOldFor pkgs;
-          default = packageFor pkgs;
-        }
-      );
+      packages =
+        let
+          binaries = import ./nix/binary/packages.nix;
+        in
+        forEachSupportedSystem (
+          { pkgs, system }:
+          {
+            kani = kaniFor pkgs;
+            git-old = gitOldFor pkgs;
+            default = packageFor pkgs;
+            gitregister-bin = binaries.${system};
+          }
+        )
+        // {
+          # This host can fetch a native binary even though Nixpkgs dropped its SDK.
+          x86_64-darwin.gitregister-bin = binaries.x86_64-darwin;
+        };
 
       apps = forEachSupportedSystem (
         { system, ... }:
