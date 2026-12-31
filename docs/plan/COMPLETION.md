@@ -193,6 +193,12 @@ targets GitHub `main`. No GitLab branch was pushed.
   `scripts/qa/install.sh` also passed with Git 2.56.1.
   [After the review fixes](reports/verification-integration.md#offline-release-build-after-the-four-corrections),
   both Gits again passed the installation and demo checks at `8ae5e4f`.
+  [The installed draft](reports/verification-integration.md#installed-draft-with-all-product-corrections)
+  at `1a52120` passed them again on both Git versions.
+- [x] [CLI selection](reports/verification-integration.md#cli-test-selection-since-the-handoff).
+  All 301 selected test names and 21 additional controls passed across
+  `bd99338` and `85235f4`. The two runs after restart covered the
+  corrected pause case and all 66 cases still outstanding.
 - [ ] Integrated suites. The first complete
   [end-to-end package](reports/verification-integration.md#end-to-end-suite)
   at `6c7da97` passed 702 of 710 integration tests and one documentation
@@ -312,7 +318,9 @@ targets GitHub `main`. No GitLab branch was pushed.
   The regression runs provide evidence for all four corrections.
   The independent verdict applies to the earlier version.
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
-  Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
+  The initial run verified 10 of 82 harnesses. Two individual cases
+  that timed out passed after the host restarted. The complete suite
+  still needs a pass.
 - [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).
   `Drain.news.cfg`, `Drain.cfg` and `Drain.files.cfg` completed all three
   temporal branches with 61,819, 78,591 and 121,480 distinct states.
