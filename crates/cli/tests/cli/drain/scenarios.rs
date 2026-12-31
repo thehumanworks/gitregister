@@ -14,7 +14,7 @@ use register_core::event::{Body, Event, Phase};
 use register_core::ids::{CommitId, SessionKey};
 use register_core::json::Json;
 
-use super::commits::{BEGIN, commit_in, made};
+use super::commits::{BEGIN, commit_in, link, made};
 use super::ends::{bound, large, line, of_sub_agent, session as key, with_sub_agent};
 use super::turns::{NOT_READ, begin_again, gives_way, sign_of};
 use super::waiting::{DAY, at, resume};
@@ -938,7 +938,7 @@ fn unwritten_ever() {
     assert_eq!(fixture.names("state/sessions").len(), 2);
 }
 
-// REQ-PRIV-004, REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.1, DECISIONS D102): the first round of a drain finds the
+// REQ-PRIV-004, REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE sections 5.1 and 5.2, DECISIONS D104, D106): the first round finds the
 // capture paused, takes the event of a session of which nothing was known, and cannot write its state. The commit of the session
 // comes, and the capture may go on before the next round. The commit is not decided without the session.
 // model: Drain.NoEventIsLost, Drain.NoLinkIsOverlooked (UnwrittenPaused)
@@ -947,12 +947,18 @@ fn unwritten_paused() {
     for goes_on in [true, false] {
         let fixture = Rc::new(Fixture::with_store("sha1"));
         let commit = fixture.commit(60, &["beds/north.txt"]);
-        fixture.tells('b', &commits_at_60(&fixture, 'b', &fixture.code, &commit));
-        fixture.says(1, 95, Phase::Stop, 'b', &fixture.code);
-        // A pause leaves nothing to do for the events of sessions, so a drain begins only for one of another kind.
         let side = fixture.dir.at("side");
         git(&fixture.code, &["worktree", "add", "-q", &side, "side"]);
-        fixture.made_by(2, 60, &side, None);
+        // Only the transcript shows the edit in the other worktree. Its commit must wait for that evidence.
+        let text = commits_at_60(&fixture, 'b', &fixture.code, &commit);
+        let edit = format!("{}/plan.txt", fixture.code);
+        let transcript = fixture.tells('b', &text.replace(&edit, &format!("{side}/plan.txt")));
+        fixture.says(1, 95, Phase::Stop, 'b', &fixture.code);
+        let other = commit_in(&side, 60, &["plan.txt"]);
+        fixture.queue(4, made(&side, 60, &other, &[]));
+        // A Stop alone cannot start a paused drain. Give the independent trigger a clock just
+        // beyond the Stop's 30-day candidate window so it can settle even during the pause.
+        fixture.made_by(2, 95 + 30 * DAY + 1, &side, None);
         let paused = format!("{}/state/paused", fixture.register());
         crate::write(&paused, b"");
         may_write(&fixture, "sessions", false);
@@ -971,6 +977,10 @@ fn unwritten_paused() {
             }
         }));
         fixture.drain_with(&mut machine);
+        if !goes_on {
+            assert_eq!(machine.reads_of(&transcript), 0);
+            assert!(fixture.stored(&key('b')).is_empty());
+        }
         drop(machine);
         may_write(&fixture, "sessions", true);
         let left = fixture.queued();
@@ -978,6 +988,9 @@ fn unwritten_paused() {
             left.contains(&name(1)) && !left.contains(&name(2)),
             "{left:?}"
         );
+        assert!(left.contains(&name(4)), "{left:?}");
+        assert!(!fixture.tried().contains(&name(4)));
+        assert!(!is_linked(&fixture, &other, &key('b')));
         let is_there = is_linked(&fixture, &commit, &key('b'));
         assert_eq!(is_there, !left.contains(&name(3)), "{goes_on}");
         assert_eq!(is_there, goes_on);
@@ -987,6 +1000,10 @@ fn unwritten_paused() {
         fixture.drain_with(&mut at(&fixture, 110));
         assert_eq!(fixture.queued(), [""; 0], "{goes_on}");
         assert!(is_linked(&fixture, &commit, &key('b')), "{goes_on}");
+        assert_eq!(
+            fixture.links(&other),
+            [link(key('b'), "assisted", &["files:1"])]
+        );
     }
 }
 
