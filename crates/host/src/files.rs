@@ -5,7 +5,8 @@
 //! Who writes under that name holds the lock on it. A name that is there and not locked was left by a
 //! writer that was killed, and the next writer in that directory takes it away. So at most one such
 //! file is left, and no write has to search for it. Only a writer that waited too long for its turn, or
-//! that gets no lock, uses a name of its own.
+//! that gets no lock, uses a name of its own. A skill installer always uses its own name: even
+//! `.gitregister.tmp` in a user's skill directory could be somebody else's file.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
@@ -168,6 +169,11 @@ fn holds(at: &Path, content: &[u8]) -> io::Result<bool> {
 /// D39).
 pub(crate) fn create_unsynced(at: &Path, bytes: &[u8]) -> io::Result<bool> {
     create(Temporary::write(at, bytes, |_| Ok(()))?, at)
+}
+
+/// The synced, create-only form for an agent skill beside files that do not belong to us.
+pub(crate) fn create_user_file(at: &Path, bytes: &[u8]) -> io::Result<bool> {
+    create(Temporary::open_apart(at)?.fill(bytes, flush)?, at)
 }
 
 /// The same for several files. All are written before the first gets its name, and nothing is done between two names.

@@ -398,6 +398,14 @@ impl<H: Host> Host for &mut With<H> {
         }
     }
 
+    fn create_user_file(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        if let Some(before_write) = &mut self.before_write {
+            before_write();
+        }
+        self.note(format!("create {path}"))
+            .create_user_file(path, bytes)
+    }
+
     fn exchange(
         &mut self,
         path: &str,
@@ -494,6 +502,10 @@ impl<H: Host> Host for &mut With<H> {
 
     fn env(&self, name: &str) -> Option<String> {
         self.host.env(name)
+    }
+
+    fn env_os(&self, name: &str) -> Option<std::ffi::OsString> {
+        self.host.env_os(name)
     }
 
     fn now(&self) -> u64 {

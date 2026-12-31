@@ -6,8 +6,9 @@ use e2e::{
 };
 
 /// The commands that exist, with the options that the specification or the program's own help gives them.
-const COMMANDS: [(&str, &[&str]); 5] = [
+const COMMANDS: [(&str, &[&str]); 6] = [
     ("init", &[]),
+    ("skills", &["list", "load", "install", "--agent"]),
     ("status", &["--json"]),
     ("doctor", &["--json"]),
     ("import", &["--provider", "--json"]),
@@ -92,6 +93,9 @@ fn every_command_has_help() {
         let help = sandbox.env.register(&dir, &[command, "--help"]);
         help.ok();
         assert!(help.err().is_empty(), "{}", help.describe());
+        for line in help.out().lines() {
+            assert!(line.chars().count() < 80, "{command} help too wide: {line}");
+        }
         for option in options.iter().chain(&["--help"]) {
             assert!(
                 help.out().contains(option),
@@ -123,7 +127,7 @@ fn the_short_list_is_for_people() {
     for command in ["init", "show", "serve"] {
         assert!(names.contains(&command), "no {command}\n{list}");
     }
-    for command in ["hook", "drain"] {
+    for command in ["hook", "drain", "skills"] {
         assert!(!names.contains(&command), "{command}\n{list}");
     }
 }

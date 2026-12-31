@@ -60,6 +60,7 @@ mod sessions;
 mod shapes;
 mod share;
 mod show;
+mod skills;
 mod status;
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;

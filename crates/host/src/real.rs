@@ -630,6 +630,12 @@ impl Host for RealHost {
         files::replace_unsynced(&self.at(path), path, bytes)
     }
 
+    fn create_user_file(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        self.before_write("create", path)?;
+        let done = files::create_user_file(&self.at(path), bytes);
+        self.written("create", path, done)
+    }
+
     fn exchange(
         &mut self,
         path: &str,
@@ -740,6 +746,10 @@ impl Host for RealHost {
 
     fn env(&self, name: &str) -> Option<String> {
         self.environment.get(name)?.to_str().map(str::to_string)
+    }
+
+    fn env_os(&self, name: &str) -> Option<OsString> {
+        self.environment.get(name).map(OsString::from)
     }
 
     fn now(&self) -> u64 {

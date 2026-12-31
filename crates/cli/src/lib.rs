@@ -52,6 +52,7 @@ pub mod sessions;
 mod share;
 mod shell;
 mod show;
+mod skills;
 mod source;
 mod stats;
 pub mod status;
@@ -167,6 +168,7 @@ fn answer<M: Machine>(
     let machine = || open(&directories(request));
     match command.action {
         Action::Help => explain(request.positionals.first(), is_whole, program),
+        Action::Skills => skills::run(request, program, machine),
         Action::Init => with(machine(), program, |machine| {
             let asked = init::Asked {
                 mechanism: text(request.values(&table::HOOKS).next()),

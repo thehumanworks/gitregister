@@ -196,6 +196,11 @@ pub trait Host {
     /// are written first, and then the files get their names one after another, with nothing between. A name that is taken is
     /// false in its place. When a content cannot be written, no file gets its name.
     fn create_all_unsynced(&mut self, files: &[(String, &[u8])]) -> Result<Vec<bool>, HostError>;
+    /// Create a private file without replacing a user file, even at a staging name. Wait for the
+    /// bytes to reach disk before publication. False means another entry holds the final name.
+    fn create_user_file(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        self.exchange(path, None, bytes, 0o600)
+    }
     /// Replaces a regular file that is there, and keeps its mode. It is for a hook as well and does not wait either.
     fn replace_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
     /// Puts `new` in the place of a regular file whose content is still `old`, or, without `old`, where nothing is. The file
@@ -262,6 +267,10 @@ pub trait Host {
     fn unlock(&mut self, path: &str) -> Result<(), HostError>;
     /// A variable of the environment the program was started with, if it is there and is UTF-8.
     fn env(&self, name: &str) -> Option<String>;
+    /// The original value, for a path override where an invalid value must never select the default.
+    fn env_os(&self, name: &str) -> Option<std::ffi::OsString> {
+        self.env(name).map(Into::into)
+    }
     /// Nanoseconds since 1970-01-01 UTC.
     fn now(&self) -> u64;
 
