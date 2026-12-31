@@ -49,7 +49,7 @@ pub struct With<H> {
     /// What becomes of what a hook writes.
     pub writes: Writes,
     /// The standard input.
-    pub input: Box<dyn Read>,
+    pub input: Box<dyn Read + Send>,
     /// The seconds by which the clock goes on with each look at it, and how often somebody looked.
     pub ticks: (u64, Cell<u64>),
 }
@@ -233,7 +233,7 @@ impl<H: Host> Machine for &mut With<H> {
         self.layout.is_ok()
     }
 
-    fn input(&mut self) -> Box<dyn Read> {
+    fn input(&mut self) -> Box<dyn Read + Send> {
         std::mem::replace(&mut self.input, Box::new(empty()))
     }
 

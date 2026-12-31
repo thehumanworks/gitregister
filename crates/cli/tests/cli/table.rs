@@ -74,6 +74,7 @@ const STATUS_NOWHERE: [(&str, u8); COMMANDS.len()] = [
     ("sessions", 2),
     ("transcript", 2),
     ("serve", 2),
+    ("mcp", 0),
     ("unlink", 2),
     ("status", 2),
     ("doctor", 1),
@@ -120,6 +121,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "sessions",
             "transcript",
             "serve",
+            "mcp",
             "unlink",
             "status",
             "doctor",
@@ -236,7 +238,8 @@ fn the_commands_are_listed_in_two_tiers() {
                     "export",
                     "sessions",
                     "transcript",
-                    "serve"
+                    "serve",
+                    "mcp"
                 ]
             ),
             (
@@ -361,6 +364,7 @@ fn json_is_an_option_of_the_commands_that_say_so() {
             "skills",
             "export",
             "serve",
+            "mcp",
             "pause",
             "resume",
             "private",
@@ -399,6 +403,136 @@ fn the_help_of_serve_names_the_address() {
     assert_eq!(help.matches("localhost").count(), 1, "{help}");
     let command = "'ssh -L 7788:127.0.0.1:7788 <host>'";
     assert!(help.lines().any(|line| line.contains(command)), "{help}");
+}
+
+// REQ-MCP-001, REQ-MCP-002, REQ-MCP-003
+#[test]
+fn mcp_launch_options_and_consent() {
+    let help = explain(&["help", "mcp"]).out;
+    let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in [
+        "2026-07-28",
+        "stdio",
+        "127.0.0.1",
+        "Authorization: Bearer",
+        "forward",
+        "commit_sessions",
+        "list_sessions",
+        "read_transcript",
+        "--transcripts",
+    ] {
+        assert!(words.contains(part), "{help}");
+    }
+    for options in [
+        &["mcp", "--port", "0"][..],
+        &["mcp", "--http", "--port", "65536"],
+        &["mcp", "--http", "--port", "-1"],
+        &["mcp", "--http", "--port", "secret"],
+        &["mcp", "--transcripts", "--transcripts"],
+        &["mcp", "other-repository"],
+    ] {
+        let mut machine = fake(FakeHost::new(), Ok(layout()));
+        let ran = run_on(options, &mut machine);
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{options:?}");
+        assert!(!ran.err.contains("secret") && !ran.err.is_empty());
+        assert!(machine.calls.is_empty());
+    }
+}
+
+// REQ-MCP-003, REQ-NFR-006
+#[test]
+fn mcp_needs_a_key_and_a_free_port() {
+    use crate::disturbed::Disturbed;
+    use std::net::{Ipv4Addr, TcpListener};
+
+    let directory = crate::TempDir::new();
+    let mut machine = Disturbed::new(directory.path());
+    machine.has_no_random_source = true;
+    let ran = run_on(&["mcp", "--http"], &mut machine);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    assert!(ran.err.contains("key"));
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let ran = run_on(&["mcp", "--http", "--port", &port], &mut machine);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    assert!(ran.err.contains(&port));
+}
+
+// REQ-MCP-003, REQ-NFR-006
+#[test]
+fn mcp_stops_on_failed_output() {
+    use std::io::{self, ErrorKind, Write};
+    struct Fails(Vec<u8>, Option<ErrorKind>);
+    impl Write for Fails {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            let kind = self.1.take().expect("a failed flush must not be retried");
+            Err(io::Error::new(kind, "secret"))
+        }
+    }
+    for args in [&["mcp"][..], &["mcp", "--http"]] {
+        let start = crate::Start {
+            called: "git-register".as_ref(),
+            arguments: &args.iter().map(OsString::from).collect::<Vec<_>>(),
+            is_terminal: false,
+        };
+        // A full slice returns Ok(0). write_all creates WriteZero outside the output wrapper.
+        let mut machine = fake(FakeHost::new(), Ok(layout()));
+        machine.input = Box::new(&b"{\n"[..]);
+        let mut full: &mut [u8] = &mut [];
+        let mut err = Vec::new();
+        assert_eq!(
+            crate::run(&start, |_| Ok(&mut machine), &mut full, &mut err),
+            2
+        );
+        assert!(String::from_utf8(err).unwrap().contains("output"));
+        assert!(machine.calls.is_empty());
+        for (kind, status) in [
+            (ErrorKind::BrokenPipe, 0),
+            (ErrorKind::StorageFull, 2),
+            (ErrorKind::Interrupted, 2),
+        ] {
+            let mut machine = fake(FakeHost::new(), Ok(layout()));
+            machine.input = Box::new(&b"{\n"[..]);
+            let (mut out, mut err) = (Fails(Vec::new(), Some(kind)), Vec::new());
+            assert_eq!(
+                crate::run(&start, |_| Ok(&mut machine), &mut out, &mut err),
+                status
+            );
+            let line = std::str::from_utf8(&out.0).unwrap();
+            assert_eq!(line.lines().count(), 1);
+            assert!(line.ends_with('\n'));
+            if args.contains(&"--http") {
+                assert!(line.starts_with("http://127.0.0.1:"));
+                assert!(line.contains("/mcp Authorization: Bearer "));
+            } else {
+                assert!(line.contains("-32700"));
+            }
+            assert!(machine.calls.is_empty());
+            let err = String::from_utf8(err).unwrap();
+            assert_eq!(err.is_empty(), status == 0);
+            assert!(!err.contains("secret") && !err.contains("Bearer"));
+        }
+    }
+}
+
+// REQ-MCP-003, REQ-NFR-006
+#[test]
+fn mcp_does_not_repeat_an_input_error() {
+    struct Broken;
+    impl std::io::Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("secret"))
+        }
+    }
+    let mut machine = fake(FakeHost::new(), Ok(layout()));
+    machine.input = Box::new(Broken);
+    let ran = run_on(&["mcp"], &mut machine);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    assert!(ran.err.contains("input") && !ran.err.contains("secret"));
+    assert!(machine.calls.is_empty());
 }
 
 // REQ-QUERY-004, DECISIONS D79: what can still be wrong is said where somebody reads what the words mean.
@@ -514,6 +648,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x sessions [<range>] [<options>]",
             "Usage: x transcript <session> [<options>]",
             "Usage: x serve [<options>]",
+            "Usage: x mcp [<options>]",
             "Usage: x unlink <commit> <session> [<options>]",
             "Usage: x status [<options>]",
             "Usage: x doctor [<options>]",

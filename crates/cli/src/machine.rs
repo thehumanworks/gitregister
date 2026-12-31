@@ -48,7 +48,7 @@ pub trait Machine: Host + Sized {
         random_bytes()
     }
     /// What the program is given on its standard input. It is not read before somebody reads from this.
-    fn input(&mut self) -> Box<dyn Read> {
+    fn input(&mut self) -> Box<dyn Read + Send> {
         Box::new(stdin())
     }
     /// Standard error, for what a person has to know before the command ends: what it waits for.

@@ -1,4 +1,4 @@
-PACKET: M6-6
+PACKET: M6-7
 STATUS: partial
 REQS: REQ-SERVE-001, REQ-SERVE-003, REQ-NFR-008
 
@@ -7,7 +7,7 @@ REQS: REQ-SERVE-001, REQ-SERVE-003, REQ-NFR-008
 - The history and commit renderers group sessions under their commit. The session heading uses a title or prompt, with the key as a fallback. Each nonzero count opens the corresponding log filter when the manifest is local and in a supported format. The history does not read transcript bodies.
 - The reader separates agent, model, elapsed time, steps and linked commits from recording details. A long title has a short heading and its full text in the details. Unavailable transcripts and divergent captures remain visible. The reader still shares entry rendering with the standalone export.
 - The viewer stylesheet embeds the four Blood 1.000 WOFF2 files and their OFL notice. The HTTP policy allows data URLs for fonts. The renderer and HTTP tests check the exact resources and policy.
-- D113 records the design circle's two unanimous decisions.
+- D115 records the design circle's two unanimous decisions.
 
 ## Evidence
 

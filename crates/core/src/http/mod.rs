@@ -1,8 +1,7 @@
-//! The requests and answers of the local viewer, as pure functions (ARCHITECTURE section 5.12).
+//! HTTP for the local viewer and MCP, as pure functions (ARCHITECTURE sections 5.12 and 5.13).
 //!
-//! A server reads bytes, asks [`read_request`] until it has a request or a refusal, asks [`route`] what the request is
-//! for, and begins its answer with [`response_head`]. A [`Refusal`] of either is an answer by itself. It needs to know
-//! nothing else of HTTP.
+//! Both servers read with [`read_request`] and answer with [`response_head`]. Their admission policies
+//! are separate: [`route`] for the viewer, [`Request::admit_mcp`] for MCP.
 
 mod answer;
 mod query;

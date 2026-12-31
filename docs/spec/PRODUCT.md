@@ -130,6 +130,12 @@ Commits get new names when they are amended, rebased, cherry-picked or squashed.
 - **REQ-SERVE-002** (SHOULD) The same server answers the read endpoints that are publicly known of GitRegister, in the same shape: `POST /commits/sessions/lookup` (up to 500 SHAs), `GET /commits/<sha>`, `GET /agent_sessions/<id>`, plus `/-/liveness` and `/-/readiness`. There are no write endpoints.
 - **REQ-SERVE-003** (SHOULD) The server refuses requests whose `Host` or `Origin` is not local, answers only a request that carries the key of its run (which the address that it prints holds), so that another user of the machine reads nothing, has request size and time limits, and sends a content security policy that allows no script or resource from elsewhere.
 
+### Model Context Protocol (MCP)
+
+- **REQ-MCP-001** (MUST) `git register mcp` speaks MCP 2026-07-28 over newline-delimited stdio by default and Streamable HTTP with `--http [--port <n>]`. Support stateless discovery, tool listing and tool calls with the same schemas, results and protocol errors on both transports. No setup handshake.
+- **REQ-MCP-002** (MUST) Offer read-only `commit_sessions` and `list_sessions` for this repository. Only `--transcripts` adds `read_transcript`, for bounded excerpts of the current, locally available, redacted snapshot. Never create, drain, lock, fetch, execute client-supplied commands or change a register. Hold back private and unapproved mixed sessions, including inherited decisions. Discard results if the store, ledger or marks fail the final check.
+- **REQ-MCP-003** (MUST) Limit requests, queues, tool rate and output. Keep stdout clean, honour stdio cancellation, and keep requests independent. HTTP serves only POST /mcp on 127.0.0.1 with a fresh bearer per run, local Host and Origin checks and validated MCP headers. Never include sensitive data in diagnostics.
+
 ### Privacy and deletion (PRIV)
 
 - **REQ-PRIV-001** (MUST) The only network operations are `git fetch` and `git push` to remotes the user enabled (SYNC), and the forge commands the user runs (FORGE). Hooks and queries use no network. The documentation lists every outbound operation and the fields it sends.

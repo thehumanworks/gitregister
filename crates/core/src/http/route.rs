@@ -153,6 +153,8 @@ pub enum SessionName {
 pub enum Refusal {
     /// It does not follow the rules of HTTP, or leaves open what it means.
     Malformed,
+    /// A request began but did not finish in time.
+    Timeout,
     /// The request line and the headers are over a limit.
     HeadTooLarge,
     BodyTooLarge,
@@ -176,6 +178,7 @@ impl Refusal {
     pub fn status(self) -> Status {
         match self {
             Refusal::Malformed => Status::BadRequest,
+            Refusal::Timeout => Status::RequestTimeout,
             Refusal::HeadTooLarge => Status::HeaderFieldsTooLarge,
             Refusal::BodyTooLarge => Status::ContentTooLarge,
             Refusal::NoKey => Status::Unauthorized,
@@ -199,6 +202,9 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sentence = match self {
             Refusal::Malformed => "The request is not one that the viewer can read.",
+            Refusal::Timeout => {
+                "The request did not arrive in the time that the viewer waits for one."
+            }
             Refusal::HeadTooLarge => {
                 "The address and the headers of the request are longer than the viewer takes."
             }
@@ -297,8 +303,7 @@ impl Found<'_> {
         }
         // Whoever asks for a page has the key, so the address can be opened from a link in another program or page. No page
         // has a link to the others, so a browser asks for one only when somebody typed it.
-        let is_own = |site| matches!(site, "same-origin" | "none");
-        if self.path.place != Place::BelowKey && !request.sec_fetch_site.is_none_or(is_own) {
+        if self.path.place != Place::BelowKey && !own_site(request) {
             return Err(Refusal::FetchSite);
         }
         let is_allowed = match self.path.methods {
@@ -309,6 +314,33 @@ impl Found<'_> {
             return Err(Refusal::Method(self.path.methods));
         }
         route
+    }
+}
+
+fn own_site(request: &Request<'_>) -> bool {
+    matches!(request.sec_fetch_site, None | Some("same-origin" | "none"))
+}
+
+impl Request<'_> {
+    /// Admits a local JSON POST with this run's bearer. The MCP decoder checks the mirrors against the body.
+    pub fn admit_mcp(&self, port: u16, is_key: impl Fn(&str) -> bool) -> Result<(), Status> {
+        refuse_from_elsewhere(self, port).map_err(Refusal::status)?;
+        if !own_site(self) {
+            return Err(Status::Forbidden);
+        }
+        if !token(self).is_some_and(is_key) {
+            return Err(Status::Unauthorized);
+        }
+        if self.target != "/mcp" {
+            return Err(Status::NotFound);
+        }
+        if self.method != "POST" {
+            return Err(Status::MethodNotAllowed(Methods::Lookup));
+        }
+        if !self.json {
+            return Err(Status::UnsupportedMediaType);
+        }
+        Ok(())
     }
 }
 

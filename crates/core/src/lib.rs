@@ -30,6 +30,7 @@ pub mod json;
 pub mod ledger;
 pub mod link;
 pub mod marker;
+pub mod mcp;
 pub mod message;
 pub mod patch;
 pub mod plan;

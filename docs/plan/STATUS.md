@@ -1,5 +1,12 @@
 # Status
 
+## MCP server
+
+[Connect an MCP client](../user/mcp.md) over stdio or loopback HTTP to
+query sessions and commit links. Transcript access requires an explicit
+opt-in. The binary preview below predates this change.
+See [the implementation report](reports/M6-6-mcp.md) for verification and limits.
+
 ## Binary preview · 31 December 2026
 
 The owner merged [PR #1](https://github.com/thehumanworks/gitregister/pull/1) as `d88c037`.

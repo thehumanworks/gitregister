@@ -1,7 +1,7 @@
 //! The `gitregister` command: argument parsing, command dispatch and the wiring of the other crates.
 //!
 //! A command never prints. It gives back an [`Answer`](output::Answer) made of text that is safe for a terminal, and
-//! [`run`] prints it. Only `log` and `serve` write before they come to an end, through [`log::Out`], and a `sync` that waits for
+//! [`run`] prints it. Streaming commands write through [`log::Out`], and a `sync` that waits for
 //! a key says so, through [`Machine::messages`].
 
 #![forbid(unsafe_code)]
@@ -36,6 +36,7 @@ mod link;
 mod log;
 mod machine;
 mod marks;
+mod mcp;
 mod named;
 mod nearest;
 pub mod output;
@@ -335,6 +336,9 @@ fn answer<M: Machine>(
         Action::Serve => with(machine(), program, |machine| {
             let port = text(request.values(&table::PORT).next());
             serve::run(machine, port, out, program)
+        }),
+        Action::Mcp => with(machine(), program, |machine| {
+            mcp::run(machine, request, out, program)
         }),
         Action::Drain => {
             // Without a machine there is nobody to tell either.

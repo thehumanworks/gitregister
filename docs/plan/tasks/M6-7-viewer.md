@@ -1,4 +1,4 @@
-# M6-6. Reading commits and sessions
+# M6-7. Reading commits and sessions
 Milestone M6 · Implementation and acceptance
 
 ## Goal
@@ -9,7 +9,7 @@ A reviewer can choose the right session from the history and read its first entr
 - REQ-SERVE-003 and REQ-NFR-008. Keep untrusted content inert and legible. No external resources.
 
 ## Design
-ARCHITECTURE §5.12 and D113. Use a borderless, responsive light and dark design. Show intent once, starting with a recorded title or opening prompt if available. Group sessions by commit, retain the evidence and key under a disclosure and keep unavailable or divergent states visible. Separate useful session facts from technical detail and distinguish active and elapsed time. Preserve standalone exports, relative links, history order, filters, search and pagination.
+ARCHITECTURE §5.12 and D115. Use a borderless, responsive light and dark design. Show intent once, starting with a recorded title or opening prompt if available. Group sessions by commit, retain the evidence and key under a disclosure and keep unavailable or divergent states visible. Separate useful session facts from technical detail and distinguish active and elapsed time. Preserve standalone exports, relative links, history order, filters, search and pagination.
 
 ## Model
 None. Rendering changes no stored state or protocol steps.
