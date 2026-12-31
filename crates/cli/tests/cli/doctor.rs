@@ -6,6 +6,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use register_core::json::Json;
+use register_core::sync::sign::SETTINGS;
 use register_host::fake::{Call, FakeHost};
 use register_host::{HOOK_PROBE, Host, HostError, Mode, Output as GitOutput, RealHost, Repo};
 use register_kernel::names::LEDGER_REF;
@@ -516,24 +517,39 @@ fn the_lock_is_free_or_held_or_not_supported() {
     host.write_file_atomic("/code/.git/register/lock", b"")
         .unwrap();
     host.without_locks = true;
+    host.expect(
+        Call::run("git-register", &["--version"], b""),
+        Err(HostError::ProgramNotFound {
+            program: "git-register".to_string(),
+        }),
+    );
+    let none = GitOutput {
+        status: 1,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
     // The three questions about hooks.
     let hooks_path = "config --get --type=path -z core.hooksPath";
     let settings = "config --get-regexp --local -z ^hook\\.gitregister-";
     for args in [hooks_path, settings] {
         let args: Vec<&str> = args.split(' ').collect();
-        let none = GitOutput {
-            status: 1,
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        };
-        host.expect(Call::git(Repo::Code, &args, b""), Ok(none));
+        host.expect(Call::git(Repo::Code, &args, b""), Ok(none.clone()));
     }
     let listed = printed("gitregister-probe\n");
     host.expect(Call::git(Repo::Code, &HOOK_PROBE, b""), listed);
-    let ran = run_on(&["doctor"], &mut fake(host, Ok(layout())));
+    // No signing or sharing settings in this repository.
+    let remotes = r"^(register\..*\.(share|fetch|commits|auto)|remote\..*)$";
+    for keys in [SETTINGS, &format!("{remotes}|{SETTINGS}")] {
+        let args = ["config", "--get-regexp", "-z", keys];
+        host.expect(Call::git(Repo::Code, &args, b""), Ok(none.clone()));
+    }
+    let mut machine = fake(host, Ok(layout()));
+    let ran = run_on(&["doctor"], &mut machine);
     let fix = Some("keep the repository on a local disk");
     expect(&ran, "lock", "warn", "this filesystem has no locks", fix);
-    assert_eq!(ran.status, 0);
+    assert_eq!(ran.status, 0, "{}", ran.out);
+    assert_eq!(machine.host.unexpected(), &[]);
+    assert_eq!(machine.host.missing(), 0);
 }
 
 /// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files, and
