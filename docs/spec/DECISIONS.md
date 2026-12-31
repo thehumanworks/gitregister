@@ -1553,3 +1553,28 @@ would still miss refusals by the server.
 
 The `PushWitness` model covers admission. `AutoSync` continues to
 cover marker handling, retries and signing when a run is admitted.
+
+## D111. Keep the compressed pack of a large import (31 December 2026)
+
+An import of a growing 30 MiB transcript spent almost a second of
+CPU time in Git alone. Even a large transcript can arrive with only
+a few other objects. Git then compressed the stream into a temporary
+pack, took that pack apart and compressed the objects again. The
+[measurements](../plan/reports/M7-7-capture-speed.md) cover both Git
+versions, code, generated prose and a poorly compressible input.
+
+Use the complete stream length available before starting Git. At
+16 MiB and above, set `fastimport.unpackLimit=0` and use pack
+compression level 4 for this invocation only. Below that size keep
+the existing command. The threshold limits the extra packs to large
+writes. A retained pack already has a 2 MiB charge in D102, in
+addition to its actual bytes. Level 1 retained too much space after
+`gc`. Level 4 cost up to 6.2% on the measured inputs and saved CPU
+time on both Gits.
+
+The [write sequence](ARCHITECTURE.md) and D102 stay the same. A
+large plan can already leave a pack, regardless of the number of
+bytes in its largest object. The change selects that existing Git
+representation for a second class of input. There is no new
+transaction, state file, ref, cleanup step or retry rule. A capture
+still goes through redaction before any object is written.
