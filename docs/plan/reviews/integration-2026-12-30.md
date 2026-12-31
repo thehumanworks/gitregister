@@ -88,6 +88,17 @@ invocation, omit `-- --exact` and all six names. That revision predates
 the pushed-event extension in D110. Its test data have since gained
 the optional list of proposed updates.
 
+With D110 at `cfd2aaf`, Cargo passed another 12 tests in 4,904.74 s.
+The selection covered the five queue tests, six cases in
+`overlooked` including the two 3,000-input properties, and the
+repeated-start case. This time the profile was unoptimised.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0 \
+  cargo test --locked --offline -p register-core --test drain -- \
+  queue:: overlooked:: round::a_start_keeps_its_scope_change_through_a_pause
+```
+
 ## Unavailable stored evidence
 
 On the Linux binary at `949a734`, a synthetic Claude session attempted
