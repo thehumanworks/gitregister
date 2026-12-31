@@ -53,13 +53,17 @@ impl Hook {
     /// they are to be set.
     ///
     /// Git appends the arguments of the hook to the command, so the command ends with the name of a function. It gives
-    /// the command an input of its own, so only `post-rewrite` has to see it and nobody has to get it again. The event
+    /// the command an input of its own, so `post-rewrite` and `pre-push` each see it without replay. The event
     /// comes last: Git stops at an event whose command is missing.
     pub fn configuration(self, program: &Program) -> [(String, String); 2] {
         let input = match self {
-            Hook::PostRewrite => "",
+            Hook::PostRewrite | Hook::PrePush => "",
             _ => "</dev/null ",
         };
+        self.with_input(program, input)
+    }
+
+    fn with_input(self, program: &Program, input: &str) -> [(String, String); 2] {
         let statements = program.run(&self.arguments(), input).join("; ");
         let command = format!("{OPENS}{statements}; }}; gitregister_hook");
         let section = self.section();
@@ -69,11 +73,16 @@ impl Hook {
         ]
     }
 
-    /// The program that `command`, a value of the configuration, looks for, if it is what this version writes.
+    /// The program that `command`, a value of the configuration, looks for, if it is a command that `init` writes or wrote.
     pub fn configured(self, command: &str) -> Option<Program> {
         let program = Program::read(command.strip_prefix(OPENS)?)?;
         let [(_, ours), _] = self.configuration(&program);
-        (ours == command).then_some(program)
+        let previous = self == Hook::PrePush
+            && self
+                .with_input(&program, "</dev/null ")
+                .first()
+                .is_some_and(|(_, old)| old == command);
+        (ours == command || previous).then_some(program)
     }
 
     /// One line of shell that does the same as the lines of a hook file, for a hook that `init` cannot change. It goes
@@ -85,7 +94,7 @@ impl Hook {
     /// The statements for a hook file.
     fn statements(self, program: &Program) -> Vec<String> {
         match self {
-            Hook::PostRewrite => program.run_and_repeat_input(&self.arguments()),
+            Hook::PostRewrite | Hook::PrePush => program.run_and_repeat_input(&self.arguments()),
             _ => program.run(&self.arguments(), "</dev/null "),
         }
     }

@@ -116,12 +116,17 @@ impl fmt::Debug for Header {
     }
 }
 
+/// Whether a file is compressed with zstd, as Codex leaves its older ones. No reader takes it before somebody has unpacked it.
+pub fn is_compressed(bytes: &[u8]) -> bool {
+    bytes.starts_with(&ZSTD)
+}
+
 /// The format of a transcript, by its first lines: the header of the generic format or Pi; or the start of a Codex thread or a
 /// step of Antigravity as the first object, or a message of Claude Code, among the first 1,000 lines. The version of the
 /// format is not looked at: a newer one is recognised here, and refused with that reason when it is read. A compressed file
 /// has none.
 pub fn detect(bytes: &[u8], limits: Limits) -> Option<Format> {
-    if bytes.starts_with(&ZSTD) {
+    if is_compressed(bytes) {
         None
     } else if generic::is_generic(bytes, limits) {
         Some(Format::GenericJsonl)
@@ -159,6 +164,23 @@ pub fn entries(format: Format, bytes: &[u8], limits: Limits) -> Result<Entries<'
     entries_known(format, bytes, limits, Known::default())
 }
 
+/// The session key that the header of `entries_known` would give.
+pub fn session_known(
+    format: Format,
+    bytes: &[u8],
+    limits: Limits,
+    known: Known<'_>,
+) -> Result<SessionKey, AdapterError> {
+    // For Claude Code the first turn fixes the identity. Indexing the rest of
+    // the file adds only a cleaned model to the header. Keep the usual refusal
+    // of compressed files, even when a later line looks like a conversation.
+    if format == Format::ClaudeCodeJsonl && !is_compressed(bytes) {
+        return Ok(claude::initial_header(bytes, limits)?.session);
+    }
+    let entries = entries_known(format, bytes, limits, known)?;
+    Ok(entries.header().session.clone())
+}
+
 /// The entries of a transcript in any `format`, with what is known of it from outside its bytes. A format that states its
 /// session does not look at that.
 pub fn entries_known<'a>(
@@ -167,7 +189,7 @@ pub fn entries_known<'a>(
     limits: Limits,
     known: Known<'_>,
 ) -> Result<Entries<'a>, AdapterError> {
-    if bytes.starts_with(&ZSTD) {
+    if is_compressed(bytes) {
         return Err(AdapterError::Compressed);
     }
     let reader = match format {
@@ -186,7 +208,7 @@ pub fn entries_known<'a>(
 /// in. They are for the exclusion of a session (`register.exclude`): a call that failed, or whose result is missing, can
 /// have written the file, and its arguments hold text of the file either way.
 ///
-/// `Entry::files` has only what is evidence. Antigravity and Pi also report unsuccessful attempts here.
+/// `Entry::files` keeps only link evidence. Here a path counts independently of that decision.
 pub fn tried_files<'a>(
     format: Format,
     bytes: &'a [u8],
@@ -195,22 +217,33 @@ pub fn tried_files<'a>(
 ) -> Result<impl Iterator<Item = (String, Option<Arc<str>>)> + 'a, AdapterError> {
     let entries = entries_known(format, bytes, limits, known)?;
     let cwd = entries.header().cwd.clone();
+    let claude = (format == Format::ClaudeCodeJsonl)
+        .then(|| claude::edits(bytes, limits, cwd.clone()))
+        .into_iter()
+        .flatten();
+    let codex = (format == Format::CodexJsonl).then(|| codex::edits(bytes, limits));
     let antigravity =
         (format == Format::AntigravityJsonl).then(|| antigravity::edits(bytes, limits));
     let pi = (format == Format::PiJsonl).then(|| pi::edits(bytes, limits));
-    let is_own = antigravity.is_some() || pi.is_some();
-    let own = antigravity
+    let own = codex
         .into_iter()
         .flatten()
+        .chain(antigravity.into_iter().flatten())
         .chain(pi.into_iter().flatten())
         .map(move |path| (path, cwd.clone()));
-    let written = (!is_own).then_some(entries).into_iter().flatten();
+    // A generic file already lists edits. Claude Code also reports observed changes of a shell command.
+    let use_entries = matches!(format, Format::GenericJsonl | Format::ClaudeCodeJsonl);
+    let written = use_entries
+        .then_some(entries)
+        .into_iter()
+        .flatten()
+        .filter(move |entry| format == Format::GenericJsonl || entry.shell);
     let written = written.flat_map(|entry| {
         let cwd = entry.cwd;
         let files = entry.files.into_iter();
         files.map(move |path| (path, cwd.clone()))
     });
-    Ok(own.chain(written))
+    Ok(claude.chain(own).chain(written))
 }
 
 impl Entries<'_> {

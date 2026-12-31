@@ -5,6 +5,8 @@
 //! for a remote that something is shared with: the steps 1 to 4, the push with its second try, and the start from the beginning
 //! when the remote has moved.
 
+mod scrub;
+
 use std::collections::BTreeSet;
 
 use register_core::event::RemoteName;
@@ -51,12 +53,12 @@ pub struct Removed {
     /// Whether the remote was looked at, still has something of the session, and nothing may be deleted there. The ending is no
     /// answer then.
     pub is_held: bool,
+    /// This clone had the replacement only to finish the scrub.
+    pub(super) was_held: bool,
     /// Where the remote is, the last problem, and what the remote or Git said.
     pub done: Synced,
     /// Why the end could not be noted in the file of the session.
     pub not_noted: Option<String>,
-    /// What is remembered of why it is not finished, unless the receiving half has noted that already.
-    stop: Option<Stop>,
 }
 
 /// What waits for `sync` at a remote.
@@ -91,9 +93,9 @@ pub fn remove(
         session: session.clone(),
         ending: Ending::Not(Unfinished::Unreachable),
         is_held: false,
+        was_held: false,
         done: Synced::new(remote),
         not_noted: None,
-        stop: None,
     };
     let run = match run_of(machine, layout, remote, &asked) {
         Ok(run) => run,
@@ -108,22 +110,19 @@ pub fn remove(
     *signatures = std::mem::take(&mut removed.done.signatures);
     if let Err((why, stop)) = ended {
         removed.ending = Ending::Not(why);
-        // The deletion can have ended for a reason of its own after a key that gave no signature, which stays to be remembered.
-        let of_key = signatures.refused.clone();
-        let remembered = match stop.reason {
-            Some(_) => stop.clone(),
-            None => of_key.unwrap_or_else(|| stop.clone()),
-        };
-        // A look that did not come to its end says nothing of the deletion.
-        let is_try = may != May::Look;
+        let is_try = may != May::Look && removed.done.published != Published::LeftToAnother;
         if is_try {
-            run.remember(machine, &remembered);
+            run.remember_after(machine, &stop);
         }
         removed.done.stop(removed.done.published, stop);
-        removed.stop = Some(remembered);
         if is_try {
             note_failure(machine, layout, remote, &mut removed, asking.program);
         }
+    }
+    if may != May::Look
+        && let Err(problem) = super::scrubbing::after_push(machine, layout, asking.program)
+    {
+        removed.not_noted.get_or_insert(problem);
     }
     removed
 }
@@ -165,25 +164,28 @@ pub(super) fn finish(
         if !tried.insert(id.clone()) {
             continue;
         }
-        if note.kind() == Kind::Scrub {
-            waited.push(Waited::Not(format!(
-                "a scrub of the session {} is not finished there, and this version of gitregister cannot do that. Update gitregister.",
-                short(&id)
-            )));
-            continue;
-        }
         if let (true, Some(session)) = (asking.is_dry, note.session()) {
             waited.push(Waited::Left(session.clone()));
             continue;
         }
         let purged = leaving::purged(machine, layout, std::slice::from_ref(&id), program)?;
-        let Some(session) = purged.get(&id).cloned() else {
-            waited.push(Waited::Not(format!(
-                "a deletion of the session {} waits there, and the register does not say yet that it is purged. '{program} purge {}' goes on with it.",
-                short(&id),
-                note.session().map_or(short(&id), SessionKey::as_str)
-            )));
-            continue;
+        let session = match (purged.get(&id), note.kind(), note.session()) {
+            (Some(session), _, _) => session.clone(),
+            (None, Kind::Scrub, Some(session)) => {
+                if !super::scrubbing::written(machine, layout, &note, program)? {
+                    waited.push(Waited::Not(super::scrubbing::repeat(session, program)));
+                    continue;
+                }
+                session.clone()
+            }
+            _ => {
+                waited.push(Waited::Not(format!(
+                    "a deletion of the session {} waits there, and the register does not say yet that it is purged. '{program} purge {}' goes on with it.",
+                    short(&id),
+                    note.session().map_or(short(&id), SessionKey::as_str)
+                )));
+                continue;
+            }
         };
         if asking.is_dry {
             waited.push(Waited::Left(session));
@@ -193,11 +195,19 @@ pub(super) fn finish(
             true => May::DeleteAsOrdered,
             false => May::DeleteWithConsent,
         };
-        let removed = remove(machine, layout, remote, &session, may, signatures, asking);
+        let mut removed = remove(machine, layout, remote, &session, may, signatures, asking);
+        removed.was_held = !note.held().is_empty();
+        if removed.done.published == Published::LeftToAnother {
+            return Ok(vec![Waited::Tried(Box::new(removed))]);
+        }
         if let Some(problem) = removed.not_noted {
             return Err(problem);
         }
         waited.push(match removed.is_held {
+            true if note.kind()==Kind::Scrub=>Waited::Not(format!(
+                "A scrub of {key} is unfinished on this remote. Nobody agreed to share with it here. To remove old snapshots from it too, run '{program} scrub {key}'.",
+                key=session.as_str()
+            )),
             true => Waited::Not(format!(
                 "{key} is purged, and this remote still has something of it. Nobody agreed to share with this remote in this clone, so nothing was deleted there: '{program} purge {key}' deletes it there too.",
                 key = session.as_str()
@@ -219,10 +229,21 @@ pub fn look(
 ) -> Result<(), String> {
     let program = asking.program;
     let notes = purging::all(machine, layout).map_err(|error| advice::of_host(&error, program))?;
-    let waits = |note: &Purging| note.kind() == Kind::Purge && note.at_remote(remote).is_some();
-    let ids = notes.known.into_iter().filter(|(_, note)| waits(note));
-    let ids: Vec<SessionId> = ids.map(|(id, _)| id).collect();
-    for session in leaving::purged(machine, layout, &ids, program)?.values() {
+    let waits = |note: &Purging| note.at_remote(remote).is_some();
+    let waiting = notes.known.into_iter().filter(|(_, note)| waits(note));
+    let mut ids = Vec::new();
+    let mut sessions = Vec::new();
+    for (id, note) in waiting {
+        if note.kind() == Kind::Purge {
+            ids.push(id);
+        } else if let Some(session) = note.session()
+            && super::scrubbing::written(machine, layout, &note, program)?
+        {
+            sessions.push(session.clone());
+        }
+    }
+    sessions.extend(leaving::purged(machine, layout, &ids, program)?.into_values());
+    for session in &sessions {
         // A look publishes nothing, so no key is asked.
         let signatures = &mut Signatures::default();
         let removed = remove(
@@ -309,13 +330,7 @@ fn run_of<'a>(
 impl Removed {
     /// Adds to what a sync came to why this is not finished, unless the sync has a problem of its own. That one is the same
     /// then, or has to be solved first.
-    pub(super) fn pass_on(
-        &self,
-        machine: &mut impl Machine,
-        layout: &Layout,
-        asking: &Asking<'_>,
-        done: &mut Synced,
-    ) {
+    pub(super) fn pass_on(&self, done: &mut Synced) {
         if self.ending.is_over() || !done.is_done() {
             return;
         }
@@ -323,13 +338,6 @@ impl Removed {
             .problem
             .clone_from(&self.done.received.problem);
         done.received.words.clone_from(&self.done.received.words);
-        // A sync that finished has forgotten what was remembered before it.
-        let asked = asked(asking);
-        if let Some(stop) = &self.stop
-            && let Ok(run) = run_of(machine, layout, &self.done.received.remote, &asked)
-        {
-            run.remember(machine, stop);
-        }
     }
 }
 
@@ -340,7 +348,7 @@ fn unfinished(published: Published, outcome: Outcome) -> Unfinished {
         Published::KeptMoving => Unfinished::KeptMoving,
         Published::NotSigned => Unfinished::NotSigned,
         Published::Unfit => Unfinished::Unfit,
-        Published::Unreachable => Unfinished::Unreachable,
+        Published::Unreachable | Published::LeftToAnother => Unfinished::Unreachable,
         Published::Done
         | Published::NothingToSend
         | Published::NotSent
@@ -479,6 +487,14 @@ impl Run<'_> {
             if !knows(session, &base.theirs) {
                 return Ok(Came::Over(Ending::NothingThere, base.commit));
             }
+        }
+        if let Some(state) = base.merged.session(session)
+            && !state.purged()
+        {
+            if state.scrubbed().is_empty() {
+                return Ok(Came::Held);
+            }
+            return self.rewrite(machine, session, &base, (may, ordered.as_ref()), done);
         }
         if let Some(basis) = &mut basis {
             basis.ledger.clone_from(&base.head);

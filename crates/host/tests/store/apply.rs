@@ -256,6 +256,71 @@ fn a_session_is_replaced_and_not_appended_to() {
     }
 }
 
+// REQ-NFR-004, REQ-STORE-007: a large import keeps its pack, with the same objects as an unpacked import.
+#[test]
+fn a_large_import_keeps_the_same_objects_in_a_pack() {
+    let of = session(1);
+    let text = redacted(&"x".repeat(16 * 1024 * 1024));
+    let large = snapshot(&of, 1, &text);
+    let mut plan = adding(None, vec![entry(&large.manifest)]);
+    plan.replace_session(&of, None, vec![large.clone()])
+        .unwrap();
+    let missing = Snapshot {
+        manifest: make::manifest(&of, 2, b"missing"),
+        transcript: Transcript::Kept(BlobId::new(&"1".repeat(40)).unwrap()),
+    };
+    let mut bad = adding(None, vec![]);
+    bad.replace_session(&of, None, vec![large, missing])
+        .unwrap();
+
+    for git in crate::reader::gits() {
+        let failed = crate::reader::Noted::new("sha1", &git);
+        let error = Watched::new(failed.host())
+            .apply(&failed.fixture.layout, &bad, Locked::Held)
+            .unwrap_err();
+        assert_eq!(
+            error,
+            StoreError::Host(HostError::GitFailed {
+                operation: "fast-import",
+                status: 128,
+            })
+        );
+        assert!(failed.fixture.refs().is_empty());
+        assert!(leftovers(&failed.fixture).is_empty());
+
+        // A failed Git can already have written unreachable objects. Compare two empty stores.
+        let site = crate::reader::Noted::new("sha1", &git);
+        let mut watched = Watched::new(site.host());
+        let fixture = &site.fixture;
+        moves(watched.apply(&fixture.layout, &plan, Locked::Held));
+        let (_, stream) = watched
+            .git
+            .iter()
+            .find(|(args, _)| args.iter().any(|s| s == "fast-import"))
+            .unwrap();
+        let other = Fixture::new("sha1");
+        let old = [
+            "-c",
+            "core.fsync=loose-object",
+            "-c",
+            "pack.compression=1",
+            "fast-import",
+            "--depth=0",
+            "--quiet",
+        ];
+        plant::git_with(&other.layout.store(), &old, stream);
+        let all = ["cat-file", "--batch-all-objects", "--batch-check"];
+        assert_eq!(fixture.git(&all), other.git(&all));
+        assert!(
+            fixture
+                .git(&["count-objects", "-v"])
+                .lines()
+                .any(|line| line == "packs: 1")
+        );
+        assert!(leftovers(fixture).is_empty());
+    }
+}
+
 // REQ-STORE-007: a snapshot cannot be kept that the store does not have. The report of Git's failure goes unread.
 #[test]
 fn a_failed_import_leaves_nothing_behind() {
@@ -696,4 +761,89 @@ fn locks_that_a_killed_git_left_after_its_work_are_removed() {
     assert_eq!(moves(again), Moves::default());
     assert_eq!(fixture.refs(), refs);
     assert_eq!(leftovers(&fixture), [""; 0]);
+}
+
+// REQ-STORE-007, D72. A failure with no "commit: ok" in the first answer
+// can only be followed by cleanup. No ledger update is sent.
+// model: Store.AnEntryHasItsSnapshot
+#[test]
+fn a_failed_session_transaction_is_followed_only_by_cleanup() {
+    for format in FORMATS {
+        let mut fixture = Fixture::new(format);
+        let (of, text) = (session(1), redacted("one"));
+        let new = snapshot(&of, 1, &text);
+        let mut plan = adding(None, vec![entry(&new.manifest)]);
+        plan.replace_session(&of, None, vec![new]).unwrap();
+        let mut watched = Watched::new(host(&fixture.code));
+        watched.answer = Some(("update-ref", printed("start: ok\n".to_string())));
+        let error = watched
+            .apply(&fixture.layout, &plan, Locked::Held)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            StoreError::Host(HostError::GitFailed {
+                operation: "update-ref",
+                status: -1
+            })
+        ));
+        let sent = watched
+            .git
+            .iter()
+            .filter(|(args, _)| args.iter().any(|a| a == "update-ref"));
+        let texts: Vec<_> = sent
+            .map(|(_, bytes)| std::str::from_utf8(bytes).unwrap())
+            .collect();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert!(texts[0].contains("verify refs/register/ledger\n"));
+        assert!(texts[0].contains("create refs/register/sessions/"));
+        assert!(!texts[0].contains("create refs/register/ledger"));
+        assert!(texts[1].contains("delete refs/register/tmp/"));
+        assert!(!texts[1].contains("refs/register/ledger"));
+        assert_eq!(fixture.head(), None);
+        assert_eq!(fixture.refs(), "");
+    }
+}
+
+// REQ-STORE-007. The second transaction must see exactly what the first one
+// installed. A writer without locks lost the session in between, even though
+// the ledger is still at the expected value.
+// model: Store.AnEntryHasItsSnapshot
+#[test]
+fn a_session_lost_between_the_two_transactions_stops_the_ledger() {
+    for format in FORMATS {
+        let (of, text) = (session(1), redacted("one"));
+        let new = snapshot(&of, 1, &text);
+        let mut plan = adding(None, vec![entry(&new.manifest)]);
+        plan.replace_session(&of, None, vec![new]).unwrap();
+        let measure = Fixture::new(format);
+        let mut watched = Watched::new(host(&measure.code));
+        moves(watched.apply(&measure.layout, &plan, Locked::Unsupported));
+        let updates: Vec<_> = watched
+            .log
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.contains("update-ref"))
+            .map(|(i, _)| i + 1)
+            .collect();
+        let [_, second] = updates[..] else {
+            panic!("{:?}", watched.log)
+        };
+        let mut fixture = Fixture::new(format);
+        let mut watched = Watched::new(host(&fixture.code));
+        let path = fixture.layout.store();
+        let name = register_kernel::names::session_ref(of.id().as_str()).unwrap();
+        watched.before_call = Some((
+            second,
+            Box::new(move || {
+                let first = plant::git_with(&path, &["rev-parse", &name], b"");
+                assert!(!first.trim().is_empty());
+                plant::git_with(&path, &["update-ref", "-d", &name], b"");
+            }),
+        ));
+        let applied = watched.apply(&fixture.layout, &plan, Locked::Unsupported);
+        assert!(watched.before_call.is_none());
+        assert_eq!(applied, Ok(Applied::Moved));
+        assert_eq!(fixture.head(), None);
+        assert_eq!(fixture.refs(), "");
+    }
 }

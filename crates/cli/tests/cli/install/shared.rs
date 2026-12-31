@@ -300,7 +300,10 @@ fn a_hook_that_the_shared_directory_lacks_goes_into_the_configuration() {
     let ([_first, second], shared) = two("--global");
     fs::remove_file(format!("{shared}/post-commit")).unwrap();
     let hooks = crate::everything(&shared);
-    let (found, fix) = ("post-commit is not installed", "gitregister init");
+    let (found, fix) = (
+        "post-commit is not installed",
+        "gitregister init --no-agents",
+    );
     let ran = second.run(&["doctor"]);
     expect(&ran, "git hooks", "fail", found, Some(fix));
     let out = second.ok(&["init", "--no-agents"]);

@@ -405,6 +405,37 @@ fn an_edit_in_a_worktree_inside_is_no_evidence_outside() {
     }
 }
 
+// REQ-LINK-008: whether a status hides the submodule has no bearing on the paths changed by a commit.
+#[test]
+fn a_hidden_submodule_still_changed() {
+    let fixture = Fixture::with_store("sha1");
+    let root = fixture.commit(1, &["root"]);
+    let modules = b"[submodule \"north\"]\n path = mod\n url = ../north\n ignore = all\n";
+    crate::write(&format!("{}/.gitmodules", fixture.code), modules);
+    git(&fixture.code, &["add", ".gitmodules"]);
+    let point_at = |id: &CommitId| {
+        let entry = format!("160000,{},mod", id.as_str());
+        git(
+            &fixture.code,
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+    };
+    point_at(&root);
+    let previous = fixture.commit(10, &[]);
+    point_at(&previous);
+    let commit = fixture.commit(60, &[]);
+    let text = fixture.told(CLAUDE, &root).replace("beds/north.txt", "mod");
+    let transcript = fixture.place("p/s.jsonl", text);
+    let session = claude(CLAUDE_ID);
+    fixture.queue_commit(1, 60, &commit);
+    fixture.stop(2, &session, &transcript);
+    fixture.drain();
+    assert_eq!(
+        fixture.links(&commit),
+        [link(session, "assisted", &["files:1"])]
+    );
+}
+
 // REQ-LINK-005, REQ-LINK-008: the previous change of a path is one of an earlier commit, however far back it is and whatever
 // signs the path has. An edit from before it says nothing.
 #[test]
@@ -516,4 +547,63 @@ fn a_drain_with_commits_leaves_the_code_repository_alone() {
     assert_eq!(crate::Footprint::of(&fixture.code), code);
     let expected = link(codex(CODEX_SUB_ID), "agent", &["env:codex"]);
     assert_eq!(fixture.links(&commit), [expected]);
+}
+
+// REQ-LINK-008, REQ-PRIV-004. In a later round, nominate from this clone's current, bounded redacted facts only.
+#[test]
+fn a_second_worktree_needs_current_facts_and_no_exclusion() {
+    for cache in [
+        "current",
+        "absent",
+        "excluded",
+        "too large",
+        "wrong snapshot",
+    ] {
+        let fixture = Fixture::with_store("sha1");
+        let session = claude(CLAUDE_ID);
+        let inner = format!("{}/inner", fixture.code);
+        git(&fixture.code, &["worktree", "add", "-q", &inner, "side"]);
+        let text = fixture.told(CLAUDE, &fixture.commit(11, &["x"]));
+        let edit = format!("{}/beds/north.txt", fixture.code);
+        let file = format!("{inner}/beds/north.txt");
+        assert!(text.contains(&edit));
+        let transcript = fixture.place("p/s.jsonl", text.replace(&edit, &file));
+        fixture.stop(1, &session, &transcript);
+        fixture.drain();
+        let facts = format!(
+            "{}/state/facts/{}",
+            fixture.register(),
+            session.id().as_str()
+        );
+        let previous = fs::read_to_string(&facts).unwrap();
+        match cache {
+            "absent" => fs::remove_file(&facts).unwrap(),
+            "excluded" => fixture.configure("register.exclude", "other.txt"),
+            "too large" => fs::File::create(&facts)
+                .unwrap()
+                .set_len(32 * 1024 * 1024 + 1)
+                .unwrap(),
+            "wrong snapshot" => {
+                let prior = previous
+                    .split_once(r#""snapshot":""#)
+                    .unwrap()
+                    .1
+                    .split('"')
+                    .next()
+                    .unwrap();
+                let changed = previous.replace(prior, &"a".repeat(prior.len()));
+                fs::write(&facts, changed).unwrap();
+            }
+            _ => {}
+        }
+        let commit = commit_in(&inner, 60, &["beds/north.txt"]);
+        fixture.queue(2, made(&inner, 60, &commit, &[]));
+        fixture.drain();
+        let links = fixture.links(&commit);
+        if cache == "current" {
+            assert_eq!(links, [link(session, "assisted", &["files:1"])]);
+        } else {
+            assert!(links.is_empty(), "{cache}: {links:?}");
+        }
+    }
 }

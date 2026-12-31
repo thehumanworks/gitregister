@@ -344,3 +344,25 @@ fn a_commit_that_is_gone_is_not_asked_for() {
         assert_eq!(is_asked, before != "%H", "{what}");
     }
 }
+
+// REQ-FORGE-003, REQ-NFR-008. A missing message can hide a mark. The addresses and messages are read together.
+#[test]
+fn checking_marks_uses_a_batch_and_fails_closed_on_an_unread_message() {
+    let (fixture, _) = four();
+    let args = ["check", "--policy", "linked", "HEAD~4..HEAD", "--json"];
+    let mut machine = watched(real(&fixture.code));
+    let ran = run_on(&args, &mut machine);
+    assert_eq!(ran.status, 1, "{}", ran.err);
+    let batches: Vec<_> = machine
+        .given
+        .iter()
+        .filter(|(command, _)| command.contains("%B"))
+        .collect();
+    assert_eq!(batches.len(), 1);
+    let (query, ids) = batches[0];
+    assert!(query.contains("%ae") && query.contains("%ce"), "{query}");
+    assert_eq!(ids.lines().count(), 4);
+    let unread = without_messages(&fixture, &args);
+    assert_eq!(unread.status, 2, "{}", unread.err);
+    assert!(unread.json().get("error").is_some());
+}

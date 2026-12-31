@@ -1,5 +1,11 @@
 //! Running a program to its end.
 
+mod fetch;
+#[cfg(test)]
+mod fetch_tests;
+mod reflog;
+mod summaries;
+
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
@@ -31,8 +37,14 @@ const STEP: Duration = Duration::from_millis(5);
 /// The most that is read of the answer of a program that has only some time. It is a few paths.
 const MAX_SHORT_BYTES: usize = 64 * 1024;
 
-/// How long it is waited for the end of the programs that were killed. Each that can end does so at once.
+/// How long the caller waits for programs that were killed.
 const TIME_TO_END: Duration = Duration::from_millis(100);
+
+/// A killed program can take several turns of the scheduler to exit under load. Only the
+/// background thread has this extra time. It too must stop if a mount never answers.
+const TIME_TO_REAP: Duration = Duration::from_secs(1);
+
+const REAP_STEP: Duration = Duration::from_millis(1);
 
 /// What to do once when a program is still at work after some time.
 pub(crate) struct Late<'a> {
@@ -40,11 +52,25 @@ pub(crate) struct Late<'a> {
     pub(crate) tell: &'a mut dyn FnMut(),
 }
 
+/// A bound only on fetching into the store. Never take the terminal away from an interactive Git.
+pub(crate) struct Fetch {
+    pub(crate) time: Duration,
+    pub(crate) foreground: bool,
+}
+
 /// Runs `command` with `stdin` as its input and gives what it wrote. When there is no answer the program
 /// is ended before this returns.
 pub(crate) fn capture(command: Command, program: &str, stdin: &[u8]) -> Result<Output, HostError> {
     let mut stdout = Vec::new();
-    let ended = capture_into(command, program, stdin, Lent::Nothing, None, &mut stdout)?;
+    let ended = capture_into(
+        command,
+        program,
+        stdin,
+        Lent::Nothing,
+        None,
+        (Capture::All, &mut stdout),
+        None,
+    )?;
     Ok(ended.with(stdout))
 }
 
@@ -69,10 +95,22 @@ pub(crate) enum Lent {
     Nothing,
     /// As its standard input. The file is empty, and the program gets no other input.
     Input(File),
+    /// A complete stream on standard input, with the store lock, when held, on standard error (D31).
+    Import {
+        input: File,
+        lock: Option<File>,
+    },
     /// As its standard error. What the program writes there is lost.
     Errors(File),
     /// As its standard output. What the program writes there is in the file, and nobody waits for others that have it too.
     Output(File),
+}
+
+/// Only these two Git outputs contain repeated first lines of commit messages that we can discard as we read.
+pub(crate) enum Capture {
+    All,
+    Blame,
+    Actions,
 }
 
 /// The same for a program that is lent a file or can wait for a person, and what it writes takes the place of what is in
@@ -83,7 +121,8 @@ pub(crate) fn capture_into(
     stdin: &[u8],
     lent: Lent,
     late: Option<Late<'_>>,
-    stdout: &mut Vec<u8>,
+    (capture, stdout): (Capture, &mut Vec<u8>),
+    fetch: Option<Fetch>,
 ) -> Result<Ended, HostError> {
     stdout.clear();
     let given = if stdin.is_empty() {
@@ -94,16 +133,20 @@ pub(crate) fn capture_into(
     let (input, output, errors) = match lent {
         Lent::Nothing => (given, Stdio::piped(), Stdio::piped()),
         Lent::Input(file) => (Stdio::from(file), Stdio::piped(), Stdio::piped()),
+        Lent::Import { input, lock } => (
+            Stdio::from(input),
+            Stdio::piped(),
+            lock.map_or_else(Stdio::piped, Stdio::from),
+        ),
         Lent::Errors(file) => (given, Stdio::piped(), Stdio::from(file)),
         Lent::Output(file) => (given, Stdio::from(file), Stdio::piped()),
     };
-    let mut child = command
-        .stdin(input)
-        .stdout(output)
-        .stderr(errors)
-        .spawn()
-        .map_err(HostError::io("start", program))?;
-    let ended = converse(&mut child, program, stdin, late, stdout);
+    command.stdin(input).stdout(output).stderr(errors);
+    if let Some(bound) = fetch {
+        return fetch::run(command, stdin, stdout, bound);
+    }
+    let mut child = command.spawn().map_err(HostError::io("start", program))?;
+    let ended = converse(&mut child, program, stdin, late, capture, stdout);
     if ended.is_err() {
         // It may have ended already; then there is nothing to do.
         let _ = child.kill();
@@ -119,6 +162,7 @@ fn converse(
     program: &str,
     stdin: &[u8],
     late: Option<Late<'_>>,
+    capture: Capture,
     stdout: &mut Vec<u8>,
 ) -> Result<Ended, HostError> {
     let failed = |operation| HostError::io(operation, program);
@@ -138,12 +182,17 @@ fn converse(
     if let Some(late) = late {
         tell_when_late(child, late).map_err(failed("wait for"))?;
     }
+    let mut count = 0;
     if let Some(pipe) = child.stdout.take() {
-        pipe.take(MAX_OUTPUT_BYTES.saturating_add(1))
-            .read_to_end(stdout)
-            .map_err(failed("read the output of"))?;
+        let mut input = pipe.take(MAX_OUTPUT_BYTES.saturating_add(1));
+        count = match capture {
+            Capture::All => input.read_to_end(stdout),
+            Capture::Blame => summaries::skip(input, stdout),
+            Capture::Actions => reflog::actions(input, stdout),
+        }
+        .map_err(failed("read the output of"))?;
     }
-    if stdout.len() as u64 > MAX_OUTPUT_BYTES {
+    if count as u64 > MAX_OUTPUT_BYTES {
         return Err(HostError::OutputTooLarge {
             program: program.to_string(),
             limit: MAX_OUTPUT_BYTES,
@@ -281,19 +330,105 @@ impl Timed {
     }
 }
 
-/// Kills those of the programs that are still at work, and takes their status. One that cannot end is left to the system,
-/// which ends it as soon as it can.
-fn kill_all(children: impl Iterator<Item = Child>) {
-    let mut children: Vec<Child> = children.collect();
-    children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
-    for child in &mut children {
-        let _ = child.kill();
+/// Ends a program started with `process_group(0)` whose status has not been taken, and anything still in
+/// its group. Until that status is taken nobody else can get its number. The shell first has to join that
+/// group (or it fails to start), then signals only its own group, even if it has meanwhile been delayed.
+/// If the shell cannot start or does not answer we can still end the leader.
+pub(crate) fn end_group(leader: Child) {
+    let shell = join_group(&leader);
+    finish_group(leader, shell);
+}
+
+fn join_group(leader: &Child) -> Option<Child> {
+    use std::os::unix::process::CommandExt;
+
+    let join = |group| {
+        Command::new("/bin/sh")
+            .process_group(group)
+            .env_clear()
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .args(["-c", "kill -s KILL 0"])
+            .spawn()
+            .ok()
+    };
+    i32::try_from(leader.id())
+        .ok()
+        .filter(|&id| id > 1)
+        .and_then(join)
+}
+
+fn finish_group(leader: Child, shell: Option<Child>) {
+    let mut joined: Vec<_> = shell.into_iter().collect();
+    let start = Instant::now();
+    reap_by(&mut joined, start + STEP, REAP_STEP);
+    if !joined.is_empty() {
+        // A shell may have joined but not run yet. Start the backup early so both have the
+        // rest of the same deadline, then the time we spend ending the leader.
+        joined.extend(join_group(&leader));
+        reap_by(&mut joined, start + TIME_TO_END, REAP_STEP);
     }
-    let end = Instant::now() + TIME_TO_END;
-    for child in &mut children {
-        while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
-            sleep(Duration::from_millis(1));
+    stop(std::iter::once(leader), joined);
+}
+
+/// Kills those of the programs that are still at work, and takes their status.
+fn kill_all(children: impl Iterator<Item = Child>) {
+    stop(children, Vec::new());
+}
+
+fn stop(children: impl Iterator<Item = Child>, mut pending: Vec<Child>) {
+    for mut child in children {
+        if matches!(child.try_wait(), Ok(None)) {
+            let _ = child.kill();
+            pending.push(child);
         }
+    }
+    reap_by(&mut pending, Instant::now() + TIME_TO_END, REAP_STEP);
+    if !pending.is_empty() {
+        let late = LateChildren(pending);
+        let _ = Builder::new().spawn(move || late.finish());
+    }
+}
+
+struct LateChildren(Vec<Child>);
+
+impl LateChildren {
+    fn finish(mut self) {
+        // A joined shell can still signal its own group safely. Reserve half the time for
+        // taking its status if we must kill it ourselves.
+        let start = Instant::now();
+        reap_by(&mut self.0, start + TIME_TO_REAP / 2, TIME_TO_END);
+        self.kill();
+        reap_by(&mut self.0, start + TIME_TO_REAP, TIME_TO_END);
+    }
+
+    fn kill(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+        }
+    }
+}
+
+impl Drop for LateChildren {
+    fn drop(&mut self) {
+        // Even if the thread cannot start, never abandon a joined shell without a signal.
+        self.kill();
+    }
+}
+
+fn reap_by(children: &mut Vec<Child>, end: Instant, longest: Duration) {
+    let mut pause = REAP_STEP;
+    while !children.is_empty() {
+        // Check the clock first, so a delay across the deadline still gets a final sweep.
+        let left = end.saturating_duration_since(Instant::now());
+        children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+        if left.is_zero() || children.is_empty() {
+            return;
+        }
+        sleep(left.min(pause));
+        pause = longest.min(pause * 2);
     }
 }
 
@@ -345,6 +480,63 @@ fn finish<T: Default>(job: Option<Job<T>>) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // REQ-NFR-008. The first shell joined but did not get to send its signal. Even after the
+    // leader has exited, another member must be killed. Keep a handle so the test can reap it.
+    #[test]
+    fn a_delayed_shell_cannot_spare_the_rest_of_the_group() {
+        use std::os::unix::process::CommandExt;
+
+        let hold = |group, script| {
+            Command::new("/bin/sh")
+                .args(["-c", script])
+                .process_group(group)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let mut leader = hold(0, "read line");
+        let group = i32::try_from(leader.id()).unwrap();
+        let mut member = hold(group, "read line");
+        let delayed = hold(group, "read line; kill -s KILL 0");
+        leader.kill().unwrap();
+        finish_group(leader, Some(delayed));
+        let end = Instant::now() + Duration::from_secs(10);
+        while member.try_wait().unwrap().is_none() && Instant::now() < end {
+            sleep(STEP);
+        }
+        drop(member.stdin.take());
+        assert_eq!(member.wait().unwrap().signal(), Some(9));
+    }
+
+    // REQ-CAPTURE-008, REQ-NFR-004. A late child still needs its status taken. An open stat
+    // file follows that task only, even if its PID is reused. A zombie still answers a read.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_killed_at_the_deadline_is_reaped() {
+        use std::os::unix::fs::FileExt;
+
+        if !std::path::Path::new("/proc/self/stat").exists() {
+            return;
+        }
+        let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+        let input = child.stdin.take().unwrap();
+        let stat = File::open(format!("/proc/{}/stat", child.id())).unwrap();
+        let read = || stat.read_at(&mut [0], 0);
+        assert_eq!(read().unwrap(), 1);
+        // Keep the input open so that only the final kill can end it.
+        stop(std::iter::empty(), vec![child]);
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            match read() {
+                Err(error) if error.raw_os_error() == Some(3) => return, // ESRCH
+                Ok(1) => sleep(STEP),
+                other => panic!("unexpected stat read: {other:?}"),
+            }
+        }
+        drop(input);
+        panic!("the late child was not reaped");
+    }
 
     // REQ-LEDGER-004: it is told of a program at work, once, and never of one that has ended, however late that was.
     #[test]

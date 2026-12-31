@@ -46,7 +46,10 @@ impl Setting {
         let [command] = self.commands.as_slice() else {
             return None;
         };
-        (self.is_whole(hook)).then(|| hook.configured(command))?
+        let program = hook.configured(command)?;
+        // An older command belongs to us, but init must upgrade it before it sees push input.
+        let [(_, current), _] = hook.configuration(&program);
+        (self.is_whole(hook) && &current == command).then_some(program)
     }
 
     /// Whether there is an event without its command, at which Git gives up.

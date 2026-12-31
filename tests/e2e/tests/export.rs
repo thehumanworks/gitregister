@@ -193,8 +193,9 @@ fn the_records_are_those_of_the_example() {
             let path = format!("fixtures/agent-trace-{}.jsonl", format.name());
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
             let example = std::fs::read_to_string(path).unwrap_or_default();
-            let version = repo.register(&["--version"]).ok().out();
-            let version = version.trim_end().strip_prefix("gitregister ").unwrap();
+            let version = env!("CARGO_PKG_VERSION");
+            let document = repo.register(&["--version", "--json"]).ok().json();
+            assert_eq!(document.at("version").text(), version);
             assert_eq!(run.out(), example.replace("@VERSION@", version));
             assert_eq!(
                 run.err(),

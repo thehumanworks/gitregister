@@ -156,7 +156,7 @@ origin: shared
 Whoever can read the repository at these URLs can read what is sent.
 gitregister cannot see who that is.
 What was sent cannot be taken back from a copy that somebody made.
-See what would be sent: git register sync --dry-run origin
+See what would be sent: gitregister sync --dry-run origin
 ";
 
 // REQ-SYNC-001: a look records nothing and makes nothing.

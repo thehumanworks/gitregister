@@ -893,3 +893,21 @@ fn the_trailer_stands_only_where_an_agent_wrote_the_message() {
     .ok();
     assert_eq!(message(&repo), "No name");
 }
+
+// REQ-LINK-008, SessionEvidence.OnlyDirectEvidence. All hook events are in the main worktree.
+// The commit has no marker and arrives after the session was captured in an earlier drain.
+#[test]
+fn an_absolute_edit_is_evidence_in_a_second_worktree() {
+    let sandbox = Sandbox::with_agents();
+    let repo = registered(&sandbox);
+    let there = sandbox.worktree(&repo, "other");
+    for (n, program) in [(1, Program::ClaudeCode), (2, Program::Codex)] {
+        let mut agent = started(&sandbox, program, &repo.dir, n);
+        let path = format!("side-{n}.txt");
+        agent.edit(&there.dir.join(&path), "from the main worktree\n");
+        agent.end();
+        repo.register(&["drain"]).ok();
+        let commit = there.commit_by_hand(&[&path], "In the other worktree");
+        there.assert_links(&commit, &[assisted(&agent, 1)]);
+    }
+}

@@ -13,7 +13,7 @@ use crate::place::{list, there};
 pub const MAX_LOOKED: usize = 50_000;
 
 /// The first file that says that it is of the session, the likely places first and then every folder. When there is none it
-/// can be a file that has the right name and leads out of the folders: that one was not read. At most `most` entries of
+/// can be a file that has the right name and cannot be read, or else one that leads out of the folders: that one was not read. At most `most` entries of
 /// directories are looked at, beside those of the likely places.
 pub fn find(
     places: &mut Places,
@@ -31,6 +31,7 @@ pub fn find(
     let mut search = Search {
         session,
         looked: 0,
+        unread: None,
         outside: None,
     };
     let today = Moment::from_seconds(host.now() / 1_000_000_000);
@@ -51,7 +52,7 @@ pub fn find(
         let names: Vec<String> = names.map(|entry| entry.name).collect();
         for candidate in everywhere(host, session, &folder, names) {
             if search.looked >= most {
-                return Ok(search.outside);
+                return Ok(search.other());
             }
             match search.at(places, host, candidate) {
                 Ok(Some(found)) => return Ok(Some(found)),
@@ -61,7 +62,7 @@ pub fn find(
             }
         }
     }
-    Ok(search.outside)
+    Ok(search.other())
 }
 
 /// Where the first file of a session lies as a rule.
@@ -129,11 +130,18 @@ struct Search<'s> {
     session: &'s SessionKey,
     /// How many entries of directories it has looked at.
     looked: usize,
-    /// A file with the right name that leads out of the folders.
+    /// A file with the right name that cannot be read.
+    unread: Option<String>,
+    /// One that leads out of the folders.
     outside: Option<String>,
 }
 
 impl Search<'_> {
+    /// What there is when no file says that it is of the session.
+    fn other(self) -> Option<String> {
+        self.unread.or(self.outside)
+    }
+
     /// The first file at a candidate that says that it is of the session.
     fn at(
         &mut self,
@@ -151,7 +159,9 @@ impl Search<'_> {
                 Ok(Some(started)) if started.session == *self.session => return Ok(Some(path)),
                 Ok(_) => {}
                 Err(error) if error.is_not_found() => {}
-                Err(error) => return Err(error),
+                Err(_) => {
+                    self.unread.get_or_insert(path);
+                }
             }
         }
         Ok(None)
@@ -315,5 +325,40 @@ mod tests {
         let places = &mut Places::default();
         let format = Format::ClaudeCodeJsonl;
         assert!(!places.folders.have(&mut host, format, link));
+    }
+
+    // REQ-LINK-008 (ARCHITECTURE section 5.3, DECISIONS D102): a file with the right name that cannot be read is that of the session as
+    // far as anybody knows, and does not end the search. One that says so itself comes first, and one outside the folders last.
+    #[test]
+    fn a_file_that_cannot_be_read_is_found_last() {
+        let at = |project: &str| format!("/me/.claude/projects/{project}/s.jsonl");
+        // The likely place of the session, a link out of the folders, and two of other projects.
+        let [likely, link, unread, readable] = ["-w", "-a", "-b", "-c"].map(at);
+        for (are_there, expected) in [
+            (&[&likely, &link, &unread, &readable][..], Some(&readable)),
+            (&[&likely, &link, &unread], Some(&likely)),
+            (&[&link, &unread], Some(&unread)),
+            (&[&link], Some(&link)),
+            (&[], None),
+        ] {
+            let mut host = host(&[
+                ("/me/.claude/projects/-a/x.jsonl", claude("x")),
+                ("/else/s.jsonl", claude("s")),
+            ]);
+            for path in are_there {
+                if **path == readable {
+                    host.write_file_atomic(path, claude("s").as_bytes())
+                        .unwrap();
+                } else if **path == link {
+                    host.links.insert(link.clone(), "/else/s.jsonl".to_string());
+                } else {
+                    // Its name is that of a file, and to read it fails.
+                    let file = host.metadata("/else/s.jsonl").unwrap();
+                    host.create_dir(path).unwrap();
+                    host.metadata.insert(path.to_string(), file);
+                }
+            }
+            assert_eq!(found(&mut host, "claude-code:s", 99).as_ref(), expected);
+        }
     }
 }

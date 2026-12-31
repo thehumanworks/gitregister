@@ -65,6 +65,8 @@ pub struct FakeHost {
     /// Symbolic links and the absolute paths that they lead to. They count when something is read or looked at; what
     /// writes does not know them.
     pub links: BTreeMap<String, String>,
+    /// A place at which the filesystem does not answer.
+    pub late_resolution: Option<String>,
     /// The arguments of each background start, in order.
     pub spawned: Vec<Vec<String>>,
     /// Why the next requests for a lock fail, in order: with an error, which is not the answer that there are no locks.
@@ -305,6 +307,60 @@ impl Host for FakeHost {
         self.write_file_atomic(path, bytes)
     }
 
+    fn create_directory(&mut self, path: &str) -> Result<bool, HostError> {
+        self.begin();
+        if self.files.contains_key(path)
+            || self.dirs.contains(path)
+            || self.links.contains_key(path)
+        {
+            return Ok(false);
+        }
+        self.create_dir(path)?;
+        self.metadata.insert(
+            path.to_string(),
+            Metadata {
+                mode: 0o700,
+                kind: EntryKind::Dir,
+                modified: self.now,
+                size: 0,
+            },
+        );
+        Ok(true)
+    }
+
+    fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.begin();
+        if !self.dirs.contains(directory) {
+            return Err(refusal("write", path, ErrorKind::NotFound));
+        }
+        self.put("write", path, bytes.to_vec())?;
+        if let Some(metadata) = self.metadata.get_mut(directory) {
+            metadata.modified = self.now;
+        }
+        Ok(())
+    }
+
+    fn remove_temporaries(&mut self, directory: &str, age: u64) -> Result<u64, HostError> {
+        self.begin();
+        let mut count = 0u64;
+        if self.describe(directory, directory)?.kind != EntryKind::Dir {
+            return Ok(0);
+        }
+        for entry in self.entries(directory)? {
+            if entry.kind != EntryKind::File || !files::is_private_temporary(entry.name.as_ref()) {
+                continue;
+            }
+            let file = format!("{directory}/{}", entry.name);
+            let info = self.describe(&file, &file)?;
+            if self.now.saturating_sub(info.modified) > age {
+                self.files.remove(&file);
+                self.metadata.remove(&file);
+                count = count.saturating_add(1);
+            }
+        }
+        Ok(count)
+    }
+
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
         self.begin();
         if self.files.contains_key(path) || self.dirs.contains(path) {
@@ -388,10 +444,13 @@ impl Host for FakeHost {
         })
     }
 
-    fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
+    fn remove_if_present(&mut self, path: &str) -> Result<bool, HostError> {
         self.begin();
-        self.files.remove(path);
-        Ok(())
+        Ok(self.files.remove(path).is_some())
+    }
+
+    fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
+        self.remove_if_present(path).map(drop)
     }
 
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
@@ -405,6 +464,7 @@ impl Host for FakeHost {
             return Err(refusal("remove", path, ErrorKind::DirectoryNotEmpty));
         }
         self.dirs.remove(path);
+        self.metadata.remove(path);
         Ok(())
     }
 
@@ -469,6 +529,9 @@ impl Host for FakeHost {
 
     fn resolve(&mut self, path: &str) -> Result<String, HostError> {
         self.begin();
+        if self.late_resolution.as_deref() == Some(path) {
+            return Err(refusal("resolve", path, ErrorKind::TimedOut));
+        }
         let target = self.follow(&self.absolute(path)?);
         match self.files.contains_key(&target) || self.dirs.contains(&target) {
             true => Ok(target),
@@ -478,6 +541,9 @@ impl Host for FakeHost {
 
     fn read_link(&mut self, path: &str) -> Result<String, HostError> {
         self.begin();
+        if self.late_resolution.as_deref() == Some(path) {
+            return Err(refusal("resolve", path, ErrorKind::TimedOut));
+        }
         let refused = |kind| Err(refusal("read the symbolic link", path, kind));
         match self.links.get(path) {
             Some(target) => Ok(target.clone()),

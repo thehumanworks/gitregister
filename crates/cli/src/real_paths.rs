@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use register_host::Host;
+use register_host::{Host, HostError};
 
 /// The most links that are followed by what they say in one path. The system stops at about as many.
 const MAX_LINKS: usize = 40;
@@ -22,6 +22,8 @@ enum Seen {
     /// A symbolic link to nothing, and what it says.
     Link(String),
     Missing,
+    /// Unlike a missing file this might still be a link to anywhere.
+    Late,
 }
 
 impl RealPaths {
@@ -29,7 +31,25 @@ impl RealPaths {
     /// the rest as it is written, and a link to nothing by what it says. `..` goes up from where a link leads, as it does
     /// for the program that used the path.
     pub fn of(&mut self, host: &mut impl Host, path: &str) -> String {
-        self.walk(host, path).0
+        self.on_time(host, path).unwrap_or_else(|| path.to_string())
+    }
+
+    /// Like `of`, but never treat a timeout as evidence of where a file lies.
+    pub fn on_time(&mut self, host: &mut impl Host, path: &str) -> Option<String> {
+        self.walk(host, path).map(|(real, _)| real)
+    }
+
+    /// For the scope of a session, uncertain paths retain their `..` or relative name. For a timeout
+    /// give no name at all. The scope check counts every non-absolute name as outside.
+    pub fn for_scope(&mut self, host: &mut impl Host, path: &str) -> String {
+        if !path.starts_with('/') {
+            return path.to_string();
+        }
+        match self.walk(host, path) {
+            Some((real, true)) => real,
+            Some((_, false)) => path.to_string(),
+            None => String::new(),
+        }
     }
 
     /// The same for a place that has to be certain. None for a path that is not absolute, and for one that goes up from a
@@ -38,11 +58,11 @@ impl RealPaths {
         if !path.starts_with('/') {
             return None;
         }
-        let (real, is_certain) = self.walk(host, path);
+        let (real, is_certain) = self.walk(host, path)?;
         is_certain.then_some(real)
     }
 
-    fn walk(&mut self, host: &mut impl Host, path: &str) -> (String, bool) {
+    fn walk(&mut self, host: &mut impl Host, path: &str) -> Option<(String, bool)> {
         // Without the `/` of the root, so that a name can always be added.
         let mut real = String::new();
         // How many names at its end are not there.
@@ -68,6 +88,7 @@ impl RealPaths {
                 continue;
             }
             match self.look(host, &real) {
+                Seen::Late => return None,
                 Seen::At(found) => real = found,
                 Seen::Link(target) if links < MAX_LINKS => {
                     links += 1;
@@ -80,7 +101,7 @@ impl RealPaths {
         if real.is_empty() {
             real.push('/');
         }
-        (real, is_certain)
+        Some((real, is_certain))
     }
 
     fn look(&mut self, host: &mut impl Host, path: &str) -> Seen {
@@ -89,8 +110,18 @@ impl RealPaths {
         }
         let seen = match host.resolve(path) {
             Ok(found) => Seen::At(found.trim_end_matches('/').to_string()),
-            // What cannot be looked at is taken as it is written, like what is not there.
-            Err(_) => host.read_link(path).map_or(Seen::Missing, Seen::Link),
+            Err(HostError::Io {
+                kind: std::io::ErrorKind::TimedOut,
+                ..
+            }) => Seen::Late,
+            Err(_) => match host.read_link(path) {
+                Ok(target) => Seen::Link(target),
+                Err(HostError::Io {
+                    kind: std::io::ErrorKind::TimedOut,
+                    ..
+                }) => Seen::Late,
+                Err(_) => Seen::Missing,
+            },
         };
         self.known.insert(path.to_string(), seen.clone());
         seen
@@ -186,5 +217,25 @@ mod tests {
             let found = RealPaths::default().of(&mut host, &format!("/{first}/x"));
             assert_eq!(found, last);
         }
+    }
+
+    // REQ-PRIV-004, REQ-NFR-008. Even a lexical name in this repository could lead out of it.
+    #[test]
+    fn a_dead_mount_is_neither_a_missing_file_nor_a_place_to_share() {
+        use register_core::capture::{Neutral, scope};
+
+        let mut host = FakeHost::new();
+        host.write_file_atomic("/w/hung/file", b"").unwrap();
+        host.late_resolution = Some("/w/hung".to_string());
+        let file = "/w/hung/file";
+        let mut paths = RealPaths::default();
+        assert!(paths.certain(&mut host, file).is_none());
+        let roots = ["/w".to_string()];
+        let files = crate::worktrees::resolve(&mut host, &[file.to_string()], &mut paths);
+        let neutral = Neutral::new(&[], &[], &[], &roots);
+        assert_eq!(scope(&roots, &files, &roots, &neutral).as_str(), "mixed");
+        host.late_resolution = None;
+        let mut fresh = RealPaths::default();
+        assert_eq!(fresh.certain(&mut host, file).as_deref(), Some(file));
     }
 }

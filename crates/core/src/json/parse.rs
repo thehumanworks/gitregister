@@ -183,11 +183,9 @@ impl Reader<'_> {
         let mut text = String::new();
         loop {
             // Everything up to the next quote, backslash or control character stands for itself.
-            let plain_len = self
-                .rest
-                .bytes()
-                .position(|byte| byte == b'"' || byte == b'\\' || byte < 0x20)
-                .unwrap_or(self.rest.len());
+            let plain_len = super::before(self.rest.as_bytes(), |&byte| {
+                (byte == b'"') | (byte == b'\\') | (byte < 0x20)
+            });
             let (plain, after) = self
                 .rest
                 .split_at_checked(plain_len)

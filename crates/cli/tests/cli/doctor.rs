@@ -6,6 +6,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use register_core::json::Json;
+use register_core::sync::sign::SETTINGS;
 use register_host::fake::{Call, FakeHost};
 use register_host::{HOOK_PROBE, Host, HostError, Mode, Output as GitOutput, RealHost, Repo};
 use register_kernel::names::LEDGER_REF;
@@ -285,6 +286,31 @@ fn without_a_repository_the_rest_is_skipped() {
     );
 }
 
+// REQ-INST-003, REQ-INST-005: over what the Git of a drain left of a deleted register `doctor` gives the advice of `init`, and it works.
+#[test]
+fn over_the_pieces_of_a_deleted_register_it_says_what_init_says() {
+    for file in ["", "tmp_idx_a1b2c3", "pack-1.keep"] {
+        let fixture = Fixture::new("sha1");
+        let store = fixture.store();
+        fs::create_dir_all(format!("{store}/objects/pack")).unwrap();
+        if !file.is_empty() {
+            write(&format!("{store}/objects/pack/{file}"), b"PACK");
+        }
+        let ran = fixture.run(&["doctor"]);
+        let found = format!("what is left of a deleted register is in the way, in {store:?}");
+        let fix = "'gitregister uninstall --delete-data' removes it; then run 'gitregister init'";
+        expect(&ran, "store", "fail", &found, Some(fix));
+        assert_eq!(ran.status, 1);
+        let init = fixture.run(&["init"]).err;
+        assert!(init.contains(&found) && init.contains(fix), "{init}");
+
+        let ran = fixture.run(&["uninstall", "--delete-data"]);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        assert_eq!(fixture.run(&["init"]).status, 0);
+        expect(&fixture.run(&["doctor"]), "store", "ok", &store, None);
+    }
+}
+
 // REQ-INST-003: warnings alone give 0.
 #[test]
 fn without_a_register_it_warns() {
@@ -492,24 +518,39 @@ fn the_lock_is_free_or_held_or_not_supported() {
     host.write_file_atomic("/code/.git/register/lock", b"")
         .unwrap();
     host.without_locks = true;
+    host.expect(
+        Call::run("git-register", &["--version"], b""),
+        Err(HostError::ProgramNotFound {
+            program: "git-register".to_string(),
+        }),
+    );
+    let none = GitOutput {
+        status: 1,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
     // The three questions about hooks.
     let hooks_path = "config --get --type=path -z core.hooksPath";
     let settings = "config --get-regexp --local -z ^hook\\.gitregister-";
     for args in [hooks_path, settings] {
         let args: Vec<&str> = args.split(' ').collect();
-        let none = GitOutput {
-            status: 1,
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        };
-        host.expect(Call::git(Repo::Code, &args, b""), Ok(none));
+        host.expect(Call::git(Repo::Code, &args, b""), Ok(none.clone()));
     }
     let listed = printed("gitregister-probe\n");
     host.expect(Call::git(Repo::Code, &HOOK_PROBE, b""), listed);
-    let ran = run_on(&["doctor"], &mut fake(host, Ok(layout())));
+    // No signing or sharing settings in this repository.
+    let remotes = r"^(register\..*\.(share|fetch|commits|auto)|remote\..*)$";
+    for keys in [SETTINGS, &format!("{remotes}|{SETTINGS}")] {
+        let args = ["config", "--get-regexp", "-z", keys];
+        host.expect(Call::git(Repo::Code, &args, b""), Ok(none.clone()));
+    }
+    let mut machine = fake(host, Ok(layout()));
+    let ran = run_on(&["doctor"], &mut machine);
     let fix = Some("keep the repository on a local disk");
     expect(&ran, "lock", "warn", "this filesystem has no locks", fix);
-    assert_eq!(ran.status, 0);
+    assert_eq!(ran.status, 0, "{}", ran.out);
+    assert_eq!(machine.host.unexpected(), &[]);
+    assert_eq!(machine.host.missing(), 0);
 }
 
 /// What is found in the store when there is only this, and its count: temporary refs, locks, crash reports, files, and
@@ -549,9 +590,12 @@ pub fn leave(store: &str, path: &str) {
 fn leftovers_are_counted_by_kind() {
     let fixture = Fixture::with_store("sha1");
     let store = fixture.store();
-    let warns = |found: &str| {
+    let warns = |found: &str, locked: bool| {
         let ran = fixture.run(&["doctor"]);
-        assert_eq!(ran.status, 0);
+        assert_eq!(ran.status, if locked { 2 } else { 0 });
+        if locked {
+            assert!(ran.out.contains(".lock"));
+        }
         expect(&ran, "leftovers", "warn", found, Some("gitregister repair"));
     };
     for (path, count) in LEFTOVERS {
@@ -563,7 +607,10 @@ fn leftovers_are_counted_by_kind() {
             ),
             false => String::new(),
         };
-        warns(&(leftovers_say(count) + &file));
+        warns(
+            &(leftovers_say(count) + &file),
+            path.starts_with("refs/") && path.ends_with(".lock"),
+        );
         if path.contains("/tmp/") {
             git(&store, &["update-ref", "-d", path]);
         } else if path.contains("/signing/") {
@@ -580,7 +627,7 @@ fn leftovers_are_counted_by_kind() {
         "; the file {:?} is of a `git gc` that is at work or was interrupted",
         format!("{store}/gc.pid.lock")
     );
-    warns(&(leftovers_say([1, 6, 1, 4, 1]) + &files));
+    warns(&(leftovers_say([1, 6, 1, 4, 1]) + &files), true);
 }
 
 // REQ-INST-003, DECISIONS D80: a pack without its index is named, and so is the file of the `git gc` that it waits for.
@@ -633,7 +680,7 @@ fn a_file_that_is_no_object_is_named() {
     let before = fixture.everything();
     let says = |rest: &str| {
         let first = format!("; the file {:?}{rest}", single("12"));
-        let found = leftovers_say([0; 5]) + &first;
+        let found = leftovers_say([0, 0, 0, 1, 0]) + &first;
         let fix = Some("gitregister repair");
         expect(&fixture.run(&["doctor"]), "leftovers", "warn", &found, fix);
     };
@@ -645,6 +692,61 @@ fn a_file_that_is_no_object_is_named() {
     // What is in a directory of another name is no object of anybody.
     write(&format!("{store}/objects/xy/{}", "1".repeat(38)), b"");
     says(" (and 1 more) is damaged: Git finds no object in it");
+}
+
+// REQ-INST-003, REQ-STORE-007, D31. A live fetch and a killed one can leave exactly
+// the same file. Report its presence without guessing whose it is or printing it.
+#[test]
+fn a_keep_that_mentions_fetch_is_neither_a_fault_nor_ours_to_remove() {
+    let fixture = Fixture::with_store("sha1");
+    let directory = format!("{}/objects/pack", fixture.store());
+    let kept = format!("{directory}/pack-1.keep");
+    let content = b"fetch-pack 1234 on private-machine\n";
+    write(&kept, content);
+    for (i, other) in [
+        "fetch-pack 1234 on private-machine",
+        "fetch-pack 0 on private-machine\n",
+        "fetch-pack unknown on private-machine\n",
+        "fetch-pack 1234 on very-long-name-outside-the-64-byte-limit-for-reading-a-keep-file\n",
+        "fetch-pack 1234 on private-machine\nuser note\n",
+        "private reason\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        write(
+            &format!("{directory}/pack-other-{i}.keep"),
+            other.as_bytes(),
+        );
+    }
+    let doctor = fixture.run(&["doctor"]);
+    expect(
+        &doctor,
+        "leftovers",
+        "ok",
+        "none. 1 .keep file mentions fetch-pack",
+        None,
+    );
+    assert_eq!(doctor.status, 0, "{}", doctor.out);
+    assert!(!doctor.out.contains("private-machine"));
+    let report = fixture.run(&["doctor", "--json"]);
+    assert!(!report.out.contains("private-machine"));
+    assert!(
+        report.out.contains("1 .keep file mentions fetch-pack"),
+        "{}",
+        report.out
+    );
+    assert_eq!(fixture.run(&["repair"]).status, 0);
+    assert_eq!(fs::read(&kept).unwrap(), content);
+    let other = format!("{directory}/pack-2.keep");
+    write(&other, b"fetch-pack 1 on lab\n");
+    expect(
+        &fixture.run(&["doctor"]),
+        "leftovers",
+        "ok",
+        "2 .keep files mention fetch-pack",
+        None,
+    );
 }
 
 // REQ-INST-003, DECISIONS D31: what the next write would leave alone gives no warning.
@@ -807,7 +909,8 @@ fn a_ref_in_the_way_of_the_register_is_named_and_the_fix_says_how_it_goes() {
             &found,
             Some("gitregister repair"),
         );
-        assert_eq!(ran.status, 1);
+        assert_eq!(ran.status, 2);
+        assert!(ran.out.contains("refs/register/ledger.lock"));
         let ran = fixture.run(&["repair"]);
         assert_eq!(ran.status, 2, "{}", ran.out);
         let commands = ran.out.split("delete it with: ").skip(1);
@@ -880,6 +983,54 @@ fn a_lock_that_cannot_be_taken_is_a_failure_with_its_reason() {
     assert_eq!(ran.status, 1);
 }
 
+// REQ-INST-003, ARCHITECTURE section 7.2: what is no regular file at the place of the sign with which a command says that it waits is
+// named, and is only looked at. The fix is enough. Where there are no locks nobody gives such a sign.
+#[test]
+fn what_is_in_the_place_of_the_sign_of_a_waiting_command_is_named() {
+    let fixture = Fixture::with_store("sha1");
+    let sign = format!("{}/lock.wait", fixture.register());
+    let lock = format!("{}/lock", fixture.register());
+    let aside = fixture.dir.at("aside");
+    let nowhere = fixture.dir.at("nowhere");
+    let fix = format!("move {sign:?} to another place; a command that waits makes the file again");
+    for is_used in [false, true] {
+        if is_used {
+            write(&lock, b"");
+        }
+        let state = if is_used { "free" } else { "not used yet" };
+        for (what, is_link) in [("a symbolic link", true), ("a directory", false)] {
+            match is_link {
+                true => symlink(&nowhere, &sign).unwrap(),
+                false => fs::create_dir(&sign).unwrap(),
+            }
+            let ran = fixture.run(&["doctor"]);
+            assert_eq!(ran.status, 0, "{}", ran.out);
+            let found = format!(
+                "{state}; {sign:?} is {what}, so a command that waits for the lock cannot say so, and drains can go before it"
+            );
+            expect(&ran, "lock", "warn", &found, Some(&fix));
+            assert!(!fs::exists(&nowhere).unwrap());
+            if is_used {
+                let mut machine = watched(real(&fixture.code));
+                machine.without_locks = true;
+                let ran = run_on(&["doctor"], &mut machine);
+                let fix = Some("keep the repository on a local disk");
+                expect(&ran, "lock", "warn", "this filesystem has no locks", fix);
+                assert!(!ran.out.contains("lock.wait"), "{}", ran.out);
+            }
+            fs::rename(&sign, &aside).unwrap();
+            expect(&fixture.run(&["doctor"]), "lock", "ok", state, None);
+            match is_link {
+                true => fs::remove_file(&aside).unwrap(),
+                false => fs::remove_dir(&aside).unwrap(),
+            }
+        }
+        write(&sign, b"");
+        expect(&fixture.run(&["doctor"]), "lock", "ok", state, None);
+        fs::remove_file(&sign).unwrap();
+    }
+}
+
 // REQ-INST-003, DECISIONS D29: an empty directory that a killed Git left is no leftover.
 #[test]
 fn an_empty_directory_for_temporary_refs_is_none() {
@@ -888,25 +1039,33 @@ fn an_empty_directory_for_temporary_refs_is_none() {
     expect(&fixture.run(&["doctor"]), "leftovers", "ok", "none", None);
 }
 
-// REQ-INST-003, DECISIONS D30: the number at which Git would pack.
+// REQ-INST-003, D102. Doctor asks the same question as the drain. No write.
 #[test]
-fn many_loose_objects_are_a_warning() {
-    for (format, digits) in [("sha1", 38), ("sha256", 62)] {
-        let fixture = Fixture::with_store(format);
-        let one = format!("{}/objects/17", fixture.store());
-        // Names that are not those of objects do not count.
-        write(&format!("{one}/tmp_obj_x"), b"");
-        write(&format!("{one}/{}", "g".repeat(digits)), b"");
-        write(&format!("{one}/{}", "a".repeat(digits - 1)), b"");
-        for number in 0..27 {
-            write(&format!("{one}/{number:0digits$x}"), b"");
+fn the_store_is_due_when_the_next_drain_will_pack() {
+    use crate::disturbed::Disturbed;
+    use crate::drain::due::weighs;
+    for program in gits() {
+        let fixture = Fixture::with_store("sha1");
+        let file = format!("{}/state/packed", fixture.register());
+        write(&file, br#"{"kib":1000000,"t":"packed","v":1}"#);
+        let before = fixture.everything();
+        for (kib, message) in [
+            (1_250_000, "packed well enough"),
+            (1_250_001, "due to be packed; the next capture does it"),
+        ] {
+            let mut machine = Disturbed::on(Counted::new(&fixture, &program).host());
+            machine.runs = true;
+            machine.counts = vec![weighs(kib)];
+            let ran = run_on(&["doctor"], &mut machine);
+            expect(&ran, "objects", "ok", message, None);
         }
-        expect(&fixture.run(&["doctor"]), "objects", "ok", "packed", None);
-        write(&format!("{one}/{:0digits$x}", 27), b"");
-        let ran = fixture.run(&["doctor"]);
-        let found = "about 7168 objects are not packed";
-        expect(&ran, "objects", "warn", found, Some("gitregister repair"));
-        assert_eq!(ran.status, 0);
+        assert!(crate::differences(&before, &fixture.everything()).is_empty());
+        let mut machine = Disturbed::on(Counted::new(&fixture, &program).host());
+        machine.runs = true;
+        machine.refuses = Some("count-objects");
+        let ran = run_on(&["doctor"], &mut machine);
+        assert_eq!(ran.status, 1, "{}", ran.out);
+        assert_eq!(check(&ran, "objects").0, "fail");
     }
 }
 
@@ -988,7 +1147,6 @@ fn a_fact_that_cannot_be_read_is_a_failure() {
         (format!("{register}/lock"), "lock"),
         (fixture.store(), "store"),
         (format!("{}/objects/pack", fixture.store()), "leftovers"),
-        (format!("{}/objects/17", fixture.store()), "objects"),
     ] {
         let mut machine = watched(real(&fixture.code));
         machine.refused = path.clone();
@@ -998,4 +1156,54 @@ fn a_fact_that_cannot_be_read_is_a_failure() {
         let fix = "check the permissions of that path, and that its disk works";
         expect(&ran, name, "fail", &found, Some(fix));
     }
+}
+
+// REQ-QUERY-009, REQ-LEDGER-004, REQ-SYNC-008, REQ-INST-003
+#[test]
+fn remote_problems_name_the_next_command() {
+    use crate::sync::Two;
+    let two = Two::new(gits()[0].clone());
+    let a = &two.a;
+    let set = |k: &str, v: &str| {
+        git(&a.code, &["config", k, v]);
+    };
+    let doctor = || a.run(&["doctor"]).out;
+    let says = |found: &str, fix: &str| {
+        let words = doctor();
+        assert!(
+            words.contains(found) && words.contains(fix),
+            "{found}, {fix}: {words}"
+        );
+        assert!(!words.contains("PLANTED"));
+    };
+    set("register.origin.share", "ledger");
+    says("origin", "gitregister share origin");
+    a.ok(&["share", "origin", "ledger"]);
+    set(
+        "remote.origin.url",
+        "https://person:PLANTED@invalid.example/where",
+    );
+    says("URL", "gitregister share origin");
+    set("remote.origin.mirror", "true");
+    says("mirror", "git config");
+    set("register.origin.auto", "true");
+    says("pre-push", "gitregister init");
+    set("core.hooksPath", a.dir.at("nothing").as_str());
+    says("pre-push", "gitregister init");
+    set("register.sign", "true");
+    set("gpg.format", "ssh");
+    set("user.signingkey", "");
+    says("signingkey", "git config");
+    for (name, next) in [
+        ("trusted", "sync --accept origin"),
+        ("error", "sync origin"),
+    ] {
+        let path = format!("{}/state/remotes/origin/{name}", a.register());
+        fs::write(&path, b"PLANTED").unwrap();
+        says(name, next);
+        fs::remove_file(path).unwrap();
+    }
+    let path = format!("{}/state/purging/{}", a.register(), "a".repeat(64));
+    write(&path, b"PLANTED");
+    says("purging", "gitregister");
 }

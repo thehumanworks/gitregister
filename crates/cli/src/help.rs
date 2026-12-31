@@ -1,7 +1,12 @@
 //! The help, made from the table.
 
+use register_render::man;
+
 use crate::parse::options_of;
-use crate::table::{Command, GLOBAL, HELP, HELP_SHORT, Opt, Positional, Purpose};
+use crate::table::{
+    Action, COMMANDS, Command, EXIT_STATUS, FILES, GLOBAL, HELP, HELP_SHORT, Opt, Positional,
+    Purpose, SETTINGS,
+};
 
 /// The longest line.
 const WIDTH: usize = 79;
@@ -30,7 +35,7 @@ pub fn whole_list(table: &[Command], program: &str) -> Vec<String> {
 fn page(groups: Vec<(&str, Vec<&Command>)>, program: &str) -> Vec<String> {
     let mut lines = wrap(ABOUT);
     lines.push(String::new());
-    lines.push(format!("Usage: {program} [-C <dir>] <command> [<options>]"));
+    lines.push(format!("Usage: {}", general_usage(program)));
     lines.push(String::new());
     let commands = groups.iter().flat_map(|(_, commands)| commands);
     let rows = commands.map(|command| (name_of(command), command.summary));
@@ -52,21 +57,69 @@ fn page(groups: Vec<(&str, Vec<&Command>)>, program: &str) -> Vec<String> {
     lines
 }
 
-/// The help of one command.
-pub fn command(command: &'static Command, program: &str) -> Vec<String> {
-    let mut usage = format!("Usage: {program} {}", name_of(command));
+fn general_usage(program: &str) -> String {
+    format!("{program} [-C <dir>] <command> [<options>]")
+}
+
+fn usage(command: &Command, program: &str) -> String {
+    let mut usage = format!("{program} {}", name_of(command));
     if command.json || !command.options.is_empty() {
         usage.push_str(" [<options>]");
     }
-    let mut lines = vec![usage];
-    for paragraph in command.help {
+    usage
+}
+
+fn paragraphs<'a>(
+    command: &'static Command,
+    program: &'a str,
+) -> impl Iterator<Item = String> + 'a {
+    command
+        .help
+        .iter()
+        .map(move |paragraph| paragraph.replace("{program}", program))
+}
+
+/// The help of one command.
+pub fn command(command: &'static Command, program: &str) -> Vec<String> {
+    let mut lines = vec![format!("Usage: {}", usage(command, program))];
+    for paragraph in paragraphs(command, program) {
         lines.push(String::new());
-        lines.extend(wrap(&paragraph.replace("{program}", program)));
+        lines.extend(wrap(&paragraph));
     }
     lines.push(String::new());
     lines.push("Options:".to_string());
     lines.extend(columns(options_of(Some(command)).map(described).collect()));
     lines
+}
+
+/// The manuals installed for Git, with the words and accepted options of the executable.
+pub fn manuals() -> Vec<(String, String)> {
+    let program = "git register";
+    let overview = man::Overview {
+        version: crate::VERSION,
+        about: ABOUT,
+        usage: &general_usage(program),
+        options: GLOBAL.iter().map(|option| described(option)).collect(),
+        files: FILES,
+        settings: SETTINGS,
+        exit_status: EXIT_STATUS,
+    };
+    let commands: Vec<_> = COMMANDS
+        .iter()
+        .map(|command| man::Command {
+            name: command.name,
+            summary: command.summary,
+            usage: usage(command, program),
+            description: paragraphs(command, program).collect(),
+            options: options_of(Some(command)).map(described).collect(),
+            exit_status: match command.action {
+                Action::Hook => "A hook always exits with status 0.",
+                Action::Check | Action::Verify | Action::Doctor | Action::Redact => EXIT_STATUS,
+                _ => "0 means success. 2 means the command could not complete the request.",
+            },
+        })
+        .collect();
+    man::pages(&overview, &commands)
 }
 
 /// The name of a command with its arguments.

@@ -211,13 +211,12 @@ fn a_push_that_finds_the_store_taken_is_made_again() {
     let at = |name: &str| two.a.dir.at(name);
     let (go, held, free) = (at("go"), at("held"), at("free"));
     let real_git = two.git.display();
-    let wait = |path: &str| format!("while [ ! -e '{path}' ]; do sleep 0.02; done");
     // The second question whether the clone is partial is the one of the transport. The next look lets go of the lock.
     let script = format!(
         "case \"$*\" in *partialclone*) echo x >> '{asked}'; if [ $(wc -l < '{asked}') -eq {second} ]; then '{real_git}' config remote.origin.promisor true; : > '{go}'; {held}; fi;; *ls-remote*) [ -e '{go}' ] && : > '{free}';; esac\nexec '{real_git}' \"$@\"",
         asked = at("asked"),
         second = 2,
-        held = wait(&held),
+        held = crate::processes::hook_waits(&held),
     );
     let program = at("bin/git");
     two.a.script(&program, &script);
@@ -227,9 +226,7 @@ fn a_push_that_finds_the_store_taken_is_made_again() {
         scope.spawn(|| {
             use register_host::Host;
             let until = |path: &str| {
-                while !fs::exists(path).unwrap() {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
+                crate::install::drained::wait_until(path, || fs::exists(path).unwrap());
             };
             until(&go);
             let mut host = real(&code);

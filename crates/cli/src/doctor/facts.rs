@@ -1,22 +1,23 @@
 //! Finding out the facts for the checks. Nothing is written to the store. For one question to Git there is a directory with links
 //! beside it for a moment.
 
+mod remotes;
+
 use std::collections::BTreeSet;
 
 use register_core::sync::sign::{Required, SETTINGS, Settings};
 use register_host::{
-    BadPacks, EntryKind, GitVersion, Holds, Host, HostError, Layout, Limits, Locked, ObjectFormat,
-    Repo, Store, StoreError, Unread,
+    BadPacks, EntryKind, GitVersion, Holds, Host, HostError, Layout, Limits, Locked, Repo, Store,
+    StoreError, Unread,
 };
 
 use super::checks::{
-    self, BinaryFact, Check, GROK_BUILD, Left, NAMES, Outcome, SIGNING, StoreFact,
+    self, BinaryFact, Check, GROK_BUILD, Left, NAMES, NoSign, Outcome, SIGNING, StoreFact,
 };
 use super::hooks::Hooks;
-use crate::VERSION;
 use crate::config::entries;
 use crate::machine::Machine;
-use crate::place::{StoreState, list, store_state, there};
+use crate::place::{StoreState, in_the_way, store_state, there};
 use crate::sync::settings::last_with_place;
 
 /// Everything that is looked at.
@@ -34,8 +35,11 @@ struct Inside {
     store: Result<StoreFact, HostError>,
     permissions: Result<Option<u32>, HostError>,
     lock: Result<Option<Locked>, HostError>,
+    no_sign: Option<NoSign>,
+    blocked: Option<String>,
     binary: BinaryFact,
     hooks: Hooks,
+    remotes: remotes::Remotes,
     /// A setting about signing that is no boolean, if there is one, and the file that has it, if Git names one.
     signing: Option<(&'static str, Option<String>)>,
     /// None without a store that can be read.
@@ -44,25 +48,27 @@ struct Inside {
 
 /// What is looked at in a store.
 struct Content {
+    ref_lock: Option<String>,
     leftovers: Result<Left, StoreError>,
     /// The paths in the store of the files of single objects in which Git finds no object.
     damaged: Result<Vec<String>, StoreError>,
-    loose: Result<usize, HostError>,
+    due: Result<bool, StoreError>,
     /// What cannot be read of all that the refs need, which is asked by reading all of it. None when that cannot be told, and then
     /// other checks say why.
     unread: Option<Unread>,
     /// What is damaged of the packs, which is asked only then.
     packs: BadPacks,
     ledger: Result<bool, StoreError>,
+    merges: Vec<register_core::event::RemoteName>,
 }
 
-pub fn gather(machine: &mut impl Machine) -> Facts {
+pub fn gather(machine: &mut impl Machine, program: &str) -> Facts {
     let git = git_version(machine);
     let repository = machine.discover();
     let inside = repository
         .as_ref()
         .ok()
-        .map(|layout| inside(machine, layout));
+        .map(|layout| inside(machine, layout, program));
     Facts {
         git,
         repository,
@@ -71,6 +77,11 @@ pub fn gather(machine: &mut impl Machine) -> Facts {
 }
 
 impl Facts {
+    /// A lock that keeps the register from accepting writes, even when the ledger is readable.
+    pub fn ref_lock(&self) -> Option<&str> {
+        self.inside.as_ref()?.content.as_ref()?.ref_lock.as_deref()
+    }
+
     /// The outcome of every check, in the order of their names.
     pub fn checks(&self, program: &str) -> Vec<Check> {
         let skip = |why: &str| Outcome::Skip(why.to_string());
@@ -82,13 +93,21 @@ impl Facts {
         };
         let mut outcomes = vec![git, repository];
         if let (Ok(layout), Some(inside)) = (&self.repository, &self.inside) {
+            let init = inside.hooks.init(program);
             if let Some(link) = &inside.link {
-                outcomes.push(checks::link(link, program));
+                outcomes.push(checks::link(link, &init));
                 outcomes.extend([(); 5].map(|()| skip("needs a register without a symbolic link")));
             } else {
-                outcomes.push(checks::store(&inside.store, layout, program));
+                outcomes.push(checks::store(&inside.store, layout, &init, program));
                 outcomes.push(checks::permissions(&inside.permissions, layout));
-                outcomes.push(checks::lock(&inside.lock));
+                let state = checks::lock(&inside.lock, inside.no_sign.as_ref());
+                outcomes.push(match &inside.blocked {
+                    None => state,
+                    Some(path) => checks::warn(
+                        format!("a drain cannot remove {path:?}"),
+                        format!("check its contents and permissions, then run '{program} repair'"),
+                    ),
+                });
                 match &inside.content {
                     Some(content) => outcomes.extend([
                         checks::leftovers(
@@ -100,13 +119,16 @@ impl Facts {
                             program,
                         ),
                         checks::objects(
-                            &content.loose,
+                            &content.due,
                             content.unread.as_ref(),
                             &content.packs,
                             layout,
                             program,
                         ),
-                        checks::ledger(&content.ledger, program),
+                        match self.ref_lock(){
+                            Some(path)=>checks::fail(format!("Git cannot write beside {path:?}"),format!("when no other gitregister or Git command is at work here, run '{program} repair --nothing-running'")),
+                            None=>checks::ledger(&content.ledger, program),
+                        },
                     ]),
                     None => outcomes.extend([(); 3].map(|()| skip("needs a register"))),
                 }
@@ -126,6 +148,18 @@ impl Facts {
             .and_then(|inside| inside.signing.as_ref());
         let signing = signing.map(|(key, file)| checks::signing(key, file.as_deref()));
         checks.extend(signing.map(|outcome| check((SIGNING, outcome))));
+        if let Some(inside) = &self.inside {
+            checks.extend(inside.remotes.checks(&inside.hooks, program));
+            if let Some(content) = &inside.content {
+                for remote in &content.merges {
+                    let found = format!("the merge was cut short for {}", remote.as_str());
+                    checks.push(check((
+                        "merge",
+                        checks::warn(found, format!("{program} repair")),
+                    )));
+                }
+            }
+        }
         checks
     }
 }
@@ -139,7 +173,7 @@ fn git_version(host: &mut impl Host) -> Result<GitVersion, HostError> {
     GitVersion::parse(&output.stdout).ok_or(HostError::GitVersionUnknown)
 }
 
-fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
+fn inside(host: &mut impl Machine, layout: &Layout, program: &str) -> Inside {
     // What cannot be looked at now cannot be looked at below either, and the check of that part says so.
     if let Ok(Some(link)) = host.link_in_register(layout) {
         return Inside {
@@ -147,16 +181,20 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
             store: Ok(StoreFact::Absent),
             permissions: Ok(None),
             lock: Ok(None),
+            no_sign: None,
+            blocked: None,
             binary: binary(host),
             hooks: Hooks::look(host, layout),
             signing: signing(host),
+            remotes: remotes::Remotes::default(),
             content: None,
         };
     }
     let register = layout.register();
     let permissions = there(host.metadata(&register)).map(|found| found.map(|found| found.mode));
     let lock = host.probe_lock(&layout.lock());
-    let mut store = store(host, layout);
+    let no_sign = no_sign(host, layout);
+    let mut store = store(host, layout, program);
     let is_readable = matches!(store, Ok(StoreFact::Repository { .. }));
     let content = is_readable.then(|| {
         let unread = unread(host, layout).ok();
@@ -164,12 +202,16 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         // Without an answer nothing is said of a loss.
         let (lost, packs) = lost.and_then(Result::ok).unwrap_or_default();
         Content {
+            ref_lock: Store::new(host, layout, Limits::default())
+                .ref_lock()
+                .unwrap_or(None),
             leftovers: leftovers(host, layout, &lock, &lost),
-            damaged: damaged(host, layout, &lock),
-            loose: loose(host, layout),
+            damaged: Store::new(host, layout, Limits::default()).no_objects(),
+            due: due(host, layout),
             unread,
             packs,
             ledger: ledger(host, layout),
+            merges: crate::sync::merges::pending(host, layout).unwrap_or_default(),
         }
     });
     if let (
@@ -186,9 +228,12 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         store,
         permissions,
         lock,
+        no_sign,
+        blocked: crate::drain::announce::blocked(host, layout).unwrap_or(None),
         binary: binary(host),
         hooks: Hooks::look(host, layout),
         signing: signing(host),
+        remotes: remotes::Remotes::look(host, layout),
         content,
     }
 }
@@ -208,9 +253,24 @@ fn signing(host: &mut impl Host) -> Option<(&'static str, Option<String>)> {
     Some((key, file))
 }
 
-fn store(host: &mut impl Host, layout: &Layout) -> Result<StoreFact, HostError> {
+/// Looks at the place of the sign of a waiting command (`place::sign`) and does not follow a link there.
+fn no_sign(host: &mut impl Host, layout: &Layout) -> Option<NoSign> {
+    let path = format!("{}/lock.wait", layout.register());
+    let what = match host.metadata(&path).ok()?.kind {
+        EntryKind::File => return None,
+        EntryKind::Link => "a symbolic link",
+        EntryKind::Dir => "a directory",
+        EntryKind::Other => "no regular file",
+    };
+    Some(NoSign { path, what })
+}
+
+fn store(host: &mut impl Machine, layout: &Layout, program: &str) -> Result<StoreFact, HostError> {
     match store_state(host, layout)? {
         StoreState::Absent => return Ok(StoreFact::Absent),
+        StoreState::Broken if in_the_way(host, layout, program).is_some() => {
+            return Ok(StoreFact::Pieces);
+        }
         StoreState::Broken => return Ok(StoreFact::NotARepository),
         StoreState::Present => {}
     }
@@ -280,18 +340,6 @@ fn lost<H: Host>(
     Ok((lost, packs))
 }
 
-/// Without locks no repair of today takes such a file away (DECISIONS D96, point 7), so nobody is sent to one.
-fn damaged<H: Host>(
-    host: &mut H,
-    layout: &Layout,
-    lock: &Result<Option<Locked>, HostError>,
-) -> Result<Vec<String>, StoreError> {
-    if *lock == Ok(Some(Locked::Unsupported)) {
-        return Ok(Vec::new());
-    }
-    Store::new(host, layout, Limits::default()).no_objects()
-}
-
 /// Reads all of the store, without its lock. A purge can take away meanwhile what a ref led to when this began, so what seems to be
 /// lost is looked at once more, from the refs that are there then. That is quick, because no transcript is read twice.
 fn unread<H: Host>(host: &mut H, layout: &Layout) -> Result<Unread, StoreError> {
@@ -304,23 +352,10 @@ fn unread<H: Host>(host: &mut H, layout: &Layout) -> Result<Unread, StoreError> 
     }
 }
 
-fn loose(host: &mut impl Host, layout: &Layout) -> Result<usize, HostError> {
-    let format: ObjectFormat = layout.object_format;
-    let one = format!("{}/objects/17", layout.store());
-    files(host, &one, |name| checks::is_loose_object(name, format))
-}
-
-/// How many files in a directory have a name that counts.
-fn files(
-    host: &mut impl Host,
-    path: &str,
-    counts: impl Fn(&str) -> bool,
-) -> Result<usize, HostError> {
-    let entries = list(host, path)?
-        .into_iter()
-        .flat_map(|listing| listing.entries);
-    let files = entries.filter(|entry| entry.kind == EntryKind::File && counts(&entry.name));
-    Ok(files.count())
+/// The same question as a detached drain asks before packing (D102).
+fn due(host: &mut impl Host, layout: &Layout) -> Result<bool, StoreError> {
+    let now = Store::new(host, layout, Limits::default()).weight()?;
+    Ok(now.is_due(crate::drain::packed(host, layout)))
 }
 
 /// Reads the top of the ledger. True when there is one.
@@ -344,5 +379,5 @@ fn binary(host: &mut impl Host) -> BinaryFact {
 }
 
 fn version_line() -> String {
-    format!("gitregister {VERSION}\n")
+    format!("{}\n", crate::version::label())
 }

@@ -294,7 +294,15 @@ fn events_of_pushes_are_left_alone() {
     let fixture = Fixture::with_store("sha1");
     let at = Time::new(NOW).unwrap();
     let remote = RemoteName::new("origin").unwrap();
-    fixture.queue(2, Body::Pushed(Pushed { at, remote }));
+    fixture.queue(
+        2,
+        Body::Pushed(Pushed {
+            updates: None,
+            at,
+            remote,
+            pusher: None,
+        }),
+    );
     let code = Footprint::of(&fixture.code);
     let before = fixture.everything();
     fixture.drain();

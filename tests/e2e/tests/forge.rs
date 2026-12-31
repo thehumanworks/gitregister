@@ -1658,8 +1658,26 @@ fn a_dry_run_handles_what_the_hooks_left_waiting() {
         };
         asking.forge.requests_of(&squash, &[&request]);
         asking.forge.commits_of(&request, &[&by_agent]);
+        // Only the command under test may process the events. A reader that
+        // explicitly reported a busy queue has made no claim about them.
+        let args: &[&str] = if of_forge {
+            &["forge", "sync", "--dry-run", "HEAD"]
+        } else {
+            &["resolve", "HEAD"]
+        };
+        let run = e2e::eventually(
+            "the answer included the queue",
+            || {
+                let run = asking.run(&repo, args);
+                run.ok();
+                (!run
+                    .err()
+                    .contains("the events that wait could not be handled now"))
+                .then_some(run)
+            },
+            || repo.state_of_the_register(),
+        );
         if of_forge {
-            let run = asking.run(&repo, &["forge", "sync", "--dry-run", "HEAD"]);
             let key = agent.key();
             run.ok().says(&format!(
                 "{key}  from {}: not recorded yet",
@@ -1667,8 +1685,6 @@ fn a_dry_run_handles_what_the_hooks_left_waiting() {
             ));
             run.says("None of these links was recorded.");
             run.hides("Nothing was recorded");
-        } else {
-            asking.run(&repo, &["resolve", "HEAD"]).ok();
         }
         assert_eq!(repo.waiting(), 0, "the events were handled");
         assert_eq!(repo.links(&by_agent).len(), 1);

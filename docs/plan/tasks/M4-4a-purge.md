@@ -122,6 +122,25 @@ c. *Finding 2* (**held open, build nothing yet**): two runs of `repair --nothing
 
 Point 14b is taken back by DECISIONS D101.
 
+## D112. A receiving clone with only an abandoned draft (31 December)
+
+REQ-PRIV-002, REQ-PRIV-003, REQ-STORE-007 and REQ-SYNC-006.
+`purge::arrived::what_a_killed_writer_left_alone_is_something`
+exposes a conflict between D102 cleanup and D70. Follow the draft
+model in `verification/models/purge`. Keep the same cleanup, even
+before a fetch. Persist the session ID before dropping its only ref.
+An intervening ordinary write and a failed retry must keep this
+evidence. Neither the ledger nor an unrelated session supplies it.
+
+The files are `crates/host/src/store_io/{mod,apply,leftovers}.rs`,
+`crates/cli/src/sync/{leaving,scrubbing}.rs`,
+`crates/cli/src/repair/alone.rs` and the corresponding CLI and host
+tests. Only the shared local removal code for scrub is in this change.
+Test the marker write and its failure, an interrupted fetch, an earlier
+unrelated write, both forms of ref, lockless completion, and both
+pinned Git versions. Keep the empty-clone case. Do not treat a hidden
+session as proof that the objects are gone.
+
 ## Out of scope
 
 `scrub` (M4-4b), removing anything from a forge's own storage, the agent's session file, `status` and `doctor` beyond the one count.

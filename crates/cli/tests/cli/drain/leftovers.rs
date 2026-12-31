@@ -3,7 +3,6 @@
 use std::fs;
 
 use register_cli::drain::{Purpose, drain};
-use register_kernel::sha256::hex_digest;
 
 use super::{CLAUDE, CLAUDE_ID, another_prompt, claude};
 use crate::Fixture;
@@ -55,16 +54,13 @@ fn what_a_killed_writer_left_is_gone_after_a_drain_that_writes() {
     assert!(!fixture.refs().contains("/tmp/"), "{}", fixture.refs());
 }
 
-/// Git takes the number of files in `objects/17` for the 256th part of all.
-fn plant_many(fixture: &Fixture) {
-    let texts = (0u64..).map(|number| number.to_string());
-    let is_there = |text: &String| {
-        let bytes = format!("blob {}\0{text}", text.len());
-        hex_digest(bytes.as_bytes()).starts_with("17")
-    };
-    for text in texts.filter(is_there).take(30) {
-        object(&fixture.store(), "blob", text.as_bytes());
-    }
+/// 6,401 small objects weigh just more than the limit (D102).
+fn plant_many(machine: &mut Disturbed) {
+    machine.counts = vec![register_host::Output {
+        status: 0,
+        stdout: b"count: 6401\nsize: 25604\npacks: 0\nsize-pack: 0\n".to_vec(),
+        stderr: Vec::new(),
+    }];
 }
 
 // REQ-STORE-007, REQ-CAPTURE-008: packing takes its time, so a drain leaves it to the next one when a command waits.
@@ -72,12 +68,12 @@ fn plant_many(fixture: &Fixture) {
 fn a_store_is_not_packed_while_a_command_waits() {
     let session = claude(CLAUDE_ID);
     let fixture = Fixture::with_store("sha256");
-    plant_many(&fixture);
     let transcript = fixture.place("p/s.jsonl", CLAUDE);
     fixture.stop(1, &session, &transcript);
     let sign = format!("{}/lock.wait", fixture.register());
     let mut command = crate::real(&fixture.code);
     let mut machine = Disturbed::new(&fixture.code);
+    plant_many(&mut machine);
     machine.meanwhile = Some(Box::new(move || crate::take(&mut command, &sign)));
     // This one fails and stays, and that is no reason to wait for another turn.
     let gone = claude("gone");
@@ -89,24 +85,26 @@ fn a_store_is_not_packed_while_a_command_waits() {
 
     fixture.place("p/s.jsonl", [CLAUDE, &another_prompt("x")].concat());
     fixture.stop(3, &session, &transcript);
-    fixture.drain();
+    let mut machine = Disturbed::new(&fixture.code);
+    plant_many(&mut machine);
+    fixture.drain_with(&mut machine);
     assert!(packs(&fixture) > 0);
 }
 
-// REQ-STORE-007, DECISIONS D30: the detached drain packs a store that has many loose objects, after it has written. A
+// REQ-STORE-007, DECISIONS D102: the detached drain packs a store that has many loose objects, after it has written. A
 // drain that a command waits for does not.
 #[test]
 fn a_store_with_many_loose_objects_is_packed() {
     let session = claude(CLAUDE_ID);
     for (many, is_packed) in [(false, false), (true, true)] {
         let fixture = Fixture::with_store("sha256");
-        if many {
-            plant_many(&fixture);
-        }
         let transcript = fixture.place("p/s.jsonl", CLAUDE);
         fixture.stop(1, &session, &transcript);
         let layout = fixture.layout();
         let mut machine = Disturbed::new(&fixture.code);
+        if many {
+            plant_many(&mut machine);
+        }
         machine.drains = true;
         let done = drain(&mut &mut machine, &layout, Purpose::Answer);
         assert!(done.is_ok());
@@ -115,19 +113,19 @@ fn a_store_with_many_loose_objects_is_packed() {
 
         // It writes nothing, so it does not look at the number of objects either.
         fixture.stop(2, &session, &transcript);
-        fixture.drain();
+        fixture.drain_with(&mut machine);
         assert_eq!(packs(&fixture), 0);
 
         fixture.place("p/s.jsonl", [CLAUDE, &another_prompt("x")].concat());
         fixture.stop(3, &session, &transcript);
-        fixture.drain();
+        fixture.drain_with(&mut machine);
         assert_eq!(packs(&fixture) > 0, is_packed);
         assert_eq!(fixture.log(), "");
         assert_eq!(fixture.stored(&session).len(), 1);
     }
 }
 
-// REQ-CAPTURE-008, DECISIONS D30: a store that cannot be packed is as good as before.
+// REQ-CAPTURE-008, DECISIONS D102: a store that cannot be packed is as good as before.
 #[test]
 fn a_failure_to_pack_is_logged_and_changes_nothing_else() {
     let fixture = Fixture::with_store("sha1");
@@ -135,6 +133,7 @@ fn a_failure_to_pack_is_logged_and_changes_nothing_else() {
     let transcript = fixture.place("p/s.jsonl", CLAUDE);
     fixture.stop(1, &session, &transcript);
     let mut machine = Disturbed::new(&fixture.code);
+    plant_many(&mut machine);
     machine.refuses = Some(" gc ");
     fixture.drain_with(&mut machine);
     assert_eq!(fixture.stored(&session), [CLAUDE]);

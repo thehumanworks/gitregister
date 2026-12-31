@@ -58,9 +58,10 @@ fn mistyped(name: &str) -> String {
 /// The exit status of each command when it is given what it requires, outside a repository and with a file that is not
 /// there. `doctor` answers no; `help` needs nothing; `redact` never does what it was asked without `--check`; a hook and
 /// the drain never fail.
-const STATUS_NOWHERE: [(&str, u8); 32] = [
+const STATUS_NOWHERE: [(&str, u8); COMMANDS.len()] = [
     ("init", 2),
     ("import", 2),
+    ("scan", 2),
     ("link", 2),
     ("show", 2),
     ("log", 2),
@@ -76,6 +77,7 @@ const STATUS_NOWHERE: [(&str, u8); 32] = [
     ("status", 2),
     ("doctor", 1),
     ("verify", 2),
+    ("check", 2),
     ("repair", 2),
     ("redact", 2),
     ("pause", 2),
@@ -87,6 +89,7 @@ const STATUS_NOWHERE: [(&str, u8); 32] = [
     ("sync", 2),
     ("forge", 2),
     ("purge", 2),
+    ("scrub", 2),
     ("uninstall", 2),
     ("hook", 0),
     ("drain", 0),
@@ -103,6 +106,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
         [
             "init",
             "import",
+            "scan",
             "link",
             "show",
             "log",
@@ -118,6 +122,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "status",
             "doctor",
             "verify",
+            "check",
             "repair",
             "redact",
             "pause",
@@ -129,6 +134,7 @@ fn a_command_is_known_everywhere_or_nowhere() {
             "sync",
             "forge",
             "purge",
+            "scrub",
             "uninstall",
             "hook",
             "drain",
@@ -233,17 +239,19 @@ fn the_commands_are_listed_in_two_tiers() {
             ),
             (
                 "Recording",
-                vec!["import", "link", "resolve", "unlink", "pause", "resume"]
+                vec![
+                    "import", "scan", "link", "resolve", "unlink", "pause", "resume"
+                ]
             ),
             (
                 "Sharing",
                 vec![
-                    "private", "allow", "share", "fetch", "sync", "forge", "purge"
+                    "private", "allow", "share", "fetch", "sync", "forge", "purge", "scrub"
                 ]
             ),
             (
                 "Checking",
-                vec!["status", "doctor", "verify", "repair", "redact"]
+                vec!["status", "doctor", "verify", "check", "repair", "redact"]
             ),
             ("Called by hooks only", vec!["hook", "drain"]),
         ]
@@ -490,6 +498,7 @@ fn the_usage_line_shows_the_arguments() {
         [
             "Usage: x init [<options>]",
             "Usage: x import <file> [<options>]",
+            "Usage: x scan [<options>]",
             "Usage: x link <commit> <session> [<options>]",
             "Usage: x show <commit>... [<options>]",
             "Usage: x log [<range>] [<options>]",
@@ -505,6 +514,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x status [<options>]",
             "Usage: x doctor [<options>]",
             "Usage: x verify [<options>]",
+            "Usage: x check <range> [<options>]",
             "Usage: x repair [<options>]",
             "Usage: x redact <file> [<options>]",
             "Usage: x pause",
@@ -516,6 +526,7 @@ fn the_usage_line_shows_the_arguments() {
             "Usage: x sync [<remote>] [<options>]",
             "Usage: x forge <what> [<target>] [<options>]",
             "Usage: x purge <session> [<options>]",
+            "Usage: x scrub <session> [<options>]",
             "Usage: x uninstall [<options>]",
             "Usage: x hook <name> [<arg>...]",
             "Usage: x drain",
@@ -527,7 +538,9 @@ fn the_usage_line_shows_the_arguments() {
 // REQ-INST-005
 #[test]
 fn the_version_is_that_of_the_package() {
-    let expected = format!("gitregister {}\n", env!("CARGO_PKG_VERSION"));
+    let revision = option_env!("GITREGISTER_REV").filter(|id| !id.is_empty());
+    let extra = revision.map_or_else(String::new, |id| format!(" ({id})"));
+    let expected = format!("gitregister {}{extra}\n", env!("CARGO_PKG_VERSION"));
     for arguments in [vec!["--version"], vec!["status", "--version"]] {
         assert_eq!(explain(&arguments).out, expected);
     }

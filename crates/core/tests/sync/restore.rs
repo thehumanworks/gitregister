@@ -9,7 +9,12 @@ use crate::world::*;
 
 /// What keeps the ledger of the remote here.
 fn bars(world: &World) -> (Vec<String>, usize) {
-    let Barred { sessions, unknown } = barred(&world.remote, &world.local, &world.states);
+    let Barred {
+        sessions,
+        unknown,
+        possible,
+    } = barred(&world.remote, &world.local, &world.states);
+    assert_eq!(unknown == 0, possible.is_empty());
     let is_empty = barred(&world.remote, &world.local, &world.states).is_empty();
     assert_eq!(is_empty, sessions.is_empty() && unknown == 0);
     let names = sessions.iter().map(|one| one.as_str().to_string());
@@ -71,6 +76,8 @@ fn a_record_of_a_newer_version_bars_the_ledger_whatever_it_names() {
             .clone()
             .local([&Entry::new(OTHER, 4).mixed().record()]);
         assert_eq!(bars(&mixed), (vec![], 1));
+        let held = barred(&mixed.remote, &mixed.local, &mixed.states);
+        assert_eq!(held.possible, [OTHER]);
         assert_eq!(bars(&mixed.state(OTHER, State::Allow)), named(&[]));
         // One that the remote never had is not on its way there.
         let world = World::new().newer_local(one).state(SUB, State::Never);

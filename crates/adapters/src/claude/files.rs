@@ -45,10 +45,7 @@ pub fn claude_transcripts(native_id: &str, worktree: &str, config_dir: &str) -> 
 /// The name of the directory for the sessions of a path: each character that is not an ASCII letter or digit is a `-`.
 /// A longer one is cut and has a hash of the path after it, which the program's documentation does not specify.
 fn project(worktree: &str) -> Name {
-    let mut characters = worktree.chars().map(|c| match c {
-        c if c.is_ascii_alphanumeric() => c,
-        _ => '-',
-    });
+    let mut characters = in_name(worktree);
     let name = characters.by_ref().take(PATH_IN_NAME).collect();
     match characters.next() {
         None => Name::Exact(name),
@@ -57,4 +54,25 @@ fn project(worktree: &str) -> Name {
             suffix: String::new(),
         },
     }
+}
+
+/// The characters of a path as they are in such a name.
+fn in_name(path: &str) -> impl Iterator<Item = char> + '_ {
+    path.chars().map(|c| match c {
+        c if c.is_ascii_alphanumeric() => c,
+        _ => '-',
+    })
+}
+
+/// The names of the directories for the sessions of an absolute path and of every directory below it. Other paths can have such
+/// a name as well.
+pub(crate) fn project_and_below(path: &str) -> [Name; 2] {
+    let above = path.trim_end_matches('/');
+    let below = [above, "/"].concat();
+    let own = if above.is_empty() { &below } else { above };
+    let below = Name::Pattern {
+        prefix: in_name(&below).take(PATH_IN_NAME).collect(),
+        suffix: String::new(),
+    };
+    [project(own), below]
 }

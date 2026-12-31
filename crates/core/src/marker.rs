@@ -45,7 +45,7 @@ const TABLE: [Row; 3] = [
 ];
 
 /// The markers of a process: by provider, each with the native ID of the session that it names, if it names one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Markers(BTreeMap<String, Option<String>>);
 
 impl Markers {

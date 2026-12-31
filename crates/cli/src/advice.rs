@@ -31,6 +31,9 @@ pub fn of_host(error: &HostError, program: &str) -> String {
         | HostError::NotReading { .. }
         | HostError::ProgramNotFound { .. }
         | HostError::Killed { .. } => return error.to_string(),
+        HostError::Io { operation:"wait for", path,kind:std::io::ErrorKind::TimedOut,.. } if path=="git fetch"=> {
+            return "git fetch timed out. Check the connection to the remote, then run the command again.".to_string();
+        }
         HostError::Io { .. } => {
             "Check that it is there, its permissions and the free space on its disk, then run the command again."
                 .to_string()
@@ -82,7 +85,7 @@ pub fn of_store(error: &StoreError, program: &str) -> String {
         | StoreError::PackWithoutIndex { .. }
         | StoreError::PackWaits { .. }
         | StoreError::GcAtWork { .. }
-        | StoreError::Busy => error.to_string(),
+        | StoreError::Busy => error.for_program(program).to_string(),
     }
 }
 

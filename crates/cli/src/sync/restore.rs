@@ -71,9 +71,9 @@ struct Going {
 
 impl Going {
     /// What the remote has when it took it.
-    fn both(&self) -> Result<Ledger, Ended> {
+    fn both(&self, program: &str) -> Result<Ledger, Ended> {
         match &self.theirs {
-            Some((_, theirs)) => both(theirs, &self.ledger),
+            Some((_, theirs)) => both(theirs, &self.ledger, program),
             None => Ok(self.ledger.clone()),
         }
     }
@@ -84,9 +84,14 @@ impl Going {
     }
 }
 
-fn both(one: &Ledger, other: &Ledger) -> Result<Ledger, Ended> {
+fn both(one: &Ledger, other: &Ledger, program: &str) -> Result<Ledger, Ended> {
     let both = one.merge(other);
-    both.map_err(|error| Ended::here(Stop::for_now(Outcome::Incomplete, error.to_string())))
+    both.map_err(|error| {
+        Ended::here(Stop::for_now(
+            Outcome::Incomplete,
+            error.for_program(program).to_string(),
+        ))
+    })
 }
 
 impl Run<'_> {
@@ -196,8 +201,8 @@ impl Run<'_> {
             // No ref leads to what the remote has now, so another command can remove it, all the more while a key waits.
             made: going.there().cloned().into_iter().collect(),
         });
-        let after = going.both()?;
-        let merged = both(&own.1, &after)?;
+        let after = going.both(program)?;
+        let merged = both(&own.1, &after, program)?;
         if going.theirs.is_some() {
             // Nobody could read a ledger over the limits, and the one that is there now can be read.
             self.check_size(&merged).map_err(here)?;
@@ -344,6 +349,11 @@ impl Run<'_> {
                 return Err(self.refused(refused, pushed));
             }
         }
+        // This restore does not take the new ledger until its next look.
+        if self.lock(machine).is_ok() {
+            self.ledger_taken(machine);
+            let _ = machine.unlock(&self.layout.lock());
+        }
         done.sent.add(of_ledger(going, after));
         done.received.pushed = Some(commit);
         Ok(())
@@ -380,18 +390,19 @@ impl Run<'_> {
         let mut problem = "the ledger that was accepted from it goes back whole or not at all, so nothing was sent.".to_string();
         if !names.is_empty() {
             problem += &format!(
-                " It has records of sessions that are not shared now, because you keep them private or because they worked outside this repository too: {}.",
+                " It has records of sessions that are not shared now, because they are private here or also worked outside this repository: {}.",
                 names.join(", ")
             );
         }
         if barred.unknown > 0 {
             problem += &format!(
-                " It has {} of a newer format, which can be about a session that is not shared: a newer gitregister can tell.",
-                things(barred.unknown as u64, "record")
+                " It has {} of a newer format. Only a newer gitregister can tell whether they concern any of these sessions that are not shared here: {}.",
+                things(barred.unknown as u64, "record"),
+                barred.possible.join(", ")
             );
         }
         format!(
-            "{problem} '{program} allow <session>' shares such a session. Or run '{program} sync --accept {remote}': it starts the remote again from what may be shared now, and every other clone then has to accept that start once."
+            "{problem} '{program} allow <session>' permits sharing such a session on a later sync. Or run '{program} sync --accept {remote}': it starts the remote again from what may be shared now, and every other clone then has to accept that start once."
         )
     }
 
@@ -493,7 +504,13 @@ impl Run<'_> {
         }
         // A purge can have come between, as with every other push of a transcript.
         let sent = brought(&changes, |name| ends.can_have(name));
-        let kept = self.keep_sessions(machine, known, &now, &sent);
+        let kept = self.keep_sessions(
+            machine,
+            known,
+            &now,
+            &sent,
+            done.signatures.origin != super::synced::Origin::Deletion,
+        );
         let kept = kept.map_err(Ended::here)?;
         if !kept.notes.is_empty() {
             done.notes.extend(kept.notes);

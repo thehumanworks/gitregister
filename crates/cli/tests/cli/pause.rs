@@ -33,8 +33,20 @@ fn nothing_is_recorded_while_it_is_paused() {
     assert_eq!(kinds(), [""; 0]);
     let out = world.ok(&["resume"]);
     assert!(out.starts_with("Capture is on again, "), "{out}");
+    let end = "What happened while it was paused was not noted; 'gitregister scan' finds the sessions and commits of that time.\n";
+    assert!(out.ends_with(end), "{out}");
     assert!(world.ok(&["status"]).contains("capture       on; "));
     assert_eq!(kinds(), ["commit"]);
+}
+
+// REQ-CAPTURE-007: whoever reads the help first learns too how to get the time of the pause back.
+#[test]
+fn the_help_of_resume_names_what_finds_the_time_of_the_pause() {
+    let world = World::new();
+    let help = world.ok(&["help", "resume"]);
+    let words: Vec<&str> = help.split_whitespace().collect();
+    let end = "was not noted; 'gitregister scan' finds the sessions and commits of that time.";
+    assert!(words.join(" ").contains(end), "{help}");
 }
 
 // REQ-PRIV-004: events that wait keep waiting, and without a register there is nothing to pause.
@@ -159,7 +171,12 @@ fn a_pause_says_that_a_drain_may_still_run() {
         assert_eq!((ran.status, ran.err.as_str()), (0, ""));
         assert!(ran.out.starts_with("Capture is paused: "), "{}", ran.out);
         assert!(fs::exists(&paused).unwrap());
-        (ran.out.contains(MAY_RUN), machine.pauses)
+        let warning = if without_locks {
+            "A drain or another gitregister command may still be finishing one capture"
+        } else {
+            MAY_RUN
+        };
+        (ran.out.contains(warning), machine.pauses)
     };
     assert_eq!(pause(usize::MAX, false), (true, 199));
     assert_eq!(pause(3, false), (false, 3));

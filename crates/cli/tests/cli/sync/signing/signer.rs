@@ -38,9 +38,17 @@ d='DIR'
 [ "$2" = sign ] || exec ssh-keygen "$@"
 for last; do :; done
 n=1
-while ! mkdir "$d/asked/$n" 2>/dev/null; do n=$((n + 1)); done
+while ! mkdir "$d/asked/$n" 2>/dev/null; do
+    [ -d "$d/asked/$n" ] && [ "$n" -lt 10000 ] || exit 1
+    n=$((n + 1))
+done
 cp "$last" "$d/asked/$n/new" && mv "$d/asked/$n/new" "$d/asked/$n/commit"
-while [ -e "$d/waits" ] && [ ! -e "$d/answers/$n" ]; do [ -d "$d" ] || exit 1; sleep 0.01; done
+i=0
+while [ -e "$d/waits" ] && [ ! -e "$d/answers/$n" ]; do
+    [ -d "$d" ] && [ "$i" -lt 30000 ] || exit 1
+    i=$((i + 1))
+    sleep 0.01 || exit 1
+done
 says=$(cat "$d/answers/$n" 2>/dev/null || cat "$d/says")
 case "$says" in
 no) echo "the key said no" >&2; exit 1 ;;
@@ -49,6 +57,22 @@ rubbish) echo "rubbish" > "$last.sig"; exit 0 ;;
 esac
 exec ssh-keygen "$@"
 "#;
+
+// A killed test can lose its directory before the first request. A second
+// mkdir would have spun forever. Count attempts so even the old code exits.
+#[test]
+fn a_signing_helper_gives_up_when_its_directory_is_gone() {
+    let dir = crate::TempDir::new();
+    let program = PROGRAM.replace("DIR", &dir.at("gone"));
+    let script = format!(
+        "calls=0; mkdir() {{ calls=$((calls + 1)); [ $calls -le 1 ] || exit 99; return 1; }}\n{program}"
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", &script, "sh", "-Y", "sign"])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+}
 
 /// The user of a clone whose Git signs every commit with an SSH key of the test.
 pub struct Signer {

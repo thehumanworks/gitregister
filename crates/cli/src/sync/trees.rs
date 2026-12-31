@@ -146,7 +146,7 @@ impl Run<'_> {
         store: &mut Store<'_, M>,
         plan: &mut StorePlan<'_>,
         merged: &Ledger,
-        dropped: &mut Vec<(SessionId, CommitId)>,
+        cleaned: &mut Cleaned,
     ) -> Result<(), Stop> {
         let states = merged.sessions();
         let removes = |state: &&SessionState| state.purged() || !state.scrubbed().is_empty();
@@ -166,7 +166,19 @@ impl Run<'_> {
             let trees = read(store, &sessions).map_err(of_store)?.trees;
             for (id, commit) in sessions {
                 if !is_clean(merged, &trees, &id) {
-                    dropped.push((id.clone(), commit.clone()));
+                    // A session fetched on demand may have only this ref here.
+                    // A snapshot named by two refs is still just one removal.
+                    if let Some(Tree::Holds(snapshots)) = trees.get(&id) {
+                        match cleaned.trees.get_mut(&id) {
+                            Some(Tree::Holds(held)) => held.extend(snapshots.iter().cloned()),
+                            _ => {
+                                cleaned
+                                    .trees
+                                    .insert(id.clone(), Tree::Holds(snapshots.clone()));
+                            }
+                        }
+                    }
+                    cleaned.dropped.push((id.clone(), commit.clone()));
                     let planned = plan.keep_remote_session(&remote, &id, Some(commit), None);
                     planned
                         .map_err(|error| Stop::for_now(Outcome::Incomplete, error.to_string()))?;

@@ -170,16 +170,27 @@ impl fmt::Debug for TransportError {
 // The words of Git are not in these texts: whoever shows them escapes them first.
 impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.describe(f, "git register")
+    }
+}
+
+impl TransportError {
+    /// Format only the suggested commands with the name the caller used. A path may contain those same words.
+    pub fn for_program<'a>(&'a self, invoked: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| self.describe(f, invoked))
+    }
+
+    fn describe(&self, f: &mut fmt::Formatter<'_>, invoked: &str) -> fmt::Result {
         match self {
-            TransportError::Host(error) => write!(f, "{error}"),
-            TransportError::Store(error) => write!(f, "{error}"),
+            TransportError::Host(error) => write!(f, "{}", error.for_program(invoked)),
+            TransportError::Store(error) => write!(f, "{}", error.for_program(invoked)),
             TransportError::Refused(refusal) => write!(f, "{refusal}."),
             TransportError::Unreachable { why, words } => f.write_str(match why {
                 NoAnswer::NoRepository => {
                     "There is no Git repository at the address of the remote. Check it with `git remote -v`."
                 }
                 NoAnswer::PasswordWanted => {
-                    "The remote asks for a user name or a password, which a command in the background cannot give. Run `git register sync` yourself, or set up a credential helper."
+                    return write!(f, "The remote asks for a user name or a password, which a command in the background cannot give. Run `{invoked} sync` yourself, or set up a credential helper.");
                 }
                 // Whoever says that words are held back says what shows them.
                 NoAnswer::Other if matches!(words, Words::HeldBack { .. }) => {
@@ -205,7 +216,7 @@ impl fmt::Display for TransportError {
                 }
                 write!(
                     f,
-                    ". Nothing of it is used. Somebody who has all of it can publish it again with `git register sync --restore <remote>`."
+                    ". Nothing of it is used. Somebody who has all of it can publish it again with `{invoked} sync --restore <remote>`."
                 )
             }
             TransportError::NotAfter { expected } => write!(
@@ -233,11 +244,11 @@ impl fmt::Display for TransportError {
                 if let Some(missing) = missing {
                     write!(f, ": the object {} is missing", missing.escape_debug())?;
                 }
-                write!(f, ". This push was not made. Run `git register repair`.")
+                write!(f, ". This push was not made. Run `{invoked} repair`.")
             }
             TransportError::NotInStore { name, expected } => write!(
                 f,
-                "{} is at {} on the remote, which is not here yet, so this push was not made. Run `git register fetch` first.",
+                "{} is at {} on the remote, which is not here yet, so this push was not made. Run `{invoked} fetch` first.",
                 name.as_str(),
                 expected.as_str()
             ),

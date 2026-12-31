@@ -267,6 +267,38 @@ impl Purging {
         purging
     }
 
+    /// The work of a scrub, including a transfer that can bring scrubbed content back into this clone. A purge always wins.
+    pub fn scrub(
+        session: &SessionKey,
+        at: Time,
+        remotes: Vec<Waiting>,
+        earlier: Option<Purging>,
+        held: BTreeSet<SnapshotId>,
+    ) -> Option<Purging> {
+        let mut note = earlier.unwrap_or_else(|| Purging {
+            session: Some(session.clone()),
+            at,
+            kind: Kind::Scrub,
+            remotes: Vec::new(),
+            is_open_here: true,
+            held: BTreeSet::new(),
+        });
+        if note.kind == Kind::Purge {
+            return None;
+        }
+        note.name(session);
+        note.at = at;
+        note.is_open_here = true;
+        note.add(remotes);
+        note.held.extend(held);
+        Some(note)
+    }
+
+    /// What this scrub holds only to send it to the remotes.
+    pub fn held(&self) -> &BTreeSet<SnapshotId> {
+        &self.held
+    }
+
     /// Adds remotes. What is known already of one of them stays, unless the new says it better. Its stamp is the new one, so whoever
     /// has looked there before has to look again.
     pub fn add(&mut self, remotes: impl IntoIterator<Item = Waiting>) {

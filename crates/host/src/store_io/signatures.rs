@@ -94,8 +94,8 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// Every commit of a history, newest first. None when Git cannot list all of them, or leaves out a parent that a commit
-    /// names, as it does when a file in the store says so (`shallow`, `info/grafts`). The text of a commit in `accepted` is
-    /// not read again, and it counts as signed.
+    /// names, as it does at a shallow boundary. The host disables local grafts. The text of a commit in `accepted`
+    /// is not read again, and it counts as signed.
     fn whole_history(
         &mut self,
         head: &CommitId,

@@ -1,18 +1,19 @@
-# Writes the walk-through page from what capture.sh kept. python3 -I build_page.py <world> <output of capture.sh> <page dir>
+# Called by check_demo.py with the temporary world, captures and destination.
 import html, os, sys
+from pathlib import Path
 
 world, out, page = (os.path.abspath(a) for a in sys.argv[1:4])
-os.makedirs(page, exist_ok=True)
+os.makedirs(page, exist_ok=False)
 WIDTH = 132
 
 
 def lines(n):
-    text = open(os.path.join(out, "%02d.txt" % n)).read().replace(world, "~/gr-demo")
+    text = open(os.path.join(out, n + ".txt")).read().replace(world, "~/gr-demo")
     return text.rstrip("\n").split("\n")
 
 
 def block(*parts):
-    """A terminal: each part is (file number, first line, last line) or a file number; the lines count from 1 after the command."""
+    """A terminal: each part is (capture name, first line, last line) or a capture name; the lines count from 1 after the command."""
     rows = []
     for part in parts:
         n, first, last = part if isinstance(part, tuple) else (part, 1, None)
@@ -50,9 +51,7 @@ PAGE = r'''<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>gitregister walk-through</title>
-<meta name="claude:search" content="A walk-through of gitregister, a command-line tool that records AI coding-agent sessions and links them to the Git commits they produced. The page shows what the tool prints in a scratch repository, step by step in terminal blocks: the log with sessions, why a commit is linked, a transcript with a redacted token, sharing with a remote, and a teammate's clone. It also says how the tool is built and what is not built yet.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&display=swap">
+<meta name="description" content="Follow one agent-assisted commit through a rewrite, a private Git store, a second clone and a purge.">
 <style>
 /* Layout: one reading column; terminal blocks are the evidence and run a little wider than the prose. */
 :root {
@@ -126,112 +125,96 @@ footer { color: var(--muted); font-size: 0.9rem; border-top: 1px solid var(--rul
 <header>
   <h1>gitregister</h1>
   <p class="lede">Which agent session produced this commit, and what did it do there?</p>
-  <p>gitregister records the sessions of AI coding agents (prompts, tool calls, answers) and links them to the Git commits they produced. The records live in Git itself: a private store inside <code>.git</code>, shared only when you say so, as <code>refs/register/*</code> on an ordinary remote. There is no server to run.</p>
+  <p>Git hooks and agent hooks record work in a private store inside <code>.git</code>. You choose which remotes, if any, receive links or transcripts. A plain Git server can store both under <code>refs/register/</code>.</p>
   <ul class="facts">
-    <li>27 of 35 commands work today</li>
-    <li>Claude Code and Codex recorded in real runs</li>
-    <li>Rust, standard library only</li>
-    <li>macOS and Linux</li>
+    <li>Two local clones</li>
+    <li>One bare Git remote</li>
+    <li>Two synthetic sessions and a sub-agent</li>
   </ul>
   <div class="note">
-    <p>An independent project. It is modelled on what GitLab has published about its GitRegister service (merge requests, an epic, a job advertisement) and offers the same read endpoints as far as those sources show them. It is not a GitLab product, and nobody at GitLab has reviewed it.</p>
-    <p>Every terminal block below is what the build of 26 December 2026 printed in a scratch repository. The two agent sessions in that repository are invented for this page, and so is the token. Paths are shortened and long lines are cut.</p>
+    <p>This independent project uses public information about GitLab’s GitRegister. The example runs offline. The forge client reads a local fixture and has no permission to post.</p>
+    <p>These terminal excerpts come from one checked run. The sessions and token are invented. Paths are shortened and long lines are cut.</p>
+    __VERSION__
   </div>
 </header>
-
 <section aria-labelledby="walk">
-  <h2 id="walk">A walk through one small repository</h2>
+  <h2 id="walk">A change to a small cache</h2>
   <ol class="steps">
     <li>
-      <h3>Nothing to type</h3>
-      <p><code>gitregister init</code> installs hooks for Git and for the agent. After that the agent works and commits as usual. The log then says which commits had a session.</p>
+      <h3>From the commit to the session</h3>
+      <p>The author installed the hooks with <code>git register init</code>. An agent fixed an eviction bug. A second session added expiry and asked a sub-agent to write tests. A person amended the expiry commit and then updated the README by hand.</p>
       __LOG__
-      <p class="caption">Two commits came out of agent sessions, the second with a sub-agent. Two were typed by a person.</p>
     </li>
     <li>
-      <h3>Why it says so</h3>
-      <p>Each link carries its evidence. Here the session edited a file of the commit. The person then amended the commit, and the link followed the rewrite.</p>
+      <h3>What survived the amend?</h3>
+      <p>The link says which files the session edited and how the rewrite led to this commit.</p>
       __SHOW__
-    </li>
-    <li>
-      <h3>What the agent did</h3>
-      <p>The transcript is kept with the commit's history. The agent printed a remote URL that held a token. The token was replaced before anything was written to disk.</p>
-      __TRANSCRIPT__
-    </li>
-    <li>
-      <h3>Line by line</h3>
-      <p><code>blame</code> gives each line its commit and the sessions of that commit.</p>
+      <p><code>blame</code> gives each line its commit and sessions. <code>why</code> looks for the editing call behind one line.</p>
       __BLAME__
     </li>
     <li>
-      <h3>The same session as a page</h3>
-      <p><code>gitregister transcript --format html</code> writes one file that needs nothing else: no script, no request to anywhere. This is that file. <code>gitregister serve</code> shows commits, sessions and a search in a viewer on 127.0.0.1.</p>
+      <h3>Read what the agent did</h3>
+      <p>A command in the transcript printed a URL containing a token. Gitregister replaced the token before writing its snapshot. The page below comes from <code>git register transcript --format html</code>.</p>
+      __TRANSCRIPT__
       <div class="frame">
-        <p>transcript.html, as the tool wrote it</p>
-        <iframe src="transcript.html" title="The transcript page that gitregister wrote for the second session" loading="lazy"></iframe>
+        <p><a href="transcript.html">Open the full redacted transcript</a></p>
+        <iframe src="transcript.html" title="Redacted transcript of the expiry change" loading="lazy"></iframe>
       </div>
     </li>
     <li>
-      <h3>Sharing is a decision for each remote</h3>
-      <p>Nothing leaves the clone until a remote is shared. One session can be held back. A dry run lists what would go and what is held back, with the reason.</p>
+      <h3>Share the expiry link and keep other sessions private</h3>
+      <p>The author marks the bug fix and sub-agent private, pushes the code and shares the ledger. The ledger carries link evidence for the expiry commit. No transcript goes to the remote.</p>
       __SHARE__
-      <p class="caption">The records of the commit from before the amend stay behind: that commit is not on the remote. On the remote the register is two kinds of ordinary refs.</p>
     </li>
     <li>
-      <h3>In a teammate's clone</h3>
-      <p>A clone that never saw the session gets the same answer after one <code>sync</code>.</p>
+      <h3>What can a teammate see?</h3>
+      <p>The second clone can see the link. Both attempts to fetch text fail, as expected.</p>
       __TEAMMATE__
-      <p class="caption">The links arrive with the ledger. Fetching the text of a transcript on demand is not built yet.</p>
+      <p>The author now allows the expiry session and enables transcript sharing on this remote. This setting applies to <em>all</em> eligible sessions.</p>
+      __ALLOW__
+      <p>Back in the second clone the private session is still unavailable. The other transcript arrives on demand. The example compares every byte of the two redacted snapshots.</p>
+      __RECEIVED__
     </li>
     <li>
-      <h3>Can it be believed</h3>
-      <p>Records are named by the hash of their content, and the ledger is a chain of commits. <code>verify</code> checks all of it.</p>
+      <h3>Check the evidence</h3>
+      <p>The teammate checks the expiry commit against two policies. The transcript policy reads the fetched copy. Store verification checks local session heads, so its content row says “not checked” in this clone. The author previews one merge request comment with a read-only GitLab fixture. No transcript text goes into that comment.</p>
       __VERIFY__
+      __COMMENT__
+    </li>
+    <li>
+      <h3>Remove the shared session</h3>
+      <p>The author previews deletion and runs <code>git register purge</code> on the expiry session. The teammate then picks up the deletion and cannot fetch that transcript again.</p>
+      __PURGE__
+      <p>This removes Gitregister’s references. The agent’s original log, copies made elsewhere and objects a server retains can still exist.</p>
     </li>
   </ol>
 </section>
-
-<section aria-labelledby="built">
-  <h2 id="built">How it is built</h2>
-  <div class="grid">
-    <div><h3>Plain Rust, nothing borrowed</h3><p>No third-party crates and no <code>unsafe</code>. A check refuses both on every change. JSON, SHA-256 and the HTTP of the viewer are written here.</p></div>
-    <div><h3>A pure core and a thin shell</h3><p>Parsing, the ledger, link decisions and rendering do no I/O and cannot panic. One crate runs Git, reads files and the clock.</p></div>
-    <div><h3>Tests against real Git</h3><p>About 3,000 unit, property and end-to-end tests, run with Git 2.34 and 2.56, on macOS and on Linux.</p></div>
-    <div><h3>Proofs beside the product</h3><p>82 Kani harnesses model-check the kernel: the canonical codec, SHA-256, the union of two ledgers, redaction. Mutation testing checks the tests.</p></div>
-    <div><h3>Every tool pinned</h3><p>Compiler, Git versions, model checker and linters come from one Nix flake.</p></div>
-    <div><h3>Written by agents, held to a specification</h3><p>An architect session writes requirements and one-page task packets. Implementer agents work one packet each. A separate agent audits each change against the requirements, another writes black-box tests without reading the code, and a second model reviews. 73 of about 104 packets are accepted, with 65 recorded design decisions.</p></div>
-  </div>
-</section>
-
-<section aria-labelledby="open">
-  <h2 id="open">Not built yet</h2>
-  <ul class="plain">
-    <li>The comment on a merge request or pull request, and the check for CI.</li>
-    <li><code>why</code>, which answers for one line of a file.</li>
-    <li>Deleting a session from every copy (in review), and signed ledgers.</li>
-    <li>Fetching a transcript on demand in a clone that has only the links.</li>
-    <li>Sharing was tried once against a private GitLab project over https (26 December, with this demo's data): the records and the redacted transcripts went there under <code>refs/register/</code>, the private session stayed behind, and a second clone got the links. ssh, GitHub and a project that several people push to are untried; the tests use remotes on local paths.</li>
-    <li>The reader for Antigravity is written and was never run against the real agent.</li>
-  </ul>
-</section>
-
-<footer>As of 26 December 2026.</footer>
+<footer>Generated locally by <code>scripts/demo</code>. The demo makes no live forge requests.</footer>
 </main>
 </body>
 </html>
 '''
+token_line = next(i for i, row in enumerate(lines("text")) if "[REDACTED:gitlab-token]" in row)
 parts = {
-    "__LOG__": block(1, 2),
-    "__SHOW__": block(3),
-    "__TRANSCRIPT__": block((6, 1, 17), (6, 87, 111)),
-    "__BLAME__": block((5, 1, 14)),
-    "__SHARE__": block(7, 8, 9, 10, 12, 13),
-    "__TEAMMATE__": block(15, 16),
-    "__VERIFY__": block(18),
+    "__VERSION__": block("version", "git-version") + '<p class="caption">gitregister binary SHA-256 <code>' +
+                   html.escape((Path(out) / "binary.sha256").read_text()) + '</code></p>',
+    "__LOG__": block("commits", "log"),
+    "__SHOW__": block("show"),
+    "__TRANSCRIPT__": block(("text", 1, 17), ("text", token_line - 2, token_line + 3)),
+    "__BLAME__": block(("blame", 1, 12), "why"),
+    "__SHARE__": block("private", "child", "push", "ledger", "sync"),
+    "__TEAMMATE__": block("clone", "init", "fetch", "peer", "refused", "metadata"),
+    "__ALLOW__": block("allow", "all", "send", "refs"),
+    "__RECEIVED__": block("still-private", ("received", 1, 7)) + '<p class="caption">' +
+                    html.escape((Path(out) / "matched.txt").read_text()) + '</p>',
+    "__VERIFY__": block("check", "verify"),
+    "__COMMENT__": block("comment"),
+    "__PURGE__": block("preview", "purged", "tombstone", "gone"),
 }
 for key, value in parts.items():
     assert PAGE.count(key) == 1, key
     PAGE = PAGE.replace(key, value)
-assert "/Users/" not in PAGE
+assert "/Users/" not in PAGE and world not in PAGE
+assert "glpat-" not in PAGE + transcript
 open(os.path.join(page, "index.html"), "w").write(PAGE)
-print(len(PAGE), "bytes")
+print("Walk-through written to", os.path.join(page, "index.html"), flush=True)

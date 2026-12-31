@@ -19,7 +19,7 @@ mod sections;
 mod serial;
 mod shared;
 mod somebody;
-mod squashed;
+pub mod squashed;
 mod temporary;
 mod ways;
 

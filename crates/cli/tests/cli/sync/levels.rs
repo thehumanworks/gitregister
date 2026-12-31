@@ -201,6 +201,13 @@ fn a_private_session_and_one_of_mixed_scope_stay_here() {
     let mut expected = expected.map(str::to_string).to_vec();
     expected.sort();
     assert_eq!((found, two.refs()), (expected, vec![]));
+    let dry = two.run(&two.a, &["sync", "--dry-run", "origin"]);
+    assert_eq!(dry.status, 0, "{}", dry.err);
+    let preview = dry.out;
+    assert!(
+        preview.contains("'gitregister allow <session>' permits sharing on a later sync"),
+        "{preview}"
+    );
     two.a.ok(&["allow", "codex:2"]);
     let one = two.sync(&two.a, &[], 0);
     assert_eq!(transcripts(&one), ["codex:2"]);

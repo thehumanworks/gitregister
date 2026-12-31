@@ -26,16 +26,26 @@ fn list(paths: &[&str]) -> String {
 
 /// The session, the phase and the directory of each event, in their order.
 fn told(wired: &Wired) -> Vec<(String, Phase, String)> {
-    let events = wired.take().into_iter();
-    let told = events.map(|event| match event.body() {
-        Body::Session(session) => {
-            assert_eq!(session.transcript.as_str(), TRANSCRIPT);
-            let (key, cwd) = (session.session.as_str(), session.cwd.as_str());
-            (key.to_string(), session.phase, cwd.to_string())
+    let events = wired.take();
+    assert!(
+        events.len() <= 1,
+        "one file for all the workspaces of this repository"
+    );
+    let mut told = Vec::new();
+    for event in &events {
+        let Body::Session(session) = event.body() else {
+            panic!("{event:?}")
+        };
+        assert_eq!(session.transcript.as_str(), TRANSCRIPT);
+        for cwd in session.directories() {
+            told.push((
+                session.session.as_str().to_string(),
+                session.phase,
+                cwd.as_str().to_string(),
+            ));
         }
-        other => panic!("{other:?}"),
-    });
-    told.collect()
+    }
+    told
 }
 
 // REQ-CAPTURE-004, REQ-CAPTURE-009: from anywhere in the repository, whatever the working directory of the hook is, which
@@ -72,10 +82,11 @@ fn each_event_of_antigravity_is_recorded() {
     wired.assert_nowhere(ID);
 }
 
-// REQ-CAPTURE-004: one event for each path, with that path, in the repository that it is in. The ninth path is not looked
-// at, and neither is one that says nothing of a place.
+// REQ-CAPTURE-004, REQ-PRIV-004 (D107): one event per repository, with every workspace in that repository.
+// A ninth distinct absolute path would leave the list incomplete. No extra Git lookup is allowed.
+// model: Workspaces.OnlyWholeEvents
 #[test]
-fn an_event_is_recorded_for_each_of_eight_paths() {
+fn an_event_is_recorded_for_each_repository_of_eight_paths() {
     let (one, two) = (Wired::new("sha1"), Wired::new("sha1"));
     let without = Fixture::new("sha1");
     let before = crate::everything(&without.code);
@@ -95,7 +106,7 @@ fn an_event_is_recorded_for_each_of_eight_paths() {
     assert_eq!(said(&list(&[&a, &b])), (vec![a.clone()], vec![b.clone()]));
     // Two paths in one repository are two directories of the session. One path twice is one.
     let twice = list(&[&sub, &a, &sub]);
-    assert_eq!(said(&twice), (vec![sub.clone(), a.clone()], none()));
+    assert_eq!(said(&twice), (vec![a.clone(), sub.clone()], none()));
     let others = [
         nowhere,
         &without.code,
@@ -107,8 +118,11 @@ fn an_event_is_recorded_for_each_of_eight_paths() {
     ];
     let mut paths = others.to_vec();
     paths.push(&a);
-    paths.push(&b);
     assert_eq!(said(&list(&paths)), (vec![a.clone()], none()));
+    paths.push(&b);
+    assert_eq!(said(&list(&paths)), (none(), none()));
+    assert_eq!(one.log(), ["hook-agent input"]);
+    fs::remove_file(one.at("log")).unwrap();
     assert_eq!(said(&list(&others)), (none(), none()));
     let odd = format!("[7,null,{{}},[\"{b}\"],\"{b}\"]");
     assert_eq!(said(&odd), (none(), vec![b.clone()]));
@@ -157,18 +171,19 @@ fn an_event_says_that_the_conversation_was_outside() {
         (list(&[&a, "relative"]), vec![true], vec![]),
         (format!("[\"{a}\",null]"), vec![true], vec![]),
         (format!("[7,\"{a}\"]"), vec![true], vec![]),
-        // Eight are looked at. What comes after them counts only when it is one of them.
+        // A repeated path needs no more discovery. A further distinct absolute path makes the whole call unsafe.
         (list(&eight()), vec![false; 8], vec![]),
         (and(eight(), subs[3]), vec![false; 8], vec![]),
-        (and(eight(), subs[8]), vec![true; 8], vec![]),
-        (and(eight(), &b), vec![true; 8], vec![]),
+        (and(eight(), subs[8]), vec![], vec![]),
+        (and(eight(), &b), vec![], vec![]),
         (and(eight(), "relative"), vec![true; 8], vec![]),
     ] {
         call(nowhere, &HOOK, &[], stop(&paths).as_bytes());
         for (wired, expected) in [(&one, in_one), (&two, in_two)] {
             let events = wired.take();
-            let said = events.iter().map(|event| match event.body() {
-                Body::Session(session) => session.is_outside,
+            assert_eq!(events.len(), usize::from(!expected.is_empty()), "{paths}");
+            let said = events.iter().flat_map(|event| match event.body() {
+                Body::Session(session) => session.directories().map(|_| session.is_outside),
                 other => panic!("{other:?}"),
             });
             assert_eq!(said.collect::<Vec<_>>(), expected, "{paths}");
@@ -180,7 +195,8 @@ fn an_event_says_that_the_conversation_was_outside() {
             }
         }
     }
-    assert_eq!((one.log(), two.log()), (Vec::new(), Vec::new()));
+    assert_eq!(one.log(), ["hook-agent input", "hook-agent input"]);
+    assert!(two.log().is_empty());
 }
 
 // REQ-PRIV-004: the hooks of the other agents name one directory, whatever else is in the input.
@@ -527,4 +543,62 @@ fn the_cost_of_the_paths() {
         println!("{what}: median {:?}, slowest {:?}", took[20], took[40]);
     }
     assert!(!git(paths[0], &["rev-parse", "HEAD"]).is_empty());
+}
+
+// REQ-CAPTURE-004, REQ-NFR-004, REQ-PRIV-004 (D107): the transcript path fits in a singleton event.
+// The other repository needs two paths and is too large. Neither a partial file nor a lost neighbour is safe.
+// model: Workspaces.OnlyWholeEvents
+// model: Workspaces.OtherRepositoryStillGetsItsEvent
+#[test]
+fn a_large_group_is_never_split_and_its_neighbour_still_gets_a_file() {
+    let (one, two) = (Wired::new("sha1"), Wired::new("sha256"));
+    let a = format!("{}/{}", one.code(), "a".repeat(220));
+    let b = format!("{}/{}", one.code(), "b".repeat(220));
+    for path in [&a, &b] {
+        fs::create_dir(path).unwrap();
+    }
+    let other = two.code();
+    let long = format!("/{}", "x".repeat(65_000));
+    for paths in [[&a[..], &b[..], other], [other, &b[..], &a[..]]] {
+        let input = stop(&list(&paths)).replace(TRANSCRIPT, &long);
+        call("/", &HOOK, &[], input.as_bytes());
+        assert!(one.take().is_empty());
+        assert_eq!(places(&two), [(other.to_string(), true)]);
+    }
+    let log = fs::read_to_string(one.at("log")).unwrap();
+    assert_eq!(log.lines().count(), 2);
+    assert!(
+        log.lines()
+            .all(|line| line.ends_with(" hook-agent too-large")),
+        "{log}"
+    );
+    assert!(two.log().is_empty());
+}
+
+// REQ-CAPTURE-004, REQ-PRIV-004 (D107): inject a publication failure in each position. A group found in a
+// second repository must be complete and mixed even if the first group could not be published.
+// model: Workspaces.OtherRepositoryStillGetsItsEvent
+// model: Workspaces.OnlyWholeEvents
+#[test]
+fn one_repository_can_refuse_a_group_without_stopping_the_next() {
+    let (one, two) = (Wired::new("sha1"), Wired::new("sha256"));
+    let sub = format!("{}/sub", two.code());
+    let (a, b) = (one.code(), two.code());
+    if fs::exists(one.at("events")).unwrap() {
+        fs::rename(one.at("events"), one.at("saved")).unwrap();
+    }
+    fs::write(one.at("events"), b"busy").unwrap();
+    for paths in [[a, b, &sub], [&sub, a, b], [b, &sub, a]] {
+        call("/", &HOOK, &[], stop(&list(&paths)).as_bytes());
+        assert_eq!(fs::read(one.at("events")).unwrap(), b"busy");
+        let events = two.take();
+        assert_eq!(events.len(), 1);
+        let Body::Session(session) = events[0].body() else {
+            panic!("conversation");
+        };
+        let mut directories = session.directories().map(|path| path.as_str());
+        assert_eq!(directories.next(), Some(b));
+        assert_eq!(directories.next(), Some(sub.as_str()));
+        assert!(directories.next().is_none() && session.is_outside);
+    }
 }

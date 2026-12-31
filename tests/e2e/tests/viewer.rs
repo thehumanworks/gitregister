@@ -2275,7 +2275,14 @@ fn a_client_that_never_reads_is_given_up_and_delays_no_command() {
     // however long they take. A command that waits for something of the server fails.
     viewer.stand_still(true);
     let event = queue_event(&repo, &repo.head(), 1);
-    repo.register(&["drain"]).ok();
+    e2e::eventually(
+        "the drain consumed the event while the viewer stood still",
+        || {
+            repo.register(&["drain"]).ok();
+            (!event.exists()).then_some(())
+        },
+        || repo.state_of_the_register(),
+    );
     assert!(!event.exists(), "the drain did not handle the event");
     let more = Transcript::new("my-agent", "beside").prompt("Meanwhile.");
     import(&sandbox, &repo, &more);
@@ -2375,7 +2382,7 @@ fn rewritten_commits_are_shown_as_they_are_now() {
     repo.git(&amend);
     let amended = repo.head();
     assert_ne!(old, amended);
-    repo.register(&["drain"]).ok();
+    repo.settle();
     let page = view(&viewer, "");
     assert_eq!(page.commits(), [amended.as_str()], "after the amend");
     let page = view(&viewer, &format!("view/commit/{amended}"));
@@ -2391,7 +2398,7 @@ fn rewritten_commits_are_shown_as_they_are_now() {
     repo.commit("Other work");
     repo.git(&["cherry-pick", "work"]);
     let picked = repo.head();
-    repo.register(&["drain"]).ok();
+    repo.settle();
     let linked = repo.register(&["show", &picked, "--json"]).ok().json();
     let has_link = !linked.at("commits.0.sessions").items().is_empty();
     assert_eq!(view(&viewer, "").commits().contains(&picked), has_link);

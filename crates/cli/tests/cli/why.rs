@@ -496,7 +496,13 @@ fn the_advice_is_that_of_this_command() {
     );
     let mut machine = watched(real(&fixture.code));
     machine.too_large = Some((" blame ", 0));
-    machine.instead = Vec::new();
+    let ran = run_on(&["why", "f:1"], &mut machine);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    assert_eq!(
+        ran.err,
+        "gitregister: the blame of 'f' is too large to be read at once. Its lines are too long for this command.\n"
+    );
+    let mut machine = watched(real(&fixture.code));
     let answer = Output {
         status: 0,
         ..failed(b"")

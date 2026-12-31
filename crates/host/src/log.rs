@@ -43,6 +43,18 @@ const MAX_NAME: usize = 32;
 /// What went wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    // The outcomes of a round of automatic sync. No remote name or words of Git in the log.
+    Done,
+    NothingToSend,
+    NotShared,
+    ShareAgain,
+    NotTried,
+    NotSigned,
+    Refused,
+    KeptMoving,
+    Unreachable,
+    Unfit,
+    LeftToAnother,
     /// There is no usable Git: none, too old, or not one that can be recognised.
     Git,
     /// The repository cannot be used: none, not trusted, or at a path that cannot be recorded.
@@ -97,6 +109,17 @@ impl Kind {
     /// The word for it in a line.
     pub fn as_str(self) -> &'static str {
         match self {
+            Kind::Done => "done",
+            Kind::NothingToSend => "nothing-to-send",
+            Kind::NotShared => "not-shared",
+            Kind::ShareAgain => "share-again",
+            Kind::NotTried => "not-tried",
+            Kind::NotSigned => "not-signed",
+            Kind::Refused => "refused",
+            Kind::KeptMoving => "kept-moving",
+            Kind::Unreachable => "unreachable",
+            Kind::Unfit => "unfit",
+            Kind::LeftToAnother => "left-to-another",
             Kind::Git => "git",
             Kind::Repository => "repository",
             Kind::NoStore => "no-store",

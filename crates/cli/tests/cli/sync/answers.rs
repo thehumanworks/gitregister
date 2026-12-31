@@ -158,8 +158,8 @@ fn a_push_that_this_clone_cannot_make_is_not_remembered() {
         ("not tried".into(), None)
     );
     assert!(
-        text(&one, "error").contains("gitregister repair")
-            || text(&one, "error").contains("git register repair")
+        text(&one, "error").contains("gitregister repair"),
+        "{one:?}"
     );
     assert!(
         !text(&one, "error").contains("its ledger is not valid"),
@@ -343,16 +343,14 @@ fn a_store_that_is_taken_after_a_push_is_said_as_it_is() {
     );
     two.hook(
         "post-receive",
-        &format!(": > '{go}'; while [ ! -e '{held}' ]; do sleep 0.02; done"),
+        &format!(": > '{go}'; {}", crate::processes::hook_waits(&held)),
     );
     let (lock, code) = (two.a.layout().lock(), two.a.code.clone());
     let ran = std::thread::scope(|scope| {
         scope.spawn(|| {
             use register_host::Host;
             let until = |path: &str| {
-                while !fs::exists(path).unwrap() {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
+                crate::install::drained::wait_until(path, || fs::exists(path).unwrap());
             };
             until(&go);
             let mut host = real(&code);

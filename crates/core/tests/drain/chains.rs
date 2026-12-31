@@ -217,7 +217,7 @@ fn the_file_names_a_rewrite_like_a_commit() {
 #[test]
 fn a_rewrite_is_handled_once_in_a_drain() {
     let mut world = World::new(200);
-    world.tried = br#"{"decided":[],"events":{},"t":"tried","v":2}"#.to_vec();
+    world.tried = br#"{"decided":[],"events":{},"t":"tried","v":3}"#.to_vec();
     world.made(&id('b'), 100, &[]);
     world.add(1, Body::Commit(commit(100, &id('b'), &[ONE])));
     world.made(&id('B'), 199, &[]);

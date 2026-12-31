@@ -121,7 +121,9 @@ fn doctor_names_each_hook_that_is_not_in_effect() {
         world.ok(args);
         expect(&doctor(&world), "git hooks", "ok", "all 4 in", None);
         damage();
-        expect(&doctor(&world), "git hooks", "fail", found, INIT);
+        // The hooks stay in the way that they have.
+        let fix = format!("gitregister {}", args.join(" "));
+        expect(&doctor(&world), "git hooks", "fail", found, Some(&fix));
         world.ok(args);
         expect(&doctor(&world), "git hooks", "ok", "all 4 in", None);
         let _ = world.try_git(&["config", "--unset", "core.hooksPath"]);
@@ -217,4 +219,186 @@ fn doctor_looks_at_each_agent() {
     world.put(&path, b"{", 0o600);
     let found = format!("{path} cannot be used: ");
     expect(&doctor(&world), "claude-code", "warn", &found, INIT);
+}
+
+/// Breaks one hook, takes the fix that `doctor` has for it as it is printed, and gives what it did.
+fn repaired(world: &World, damage: &dyn Fn(), found: &str, fix: &str) -> String {
+    damage();
+    expect(&doctor(world), "git hooks", "fail", found, Some(fix));
+    let args: Vec<&str> = fix.split(' ').skip(1).collect();
+    let out = world.ok(&args);
+    expect(&doctor(world), "git hooks", "ok", "all 4 in", None);
+    out
+}
+
+// REQ-INST-003, REQ-INST-005: what a person did not take when they installed, the fix does not add: neither the hooks of an agent, nor
+// another way for those of Git. What is there is updated, also by the fix for a program that is gone.
+#[test]
+fn a_fix_installs_only_what_this_installation_has() {
+    let both = ["claude-code", "codex"];
+    for (agents, option) in [
+        (&["--no-agents"][..], " --no-agents"),
+        (&["--agent", "codex"], " --agent codex"),
+        (&["--agent", "claude-code", "--agent", "codex"], ""),
+        (&[], ""),
+    ] {
+        for way in [&[][..], &["--hooks", "config"]] {
+            let world = World::new();
+            world.ok(&[&["init"], way, agents].concat());
+            let files = super::agents::files(&world);
+            let of_agents = || files.each_ref().map(|(_, path)| fs::read(path).ok());
+            let before = of_agents();
+            let way_option = way.iter().map(|word| format!(" {word}"));
+            let way_option: String = way_option.collect();
+            let fix = format!("gitregister init{way_option}{option}");
+            let hook = world.hook("post-commit");
+            let section = "hook.gitregister-post-commit";
+            let damage = || match way.is_empty() {
+                true => fs::remove_file(&hook).unwrap(),
+                false => world.git(&["config", "--remove-section", section]),
+            };
+            repaired(&world, &damage, "post-commit is not installed", &fix);
+            assert_eq!(of_agents(), before, "{fix}");
+            let is_in_files = fs::exists(&hook).unwrap();
+            assert_eq!(is_in_files, way.is_empty(), "{fix}");
+
+            // The program is gone, and another one is to take its place.
+            fs::remove_file(world.program()).unwrap();
+            let moved = world.dir.at("moved");
+            world.put(&moved, &fs::read(crate::binary::PROGRAM).unwrap(), 0o755);
+            let ran = world.ran(world.command(&moved, &["doctor"]));
+            let words = format!("run '{fix}' with the gitregister that is to be used");
+            assert_eq!(hook_program(&ran).2, Some(words));
+
+            // Each agent that was left out is named, and its own fix adds that one alone.
+            for (at, name) in both.into_iter().enumerate() {
+                if before[at].is_some() {
+                    continue;
+                }
+                let one = check(&ran, name).2.unwrap();
+                let others = option.contains("--agent ");
+                // With the other one there it is every agent that is found, so nothing has to be left out.
+                let agent = match others {
+                    true => String::new(),
+                    false => format!(" --agent {name}"),
+                };
+                assert_eq!(one, format!("gitregister init{way_option}{agent}"));
+            }
+        }
+    }
+}
+
+// REQ-INST-003: the fix for one agent adds the hooks of that one and no others.
+#[test]
+fn the_fix_for_an_agent_adds_that_agent_alone() {
+    let world = World::new();
+    world.ok(&["init", "--no-agents"]);
+    let [(_, claude), (name, codex)] = super::agents::files(&world);
+    let fix = check(&doctor(&world), name).2.unwrap();
+    let args: Vec<&str> = fix.split(' ').skip(1).collect();
+    world.ok(&args);
+    assert!(fs::exists(&codex).unwrap() && !fs::exists(&claude).unwrap());
+    expect(&doctor(&world), name, "ok", "hooks in ", None);
+}
+
+// REQ-INST-003: somebody has a hook in the repository's own directory and asked for lines in it. The fix leaves the hooks in files,
+// where a plain `init` would take them to the configuration. Where files cannot be had it does not ask for them.
+#[test]
+fn a_fix_leaves_lines_beside_somebodys_hook() {
+    let world = World::new();
+    let theirs = world.hook("pre-push");
+    world.put(&theirs, b"#!/bin/sh\nexit 0\n", 0o755);
+    world.ok(&["init", "--no-agents", "--hooks", "files"]);
+    let hook = world.hook("post-commit");
+    let config = read(&world.dir.at("code/.git/config"));
+    let fix = "gitregister init --hooks files --no-agents";
+    let gone = || fs::remove_file(&hook).unwrap();
+    repaired(&world, &gone, "post-commit is not installed", fix);
+    let other = || {
+        let text = read(&theirs).replace("command -v", "command -V");
+        world.put(&theirs, text.as_bytes(), 0o755);
+    };
+    repaired(&world, &other, "pre-push has lines of gitregister", fix);
+    assert_eq!(read(&world.dir.at("code/.git/config")), config);
+
+    let plain = "gitregister init --no-agents";
+    let passed_by = || {
+        fs::set_permissions(&theirs, fs::Permissions::from_mode(0o644)).unwrap();
+    };
+    let found = "pre-push is not executable";
+    passed_by();
+    expect(&doctor(&world), "git hooks", "fail", found, Some(plain));
+    // Somebody else's hook, in a language that takes no lines, came in the place of ours.
+    world.put(&theirs, b"#!/usr/bin/env python3\n", 0o755);
+    let gone = "pre-push is not installed";
+    expect(&doctor(&world), "git hooks", "fail", gone, Some(plain));
+    world.ok(&["init", "--no-agents"]);
+    expect(&doctor(&world), "git hooks", "ok", "all 4 in", None);
+}
+
+// REQ-INST-003: a hook of ours in the configuration of the repository, and a file of the user switches it off for every repository.
+// `init` leaves that file alone, so the fix is the command that takes the key out of it, which works as it is printed.
+#[test]
+fn a_hook_that_is_switched_off_elsewhere_is_named() {
+    let world = World::new();
+    world.ok(&["init", "--hooks", "config", "--no-agents"]);
+    let key = |name: &str| format!("hook.gitregister-{name}.enabled");
+    let user = world.dir.at("home/it's mine");
+    world.git(&["config", "--global", "include.path", &user]);
+    let set = |name: &str, value: &str| world.git(&["config", "--file", &user, &key(name), value]);
+    // What is no switch, and what a later file says otherwise.
+    set("post-commit", "true");
+    expect(&doctor(&world), "git hooks", "ok", "all 4 in", None);
+    set("post-commit", "false");
+    world.git(&["config", &key("post-commit"), "true"]);
+    expect(&doctor(&world), "git hooks", "ok", "all 4 in", None);
+    world.git(&["config", "--unset", &key("post-commit")]);
+
+    let quoted = user.replace("it's", "it'\\''s");
+    let command = |name: &str| format!("git config --file '{quoted}' --unset-all {}", key(name));
+    let off = |name: &str| {
+        let key = key(name);
+        format!("{name} is in the configuration, and {key} in {user} switches it off")
+    };
+    let found = format!("not in effect: {}", off("post-commit"));
+    let fix = command("post-commit");
+    let _queue = world.hold_queue();
+    let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+    world.git(&commit);
+    assert_eq!(world.take().kinds, [""; 0]);
+    expect(&doctor(&world), "git hooks", "fail", &found, Some(&fix));
+
+    // Two of them, and one that `init` puts right.
+    set("pre-push", "off");
+    world.git(&[
+        "config",
+        "--remove-section",
+        "hook.gitregister-post-rewrite",
+    ]);
+    let fix = format!(
+        "gitregister init --hooks config --no-agents && {} && {}",
+        command("post-commit"),
+        command("pre-push")
+    );
+    let found = off("pre-push");
+    expect(&doctor(&world), "git hooks", "fail", &found, Some(&fix));
+    drop(_queue);
+    let commands = fix.split(" && ").skip(1).collect::<Vec<_>>().join(" && ");
+    let done = world.command("/bin/sh", &["-c", &commands]).status();
+    assert!(done.unwrap().success());
+    world.ok(&["init", "--hooks", "config", "--no-agents"]);
+    expect(&doctor(&world), "git hooks", "ok", "all 4 in", None);
+    let _queue = world.hold_queue();
+    world.git(&commit);
+    assert_eq!(world.take().kinds, ["commit"]);
+}
+
+// REQ-INST-003: as a file the same hook runs whatever that key says.
+#[test]
+fn the_switch_of_the_configuration_says_nothing_of_a_file() {
+    let world = World::new();
+    world.ok(&["init", "--no-agents"]);
+    let key = "hook.gitregister-post-commit.enabled";
+    world.git(&["config", "--global", key, "false"]);
+    expect(&doctor(&world), "git hooks", "ok", "all 4 in", None);
 }

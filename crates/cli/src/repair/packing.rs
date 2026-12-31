@@ -13,8 +13,6 @@ const CANNOT_PACK: &str = "the store cannot be packed: `git gc` failed, and ever
 
 /// How it went.
 pub enum Packing {
-    /// The lock could not be had, for this reason.
-    NoLock(String),
     /// Git would stop at the first object that has no whole copy, so it was not started.
     LeftOut,
     Ended(Result<Packed, StoreError>),
@@ -67,10 +65,6 @@ pub fn step(
     };
     let untold = losses.untold(place, is_told);
     match packing {
-        Packing::NoLock(problem) => step.remaining.push(Remaining::new(
-            format!("the store cannot be packed: {problem}"),
-            "run this again later",
-        )),
         // What is said about each of them is enough.
         Packing::LeftOut => {
             step.done = format!("not done, because {}", why(place, losses));

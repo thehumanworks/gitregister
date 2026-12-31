@@ -316,3 +316,20 @@ fn many_transcripts_go_in_several_pushes() {
     let pushes = machine.git.iter().filter(|line| line.contains(" push "));
     assert_eq!(pushes.count(), 3);
 }
+
+// REQ-SYNC-003, REQ-NFR-008. The remote tree cannot be used and the only state of
+// this session here is an empty tree. Nothing can replace it. Tell both facts.
+#[test]
+fn an_invalid_remote_tree_is_named_even_without_content_here() {
+    let two = Two::sharing("all", gits()[0].clone());
+    two.a.did("codex:1", "one", 1, "HEAD");
+    two.sync(&two.a, &[], 0);
+    let name = session_name("codex:1");
+    let empty = plant::commit(&two.a.store(), &[session_format()]);
+    plant::point(&two.a.store(), &name, empty.as_str());
+    put(&two, "codex:1", &[file("not-a-session", b"invalid")]);
+    let before = two.refs();
+    let one = two.sync(&two.a, &[], 0);
+    assert_eq!(held(&one), ["snapshot not here", "ref invalid tree"]);
+    assert_eq!(two.refs(), before);
+}

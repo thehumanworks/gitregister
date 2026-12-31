@@ -17,11 +17,14 @@ fn the_configuration_has_a_function_for_the_arguments_that_git_appends() {
             "gitregister_hook() {{ {FIND}; if command -v \"$gitregister_bin\" >/dev/null 2>&1; then command \"$gitregister_bin\" hook {rest}>/dev/null 2>&1 || :; fi; }}; gitregister_hook"
         )
     };
+    let previous = call("pre-push \"$@\" </dev/null ");
+    assert_eq!(Hook::PrePush.configured(&previous), Some(program()));
+    assert_eq!(Hook::PrePush.configured(&(previous + " ")), None);
     let expected = [
         ("prepare-commit-msg", "\"$@\" </dev/null "),
         ("post-commit", "\"$@\" </dev/null "),
         ("post-rewrite", "\"$@\" "),
-        ("pre-push", "\"$@\" </dev/null "),
+        ("pre-push", "\"$@\" "),
     ];
     for (hook, (name, rest)) in Hook::ALL.into_iter().zip(expected) {
         assert_eq!(hook.name(), name);
@@ -69,6 +72,10 @@ fn the_line_to_add_by_hand_is_one_line_of_the_same_text() {
         "gitregister_bin=gitregister; if command -v \"$gitregister_bin\" >/dev/null 2>&1; then command \"$gitregister_bin\" hook post-commit \"$@\" </dev/null >/dev/null 2>&1 || :; fi"
     );
     let line = Hook::PostRewrite.by_hand(&program());
+    assert_eq!(
+        Hook::PrePush.by_hand(&program()),
+        line.replace("post-rewrite", "pre-push")
+    );
     assert_eq!(
         line,
         format!(

@@ -71,8 +71,16 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
         };
         rows.push((
             "",
-            format!("a drain seems to have been running for {since}"),
+            format!(
+                "a drain or another gitregister command seems to have been running for {since}"
+            ),
         ));
+    }
+    if let Some(path) = &facts.blocked {
+        rows.push(("",format!("a drain cannot remove {path:?}. Check its contents and permissions, then run '{program} repair'")));
+    }
+    if let Some(path) = &facts.ref_lock {
+        rows.push(("",format!("Git cannot write beside {path:?}. When no other gitregister or Git command is at work here, run '{program} repair --nothing-running'")));
     }
     if facts.waiting.others.number > 0 {
         rows.push(("", others(facts.waiting.others)));
@@ -92,6 +100,12 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     }
     let names = ["deletions", ""].into_iter();
     rows.extend(names.zip(deletions));
+    rows.extend(
+        facts
+            .remotes
+            .iter()
+            .map(|row| ("remote", row.line(program))),
+    );
     rows.push((
         "last failure",
         match &facts.last_failure {
@@ -115,17 +129,40 @@ fn waiting_lines(waiting: &Waiting, program: &str) -> Vec<String> {
     let mut rows = Vec::new();
     let is_there = |count: Count| count.number > 0 || !count.is_exact;
     if waiting.events.number > 0 {
-        rows.push(format!(
+        let mut kinds = format!(
             "{} of sessions, {} of commits, {} of rewrites",
             number(waiting.sessions),
             number(waiting.commits),
             number(waiting.rewrites)
-        ));
+        );
+        if is_there(waiting.pushes) {
+            kinds.push_str(&format!(", {} of pushes", number(waiting.pushes)));
+        }
+        rows.push(kinds);
+        if waiting.pushes.number > 0 {
+            rows.push(
+                "a push waits for a successful sync of its remote after the push ends".to_string(),
+            );
+            if waiting.without_process {
+                rows.push("a push without a process number stays for at least an hour".to_string());
+            }
+        }
         if is_there(waiting.tried_again) {
             let failed = some(waiting.tried_again, "event");
             rows.push(format!(
                 "{failed} failed before, tried again by the next drain"
             ));
+        }
+        if is_there(waiting.unwritten) {
+            let events = some(waiting.unwritten, "event");
+            rows.push(match waiting.unwritten.number {
+                1 => format!(
+                    "{events} waits because the state file of its session cannot be written"
+                ),
+                _ => format!(
+                    "{events} wait because the state files of their sessions cannot be written"
+                ),
+            });
         }
         if is_there(waiting.undecided) {
             let commits = some(waiting.undecided, "commit");
@@ -251,7 +288,9 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ("sessionEvents", integer(waiting.sessions.number)),
         ("commitEvents", integer(waiting.commits.number)),
         ("rewriteEvents", integer(waiting.rewrites.number)),
+        ("pushEvents", integer(waiting.pushes.number)),
         ("triedAgain", integer(waiting.tried_again.number)),
+        ("waitingForStateFile", integer(waiting.unwritten.number)),
         ("waitingForTranscript", integer(waiting.undecided.number)),
         (
             "lowerBounds",
@@ -262,7 +301,9 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
                 ("sessionEvents", !waiting.sessions.is_exact),
                 ("commitEvents", !waiting.commits.is_exact),
                 ("rewriteEvents", !waiting.rewrites.is_exact),
+                ("pushEvents", !waiting.pushes.is_exact),
                 ("triedAgain", !waiting.tried_again.is_exact),
+                ("waitingForStateFile", !waiting.unwritten.is_exact),
                 ("waitingForTranscript", !waiting.undecided.is_exact),
             ]),
         ),
@@ -296,14 +337,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
             lower_bounds([("bytes", !facts.disk.is_exact)]),
         ),
     ]);
-    let remotes = facts.purging.remotes().into_iter();
-    // Only the remotes where a deletion waits, and only that. The rest is not told by this version.
-    let remotes = remotes.map(|(remote, purging)| {
-        object([
-            ("remote", Json::String(remote.as_str().to_string())),
-            ("purging", integer(purging as u64)),
-        ])
-    });
+    let remotes = facts.remotes.iter().map(super::remotes::Row::json);
     let members = [
         ("store", store),
         ("isStoreDamaged", Json::Bool(is_damaged)),

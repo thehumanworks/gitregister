@@ -24,6 +24,9 @@ impl<H: Host> Store<'_, H> {
     /// have found one in the store that it needs, so that it did not write it, and no ref names it yet (DECISIONS D89).
     pub fn remove_unreferenced(&mut self, lock: Locked) -> Result<(), StoreError> {
         let others = Others::with(lock)?;
+        if others == Others::Possible {
+            return Ok(());
+        }
         // A temporary ref leads to objects too, and the files of an unfinished pack have content in them.
         let (_, swept, _) = self.tidy_and_find(others, &[ALL_REFS])?;
         // Git takes away what is in a pack only when it can read it.
@@ -36,9 +39,6 @@ impl<H: Host> Store<'_, H> {
             // What is in that pack stays, and an older Git deletes the pack when it packs the store.
             return Err(pack.into());
         }
-        if others == Others::Possible {
-            return Ok(());
-        }
         self.unkeep()?;
         // Beside a file that is no object Git ends with an error when no ref reaches the object of its name. One that stays keeps
         // Git from dropping anything, or it does not matter; the content that is still there is asked for afterwards.
@@ -47,6 +47,30 @@ impl<H: Host> Store<'_, H> {
         // Nothing of ours writes one. That of a person names commits that may be gone now, and Git complains about each.
         let _ = self.host.remove_file(&self.path(COMMIT_GRAPH));
         Ok(())
+    }
+
+    /// On a file system without locks this file stops writers before their first object (D94).
+    /// Only repair on the person's word uses this, after it has finished all its own ref changes.
+    pub fn start_removal(&mut self) -> Result<(), StoreError> {
+        let path = self.path("refs/register/ledger.lock");
+        if !self.host.create_unsynced(&path, b"")? {
+            return Err(StoreError::LockedByGit { path });
+        }
+        Ok(())
+    }
+
+    /// The only prune without locks. The caller has made the ledger's lock file.
+    pub fn prune_now(&mut self) -> Result<(), StoreError> {
+        self.gc_with_refs("gc.cruftPacks=false", "--prune=now", Others::Nobody, false)?;
+        let _ = self.host.remove_file(&self.path(COMMIT_GRAPH));
+        Ok(())
+    }
+
+    /// Ends the time in which the command may rely on being alone. Called also if the gc failed.
+    pub fn end_removal(&mut self) -> Result<(), StoreError> {
+        Ok(self
+            .host
+            .remove_file(&self.path("refs/register/ledger.lock"))?)
     }
 
     /// Those of the commits that the store has, in whatever form.
@@ -62,7 +86,7 @@ impl<H: Host> Store<'_, H> {
 
     /// Removes the files with which packs are kept. What a ref leads to in such a pack goes into the new one, so whoever kept
     /// it loses nothing but the rest.
-    fn unkeep(&mut self) -> Result<(), StoreError> {
+    pub fn unkeep(&mut self) -> Result<(), StoreError> {
         let directory = self.path(PACKS);
         let entries = match self.host.list_dir(&directory) {
             Ok(listing) => listing.entries,

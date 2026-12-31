@@ -247,7 +247,7 @@ fn of_transport(error: TransportError, program: &str) -> String {
     match error {
         TransportError::Host(error) => advice::of_host(&error, program),
         TransportError::Refused(refusal) => format!("{refusal}. Nothing was changed."),
-        error => error.to_string(),
+        error => error.for_program(program).to_string(),
     }
 }
 
@@ -412,9 +412,8 @@ impl View {
                 "The URLs are others than before, and what was sent stays at the old ones. If the repository at the new ones is new and empty, '{program} sync --restore {remote}' brings the records to it."
             ));
         }
-        // As the specification has it, whatever name the program was called by.
         lines.push(format!(
-            "See what would be sent: git register sync --dry-run {remote}"
+            "See what would be sent: {program} sync --dry-run {remote}"
         ));
         lines
     }

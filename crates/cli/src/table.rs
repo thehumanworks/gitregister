@@ -9,8 +9,10 @@ pub enum Action {
     Status,
     Doctor,
     Verify,
+    Check,
     Repair,
     Import,
+    Scan,
     Link,
     Unlink,
     Show,
@@ -33,6 +35,7 @@ pub enum Action {
     Sync,
     Forge,
     Purge,
+    Scrub,
     Uninstall,
     Hook,
     Drain,
@@ -351,7 +354,18 @@ pub const KIND: Opt = Opt {
     summary: "Only entries of this kind: prompt, tool or response",
 };
 
-/// Lets `transcript` use the network, which nothing else does for a transcript.
+/// A policy to check across a range.
+pub const POLICY: Opt = Opt {
+    name: "--policy",
+    value: Some(Place {
+        name: "name",
+        kind: Kind::Text,
+    }),
+    repeats: true,
+    summary: "Require linked, transcripts or signed (repeatable)",
+};
+
+/// Lets a command use the network for a transcript.
 pub const FETCH: Opt = Opt {
     name: "--fetch",
     value: None,
@@ -423,6 +437,25 @@ pub const DRY_RUN: Opt = Opt {
     value: None,
     repeats: false,
     summary: "Say what would be changed, and change nothing",
+};
+
+/// From when on `scan` looks.
+pub const SINCE: Opt = Opt {
+    name: "--since",
+    value: Some(Place {
+        name: "when",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "From when on: a day, a time or all; else from 'init' on",
+};
+
+/// The same as `--dry-run` for what `scan` does.
+pub const DRY_SCAN: Opt = Opt {
+    name: "--dry-run",
+    value: None,
+    repeats: false,
+    summary: "Say what would be recorded, and record nothing",
 };
 
 /// The remote whose forge is asked.
@@ -612,6 +645,24 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        name: "scan",
+        action: Action::Scan,
+        purpose: Purpose::Recording,
+        is_daily: false,
+        summary: "Find and record what the hooks missed",
+        positionals: &[],
+        options: &[SINCE, DRY_SCAN],
+        json: true,
+        help: &[
+            "Reads the transcripts that Claude Code and Codex keep on this machine, records the sessions that worked in this repository, and links them to the commits that were made here. Use it after 'init' in a repository where agents have worked before, for an agent whose hooks are not installed, and when a commit lacks its session.",
+            "It takes the sessions that began and the commits that were made since 'init' first ran here. Of a session that is recorded already it takes what is new, whenever that began. --since goes back further: '--since 2026-12-01', '--since 2026-12-01T09:30:00+01:00', or '--since all'. The commits are those that the reflogs of the worktrees still have.",
+            "A commit is linked on evidence only, as with the hooks, and the link says that a scan found it. What is recorded already is not written again, and a link that somebody withdrew stays withdrawn.",
+            "Of a session that worked elsewhere nothing is recorded or shown; it is only counted. Files that Codex has compressed are read with zstd, if it is there. Antigravity's sessions are not found, because nothing in its files says where they worked: record one with 'import'.",
+            "With --dry-run nothing is changed. What the hooks have queued is then not handled first, so the numbers can differ from those of the scan itself. While capture is paused no session is recorded, but commits are linked to those that are.",
+            "The status is 0 when it ran, also when a transcript could not be read. With register.strict set it is 2 then.",
+        ],
+    },
+    Command {
         name: "link",
         action: Action::Link,
         purpose: Purpose::Recording,
@@ -686,7 +737,7 @@ pub const COMMANDS: &[Command] = &[
         help: &[
             "Prints each line of a file with the commit that 'git blame' names for it, and the sessions of that commit: how many are linked, with their agents; then a ~ with the number of those that only its message names; or - for none. '{program} show <commit>' says more.",
             "Without <rev> it is the file as it is in the working tree, where a line can be 'not committed'. With it, it is the file as that commit has it. A bare repository needs one.",
-            "Git does the work with your settings of blame.*, such as blame.ignoreRevsFile, as your configuration files have them: a setting for one call ('git -c …') does not count. It makes no text conversion, and it does not follow objects that 'git replace' replaced. --json has the numbers of the lines and not their text.",
+            "Git does the work with your settings of blame.*, such as blame.ignoreRevsFile, as your configuration files have them: a setting for one call ('git -c …') does not count. It makes no text conversion, and it does not follow objects that 'git replace' replaced or ancestry from info/grafts. --json has the numbers of the lines and not their text.",
             "It first records what the hooks have queued, for which it waits a moment when another gitregister command is at work. Beside that it only reads.",
         ],
     },
@@ -896,6 +947,27 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        name: "check",
+        action: Action::Check,
+        purpose: Purpose::Checking,
+        is_daily: false,
+        summary: "Check a range against one or more policies",
+        positionals: &[Positional {
+            required: true,
+            ..RANGE
+        }],
+        options: &[POLICY, FETCH],
+        json: true,
+        help: &[
+            "Give --policy at least once. In a pipeline run '{program} fetch <remote>' first.",
+            "Example: {program} check --policy linked --policy transcripts main..HEAD",
+            "linked requires a recorded link for every session named by an Agent-Session line and every commit marked by an agent address. Add addresses with register.check.agent.",
+            "transcripts checks every current snapshot of each linked session against the ledger. Only --fetch asks remotes for missing transcripts.",
+            "signed checks the whole published history of each remote ledger held here, with your keys and trust. As in verify, a register.<remote>.signedFrom set here leaves out that commit and its ancestors.",
+            "The exit status is 1 for any violation, otherwise 2 if a policy could not be checked, otherwise 0.",
+        ],
+    },
+    Command {
         name: "repair",
         action: Action::Repair,
         purpose: Purpose::Checking,
@@ -905,7 +977,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[NOTHING_RUNNING],
         json: true,
         help: &[
-            "Removes what interrupted writes left, records captures of which only the transcript arrived, removes files of local state that cannot be used, names sessions that are damaged, tries again the events that failed, and packs the store. It never deletes a record or a transcript.",
+            "Removes what interrupted writes left, records captures of which only the transcript arrived, removes files of local state that cannot be used, names sessions that are damaged, tries again the events that failed, and packs the store. It never deletes a record or a transcript, but for a purge that was begun.",
             "With --nothing-running you say that no other gitregister or Git command is at work in this repository. It then also removes what only a person can tell from the work of a running program: on a file system without locks the locks of Git and young leftovers, and anywhere the lock of an interrupted 'git gc' and a pack that Git cannot use and nothing needs. It never deletes a ref that it did not make: it names one that is in the way, and the command for it.",
             "The exit status is 2 when something remains that it cannot put right. Each such thing has a line that says what to do.",
         ],
@@ -947,7 +1019,9 @@ pub const COMMANDS: &[Command] = &[
         positionals: &[],
         options: &[],
         json: false,
-        help: &["The hooks record again from now on. What happened meanwhile was not noted."],
+        help: &[
+            "The hooks record again from now on. What happened meanwhile was not noted; '{program} scan' finds the sessions and commits of that time.",
+        ],
     },
     Command {
         name: "private",
@@ -1086,6 +1160,21 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        name: "scrub",
+        action: Action::Scrub,
+        purpose: Purpose::Sharing,
+        is_daily: false,
+        summary: "Redact a session again here and on remotes",
+        positionals: &[SESSION],
+        options: &[DRY_RUN],
+        json: true,
+        help: &[
+            "Applies the current redaction rules to every current snapshot of the session. Name it by its key or by at least 8 digits of its session ID. --dry-run changes nothing and asks no remote.",
+            "It fetches missing transcripts and removes snapshots that no remote has. It removes old copies even where sharing is off. Only remotes allowed to receive transcripts get replacements. Run it again to finish after an interruption.",
+            "It leaves the agent's file alone. Use the same rules in every clone that still captures the session.",
+        ],
+    },
+    Command {
         name: "uninstall",
         action: Action::Uninstall,
         purpose: Purpose::SettingUp,
@@ -1172,3 +1261,91 @@ pub const COMMANDS: &[Command] = &[
 pub fn find<'t>(table: &'t [Command], name: &str) -> Option<&'t Command> {
     table.iter().find(|command| command.name == name)
 }
+
+/// The files of a clone. Linked worktrees have one common directory.
+pub const FILES: &[(&str, &str)] = &[
+    (
+        "<git common dir>/register/store.git",
+        "Private bare Git repository with the ledger and the session snapshots.",
+    ),
+    ("<git common dir>/register/events/", "Work queued by hooks."),
+    (
+        "<git common dir>/register/lock",
+        "Serialises changes to the register.",
+    ),
+    (
+        "<git common dir>/register/state/",
+        "Local state, including remote permissions and verification results.",
+    ),
+    (
+        "<git common dir>/register/log",
+        "Failures of background jobs without transcript content.",
+    ),
+];
+
+/// The Git configuration of the code repository (ARCHITECTURE section 4).
+pub const SETTINGS: &[(&str, &str)] = &[
+    (
+        "register.<remote>.share",
+        "What sync may send after consent. Choose none (the default), ledger or all.",
+    ),
+    (
+        "register.<remote>.commits",
+        "The remote whose branches and tags select published commits. Defaults to the same remote.",
+    ),
+    (
+        "register.<remote>.fetch",
+        "Fetch this ledger during sync. Set by share and fetch.",
+    ),
+    (
+        "register.<remote>.auto",
+        "Sync in the background after a push. Off by default.",
+    ),
+    (
+        "register.trailer",
+        "Add an Agent-Session trailer when preparing a commit message. Off by default.",
+    ),
+    (
+        "register.check.agent",
+        "Add an agent email address for the linked policy. Repeat for more addresses.",
+    ),
+    (
+        "register.maxTranscriptBytes",
+        "Limit the size of a transcript in bytes. Defaults to 134217728.",
+    ),
+    (
+        "register.redact.literal",
+        "Remove this literal from transcripts. Repeat for more values.",
+    ),
+    (
+        "register.redact.env",
+        "Remove the value of this environment variable. Repeat for more variables.",
+    ),
+    (
+        "register.exclude",
+        "Exclude sessions by pathspec. Repeat for more paths.",
+    ),
+    (
+        "register.sign",
+        "Sign published ledgers. Defaults to commit.gpgsign.",
+    ),
+    (
+        "register.<remote>.signedFrom",
+        "Leave this ledger commit and its ancestors out of the signature check for this remote.",
+    ),
+    (
+        "register.strict",
+        "Treat capture errors as failures in automation. Hooks still let the user's operation finish.",
+    ),
+    (
+        "register.<remote>.forge",
+        "Choose github, gitlab or none for this remote, overriding register.forge.",
+    ),
+    (
+        "register.forge",
+        "Choose github, gitlab or none instead of automatic detection.",
+    ),
+];
+
+/// The three statuses of the program (ARCHITECTURE section 7.5).
+pub const EXIT_STATUS: &str = "0 means success. 1 means that verify, doctor, check or a redaction check found a failure. 2 means the command could not complete the request.";

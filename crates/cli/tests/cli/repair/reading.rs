@@ -59,6 +59,29 @@ fn nothing_is_called_valid_that_was_not_read() {
     }
 }
 
+// REQ-INST-006: when the refs cannot be read, nothing is known of any session or capture, and no line says that they are in order.
+#[test]
+fn where_the_refs_cannot_be_read_no_session_is_called_valid() {
+    let planted = Planted::new("sha1");
+    let head = format!("{}/HEAD", planted.store);
+    let whole = fs::read(&head).unwrap();
+    for arguments in [&["repair"][..], &["repair", "--nothing-running"]] {
+        put(&head, b"garbage\n");
+        let ran = planted.fixture.run(arguments);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        let unread = "the refs of the store cannot be read";
+        assert!(remains(&ran).iter().any(|line| line.starts_with(unread)));
+        for step in ["captures", "sessions"] {
+            let why = "not looked at, because the refs of the store cannot be read";
+            assert_eq!(says(&ran, step), why, "{}", ran.out);
+        }
+        put(&head, &whole);
+        let ran = planted.fixture.run(arguments);
+        assert_eq!((ran.status, says(&ran, "sessions")), (0, "all valid"));
+        assert_eq!(says(&ran, "captures"), "none was half done");
+    }
+}
+
 // REQ-INST-006, DECISIONS D96 point 7: a transcript of which no command can read the content, because it is larger than an answer of Git
 // may be, is there and has the right size. That does not make it valid.
 #[test]

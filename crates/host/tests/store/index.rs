@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use register_host::Leftover::PackWithoutIndex;
+use register_host::Leftover::{EmptyObject, PackWithoutIndex};
 use register_host::{
     BadPacks, Host, Limits, Locked, Needed, Output, Store, StoreError, Tidied, Unindexed, WhyNot,
 };
@@ -243,18 +243,39 @@ fn a_pack_that_somebody_settles_meanwhile_is_not_named() {
     }
 }
 
+/// Without locks only repair on the person's word can index and prune for a removal (D94, §5.6).
+fn removal_defers_without_locks(fixture: &Fixture, path: &str) {
+    let file = format!("{}/{path}", fixture.layout.store());
+    let before = fs::read(&file).unwrap();
+    let mut watched = Watched::new(host(&fixture.code));
+    let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+    assert_eq!(store.remove_unreferenced(Locked::Unsupported), Ok(()));
+    assert!(watched.git.is_empty());
+    assert!(watched.log.is_empty());
+    assert_eq!(fs::read(&file).unwrap(), before);
+    let index = std::path::Path::new(&file).with_extension("idx");
+    assert!(!fs::exists(index).unwrap());
+}
+
 // REQ-STORE-007, REQ-PRIV-002: what such a pack has cannot be told, so a removal is not finished and the store is not packed.
 #[test]
 fn nothing_is_removed_or_packed_beside_a_pack_that_cannot_get_an_index() {
     let fixture = Fixture::new("sha1");
+    // Give Git something to pack so the packing check cannot return "already packed".
+    crate::plant::object(&fixture.layout.store(), "blob", b"loose");
     let path = broken(&fixture);
+    removal_defers_without_locks(&fixture, &path);
     let expected = StoreError::PackWithoutIndex { path };
+    let mut watched = Watched::new(host(&fixture.code));
+    let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+    assert_eq!(
+        store.remove_unreferenced(Locked::Held),
+        Err(expected.clone())
+    );
     for lock in [Locked::Held, Locked::Unsupported] {
-        let mut watched = Watched::new(host(&fixture.code));
-        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
-        assert_eq!(store.remove_unreferenced(lock), Err(expected.clone()));
-        assert!(!watched.log.iter().any(|call| call.contains(" gc ")));
+        assert_eq!(store.pack(lock), Err(expected.clone()));
     }
+    assert!(!watched.log.iter().any(|call| call.contains(" gc ")));
 }
 
 /// Takes the index of a pack away, and gives the path of the pack in the store.
@@ -313,6 +334,10 @@ fn a_damaged_pack_goes_only_when_every_ref_can_be_walked() {
     let (mut fixture, pack) = packed("sha1");
     let store = fixture.layout.store();
     let head = fixture.store().ledger_head().unwrap().unwrap();
+    // A person's gc leaves refs loose (D72). Once the index is gone, pack-refs can
+    // skip the unreadable ledger and still report success.
+    git_with(&store, &["pack-refs", "--all"], b"");
+    assert!(!fs::exists(format!("{store}/{LEDGER_REF}")).unwrap());
     lose_index(&fixture, &pack);
     let full = format!("{pack}.pack");
     let mut bytes = fs::read(&full).unwrap();
@@ -332,12 +357,13 @@ fn a_damaged_pack_goes_only_when_every_ref_can_be_walked() {
     let (ours, others) = (Some(Needed::ByRegister), Some(Needed::ByOthers));
     assert_eq!(run(), ours, "the ledger needs it");
     // Nothing leads into it any more, but one ref cannot be read.
-    git_with(&store, &["pack-refs", "--all"], b"");
     let packed_refs = format!("{store}/packed-refs");
     let refs = fs::read_to_string(&packed_refs).unwrap();
+    let ledger = format!("{} {LEDGER_REF}", head.as_str());
+    assert!(refs.lines().any(|line| line == ledger));
     let kept: String = refs
         .lines()
-        .filter(|line| !line.starts_with(head.as_str()))
+        .filter(|line| *line != ledger)
         .map(|line| format!("{line}\n"))
         .collect();
     fs::write(&packed_refs, kept).unwrap();
@@ -500,11 +526,15 @@ fn nothing_is_removed_or_packed_while_a_pack_waits_for_its_index() {
     let path = lose_index(&fixture, &pack);
     let file = "gc.pid".to_string();
     of_gc(&fixture, &file, NOW, HOUR);
+    removal_defers_without_locks(&fixture, &path);
     let expected = StoreError::PackWaits { path, file };
     let mut watched = at_now(&fixture);
+    let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+    assert_eq!(
+        store.remove_unreferenced(Locked::Held),
+        Err(expected.clone())
+    );
     for lock in [Locked::Held, Locked::Unsupported] {
-        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
-        assert_eq!(store.remove_unreferenced(lock), Err(expected.clone()));
         assert_eq!(store.pack(lock), Err(expected.clone()));
     }
     let is_gc = |(args, _): &(Vec<String>, Vec<u8>)| args.contains(&"gc".to_string());
@@ -585,10 +615,8 @@ fn single(fixture: &Fixture, kind: &str) -> String {
     format!("{store}/objects/{start}/{end}")
 }
 
-// REQ-STORE-007, REQ-INST-006, DECISIONS D96: Git compares what is in a pack with the copy that the store has, and stops at a
-// damaged one. The pack is good all the same: a repair gives it its index. The damaged copy stays here, and the newer Git stops at one
-// that was cut before it looks into the pack, and packs no store that has an empty one. What a repair does about it afterwards the
-// tests of the command say.
+// REQ-STORE-007, REQ-INST-006, DECISIONS D96, D102: a repair removes empty copies before indexing when it can.
+// Otherwise Git compares with the damaged copy and refuses the pack. A second try without the store gives it its index.
 #[test]
 fn a_damaged_single_copy_does_not_speak_against_the_pack() {
     for git in gits() {
@@ -606,13 +634,16 @@ fn a_damaged_single_copy_does_not_speak_against_the_pack() {
                     let mut store = Store::new(&mut own, layout, Limits::default());
                     assert!(store.read_ledger(&head).is_err());
                     let mut watched = Watched::new(own);
-                    let tidied = tidy(&mut watched, &site.fixture, who);
+                    let mut tidied = tidy(&mut watched, &site.fixture, who);
+                    let removed = copy == Copy::Holds("") && who != Who::WithoutLocks;
+                    assert_eq!(tidied.removed.of(EmptyObject), usize::from(removed));
+                    tidied.removed = tidied.removed.without(EmptyObject);
                     let expected = Tidied {
                         indexed: 1,
                         ..Tidied::default()
                     };
                     assert_eq!(tidied, expected, "{format} {copy:?} {who:?}");
-                    assert_eq!(tries(&watched), (2, 1));
+                    assert_eq!(tries(&watched), if removed { (1, 0) } else { (2, 1) });
                     assert!(fs::exists(format!("{pack}.pack")).unwrap());
                     assert!(fs::exists(format!("{pack}.idx")).unwrap());
                     let mut own = site.host();
@@ -620,8 +651,10 @@ fn a_damaged_single_copy_does_not_speak_against_the_pack() {
                     if copy != Copy::Cut {
                         store.read_ledger(&head).unwrap();
                     }
-                    // Nothing but that file is in the way.
-                    fs::remove_file(&file).unwrap();
+                    assert_eq!(fs::exists(&file).unwrap(), !removed);
+                    if !removed {
+                        fs::remove_file(&file).unwrap();
+                    }
                     store.read_ledger(&head).unwrap();
                     store.pack(Locked::Held).unwrap();
                     store.read_ledger(&head).unwrap();
@@ -637,16 +670,20 @@ fn a_damaged_single_copy_does_not_speak_against_the_pack() {
 fn a_removal_leaves_a_pack_that_git_refuses_to_a_repair() {
     let (mut fixture, pack) = packed("sha1");
     let path = beside_loose_copies(&fixture, &pack);
-    damage(&fixture, "blob", Copy::Holds(""));
+    damage(&fixture, "blob", Copy::Holds("garbage"));
+    removal_defers_without_locks(&fixture, &path);
     let expected = StoreError::PackWithoutIndex { path };
-    for lock in [Locked::Held, Locked::Unsupported] {
-        let mut watched = Watched::new(host(&fixture.code));
-        let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
-        assert_eq!(store.remove_unreferenced(lock), Err(expected.clone()));
-        assert_eq!(tries(&watched), (1, 0));
-    }
+    let mut watched = Watched::new(host(&fixture.code));
+    let mut store = Store::new(&mut watched, &fixture.layout, Limits::default());
+    assert_eq!(
+        store.remove_unreferenced(Locked::Held),
+        Err(expected.clone())
+    );
+    assert_eq!(tries(&watched), (1, 0));
     assert!(expected.to_string().contains("Run `git register repair`"));
-    tidy(&mut host(&fixture.code), &fixture, Who::WithLock);
+    let mut repair = Watched::new(host(&fixture.code));
+    assert_eq!(tidy(&mut repair, &fixture, Who::WithLock).indexed, 1);
+    assert_eq!(tries(&repair), (2, 1));
     let removed = fixture.store().remove_unreferenced(Locked::Held);
     assert_eq!(removed, Ok(()));
 }
@@ -656,7 +693,7 @@ fn a_removal_leaves_a_pack_that_git_refuses_to_a_repair() {
 fn a_gc_that_begins_during_the_second_try_is_seen() {
     let (fixture, pack) = packed("sha1");
     beside_loose_copies(&fixture, &pack);
-    damage(&fixture, "blob", Copy::Holds(""));
+    damage(&fixture, "blob", Copy::Holds("garbage"));
     let mut watched = Watched::new(host(&fixture.code));
     let file = format!("{}/gc.pid.lock", fixture.layout.store());
     watched.before = Some((
@@ -665,6 +702,7 @@ fn a_gc_that_begins_during_the_second_try_is_seen() {
     ));
     let tidied = tidy(&mut watched, &fixture, Who::WithLock);
     assert!(watched.before.is_none());
+    assert_eq!(tries(&watched), (2, 1));
     let why = &tidied.without_index[0].why;
     assert_eq!(*why, WhyNot::GcAtWork("gc.pid.lock".to_string()));
     assert!(!fs::exists(format!("{pack}.idx")).unwrap());

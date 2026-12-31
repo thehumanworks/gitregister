@@ -1,4 +1,6 @@
-//! Packing the store on request (ARCHITECTURE section 5.1, "Packing"; DECISIONS D30).
+//! Packing the store on request (ARCHITECTURE section 5.1, "Packing"; DECISIONS D102).
+
+use register_core::drain::Packed as Weight;
 
 use super::leftovers::{GC_LOCK, GC_PID, Others};
 use super::{Store, StoreError};
@@ -23,6 +25,37 @@ pub enum Packed {
 }
 
 impl<H: Host> Store<'_, H> {
+    /// What the store weighs now (D102).
+    pub fn weight(&mut self) -> Result<Weight, StoreError> {
+        self.counts().map(|(_, weight)| weight)
+    }
+
+    /// The number of loose objects and the weight, from a single look.
+    fn counts(&mut self) -> Result<(u64, Weight), StoreError> {
+        let printed = self.ask(COUNT_OBJECTS, &[COUNT_OBJECTS, "-v"], b"")?;
+        let text = String::from_utf8_lossy(&printed);
+        let number = |prefix: &str| {
+            let mut values = text.lines().filter_map(|line| line.strip_prefix(prefix));
+            values
+                .next()
+                .filter(|value| {
+                    values.next().is_none() && value.bytes().all(|byte| byte.is_ascii_digit())
+                })
+                .and_then(|value| value.parse::<u64>().ok())
+                .ok_or(StoreError::Unexpected {
+                    operation: COUNT_OBJECTS,
+                })
+        };
+        let count = number("count: ")?;
+        let weight = Weight::weigh(
+            number("size: ")?,
+            number("size-pack: ")?,
+            count,
+            number("packs: ")?,
+        );
+        Ok((count, weight))
+    }
+
     /// Packs the store, unless there is nothing to pack: a second call changes no file. Objects that nothing reaches are kept
     /// for two weeks, because a person may want them back; they go into a pack of their own. `lock` is what
     /// [`Host::try_lock`] answered for the lock of the store. While there is a pack without an index it is an error: an
@@ -32,13 +65,7 @@ impl<H: Host> Store<'_, H> {
     /// and otherwise the error names the file.
     pub fn pack(&mut self, lock: Locked) -> Result<Packed, StoreError> {
         let others = Others::with(lock)?;
-        let printed = self.ask(COUNT_OBJECTS, &[COUNT_OBJECTS, "-v"], b"")?;
-        let loose = String::from_utf8_lossy(&printed)
-            .lines()
-            .find_map(|line| line.strip_prefix("count: ")?.parse().ok())
-            .ok_or(StoreError::Unexpected {
-                operation: COUNT_OBJECTS,
-            })?;
+        let (loose, _) = self.counts()?;
         let (packs, unreachable, without_index) = self.packs()?;
         let is_packed = loose == 0 && packs <= 1 && unreachable <= 1;
         if is_packed && self.file_of_gc()?.is_none() {
@@ -51,11 +78,49 @@ impl<H: Host> Store<'_, H> {
             });
         }
         // From Git 2.41 on this is so without a word. An older one would leave what nothing reaches as it is.
-        self.gc("gc.cruftPacks=true", "--prune=2.weeks.ago", others)?;
+        let prune = match others {
+            Others::Possible => "--prune=never",
+            Others::Excluded | Others::Nobody => "--prune=2.weeks.ago",
+        };
+        self.gc("gc.cruftPacks=true", prune, others)?;
         Ok(match is_packed {
             true => Packed::Before,
             false => Packed::Now { loose, packs },
         })
+    }
+
+    /// What an ordinary pack would have to do, before taking the ledger's lock file.
+    pub fn needs_pack(&mut self) -> Result<bool, StoreError> {
+        let (packs, unreachable, without_index) = self.packs()?;
+        if let Some(path) = without_index {
+            return Err(StoreError::PackWithoutIndex { path });
+        }
+        Ok(packs > 1 || unreachable > 1 || self.counts()?.0 > 0)
+    }
+
+    /// A gc can outlive its parent. Git alone takes over its file if the process is gone.
+    /// It can also fail later (a needed pack without its index), so it is the file we ask for afterwards.
+    pub fn probe_gc(&mut self) -> Result<(), StoreError> {
+        match self.host.metadata(&self.path(GC_PID)) {
+            Ok(_) => {}
+            Err(error) if error.is_not_found() => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+        if let Err(error) = self.host.remove_file(&self.path(GC_LOCK))
+            && !error.is_not_found()
+        {
+            return Err(error.into());
+        }
+        let _ = self.gc_with_refs(
+            "gc.pruneExpire=never",
+            "--prune=never",
+            Others::Nobody,
+            false,
+        );
+        if let Some(file) = self.file_of_gc()? {
+            return Err(StoreError::GcAtWork { file });
+        }
+        Ok(())
     }
 
     /// Runs `git gc`. `cruft` is the setting that says whether what nothing reaches gets a pack of its own. When Git refuses
@@ -66,6 +131,17 @@ impl<H: Host> Store<'_, H> {
         cruft: &str,
         prune: &str,
         others: Others,
+    ) -> Result<(), StoreError> {
+        self.gc_with_refs(cruft, prune, others, true)
+    }
+
+    /// The two runs of repair on the person's word without locks cannot pack refs (D94).
+    pub(super) fn gc_with_refs(
+        &mut self,
+        cruft: &str,
+        prune: &str,
+        others: Others,
+        pack_refs: bool,
     ) -> Result<(), StoreError> {
         let args = [
             "-c",
@@ -80,6 +156,12 @@ impl<H: Host> Store<'_, H> {
             // pack is damaged (DECISIONS D96, point 9).
             "-c",
             "repack.packKeptObjects=true",
+            "-c",
+            if pack_refs {
+                "gc.packRefs=true"
+            } else {
+                "gc.packRefs=false"
+            },
             GC,
             "--quiet",
             prune,

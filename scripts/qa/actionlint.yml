@@ -1,0 +1,3 @@
+# The example workflow asks for a runner with the binary and signing trust.
+self-hosted-runner:
+  labels: [gitregister]

@@ -1,6 +1,50 @@
 # Status
 
-Updated: 2026-12-28
+## Binary preview · 31 December 2026
+
+The owner merged [PR #1](https://github.com/thehumanworks/gitregister/pull/1) as `d88c037`.
+Its tree matches the integration branch and the preserved original history.
+The [preview](https://github.com/thehumanworks/gitregister/releases/tag/v0.1.0-preview.2) at `ddeb1f5` adds packaging to that source.
+Install the commands with [Packslip, Nix or a native archive](../user/getting-started.md#install-the-binary-preview).
+The [native jobs](https://github.com/thehumanworks/gitregister/actions/runs/52983429203) tested the extracted commands,
+manuals and local setup on Linux and macOS, on both x86-64 and arm64.
+The licence decision and [stable release checks](COMPLETION.md) remain open.
+
+## Integration candidate · 29 December 2026
+
+The [completion checklist](COMPLETION.md) supersedes the older “open” and
+“in work” notes below. The dated entries describe their own revisions.
+M0 is closed. The remaining milestones still require the closing checks
+in [ROADMAP.md](ROADMAP.md).
+
+On 30 December the [final independent review](reviews/integration-2026-12-30.md)
+blocked `5b75be1` on automatic publication, unavailable transcripts and
+two cases of lost evidence across worktrees. All four have changes in
+the tree. The independent verdict applies to the reviewed revision.
+The [checklist](COMPLETION.md) distinguishes the checks still running
+from earlier results.
+
+- **Local capture and recovery (M1–M3).** The drain termination fix was
+  already on main. This branch adds scan recovery, rewrite and squash
+  ordering, session refs before their ledger, safer packing and lockless
+  drain coordination. The command table and [agent guide](../user/agents.md)
+  cover Claude Code, Codex and Antigravity. Antigravity has synthetic tests only.
+- **Sharing and deletion (M4).** Signing, a trust boundary for older history,
+  withdrawal, `purge` and `transcript --fetch` were on main. This branch adds
+  `scrub`, opt-in automatic sync, recovery without locks and the deletion suite.
+  See [sharing](../user/sharing.md) and [deletion limits](../user/deleting.md).
+- **Reading and collaboration (M5–M6).** The history commands, `why`, `stats`,
+  Agent Trace export, `forge sync`, `forge comment` and local viewer are present.
+  This branch adds `check` and tested [pipeline examples](../ci/). Forge support
+  uses the documented host APIs. A private implementation of GitLab's product
+  is outside this project's scope.
+- **Installation and hardening (M7).** Both command names, generated manuals,
+  [user documentation](../user/getting-started.md), a changelog, the expanded
+  fixture and Linux trials are included. This is an unreleased candidate.
+  There is no licence yet. A fresh macOS run, live forge compatibility,
+  quiet-host performance numbers and release approval are separate checks.
+
+## Historical status through 28 December 2026
 
 **Milestones:** M0 is closed (tag `M0-done`). M1 (data contracts): every packet accepted, the closing run of `scripts/gate full` is still open. M2 (local product): every packet accepted; the milestone is not closed (its closing review by the second model and `scripts/gate full` are open). M3 (capture): a real Claude Code session and a real Codex session were recorded and linked on 2026-12-24 (`docs/research/agent-hooks.md`); `M3-11`, `M3-14`, `M3-15` and `M3-16` accepted on 2026-12-25 and 26; `M3-18` accepted on 2026-12-26; `M3-17` and `M3-19` accepted on 2026-12-26; open: `M3-20` (a drain that never ends, a BLOCKER found the same day, in work) and `M3-7b`; `M3-9` accepted on 2026-12-26 (`scan`). M4 (sharing): the transport, `share` and `fetch` accepted; `sync` accepted on 2026-12-26 (three audits; a privacy BLOCK of the second is closed); `M4-3` to `M4-5` and the end-to-end tests written ahead follow. M5 (reading history): `M5-1`, `M5-2` (`log`), `M5-2b`, `M5-3` (`blame`) and `M5-4` (`resolve`) accepted; `M5-5` to `M5-11` open. M6 (viewer and more agents): designed (D59, D60), `M6-1`, `M6-4` (the Antigravity reader) and `M6-5` (its hooks) accepted; Antigravity itself was never run; `serve` (`M6-2`) accepted on 2026-12-26. M7: planned; `M7-4a` (the tests on Linux) accepted, the whole suite passes on the Linux build machine.
 

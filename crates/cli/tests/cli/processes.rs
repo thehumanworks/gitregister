@@ -26,16 +26,16 @@ use crate::running::{Running, wait_until_gone};
 use crate::support::{plain_env, put_program};
 use crate::{Fixture, git, make, real, run_on};
 
-/// The variable that names a second `git` program. Every count is then made with that one too.
+/// The variable that names a second `git` program. Every count is made with that one too.
 const OLD_GIT: &str = "GITREGISTER_TEST_OLD_GIT";
 
-/// The Git on the path, and the old one if there is one to test with.
+/// The Git on the path, and the oldest one that is supported.
 pub fn gits() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap();
     let git = std::env::split_paths(&path).map(|dir| dir.join("git"));
     let git = git.into_iter().find(|git| git.is_file()).unwrap();
-    let old = std::env::var_os(OLD_GIT).map(PathBuf::from);
-    [git].into_iter().chain(old).collect()
+    let old = std::env::var_os(OLD_GIT).expect("GITREGISTER_TEST_OLD_GIT is not set");
+    vec![git, PathBuf::from(old)]
 }
 
 /// A machine whose Git writes down each start in a file.
@@ -471,7 +471,7 @@ fn a_check_starts_the_same_for_any_number_of_commits() {
 // The size of the register does not matter.
 #[test]
 fn a_drain_starts_the_same_for_any_register() {
-    const WRITTEN: [&str; 4] = ["fast-import", "diff-tree", "update-ref", "gc"];
+    const WRITTEN: [&str; 4] = ["fast-import", "diff-tree", "update-ref", "count-objects"];
     let session = claude(CLAUDE_ID);
     let marker = [("claude-code", Some(CLAUDE_ID))];
     let expected = [linked_by(session.clone(), "agent", &["env:claude-code"])];
@@ -504,8 +504,15 @@ fn a_drain_starts_the_same_for_any_register() {
             assert_eq!(names(of_small), names(of_large), "{of_large:#?}");
         }
         assert_eq!(names(&small[0]), FOUND);
-        for wrote in &small[1..] {
+        // D72 adds one fixed process when publishing both halves of a capture.
+        // A link alone still needs just one transaction.
+        for (wrote, expected) in small[1..].iter().zip([2, 1]) {
             let names = names(wrote);
+            assert_eq!(
+                names.iter().filter(|name| **name == "update-ref").count(),
+                expected,
+                "{wrote:#?}"
+            );
             assert!(WRITTEN.iter().all(|one| names.contains(one)), "{wrote:#?}");
         }
     }
@@ -602,5 +609,64 @@ fn until(what: &str, mut is_so: impl FnMut() -> bool) {
             "waited for: {what}"
         );
         sleep(Duration::from_millis(5));
+    }
+}
+
+/// A Git hook or stand-in must not outlive its test indefinitely. The path may
+/// contain the hook's own $n counter. Stop at once if the fixture went away,
+/// and after about five minutes even when a killed test left its directory.
+pub fn hook_waits(path: &str) -> String {
+    let directory = std::path::Path::new(path).parent().unwrap().display();
+    format!(
+        r#"i=0; while ! test -e "{path}"; do test -d "{directory}" || exit 1; i=$((i + 1)); [ $i -gt 6000 ] && exit 1; sleep 0.05 || exit 1; done"#
+    )
+}
+
+#[test]
+fn a_waiting_git_hook_stops_when_its_test_goes_away() {
+    let dir = crate::TempDir::new();
+    for (name, limit) in [("gone/ready", 0), ("ready", 6000)] {
+        let wait = hook_waits(&dir.at(name));
+        // Count the waits instead of sleeping. An extra wait fails immediately.
+        let script = format!(
+            "calls=0; sleep() {{ calls=$((calls + 1)); [ $calls -le {limit} ] || exit 99; }}; {wait}"
+        );
+        let status = Command::new("sh").args(["-c", &script]).status().unwrap();
+        assert_eq!(status.code(), Some(1));
+    }
+}
+
+// REQ-NFR-009. A test can disappear while push --porcelain is waiting for the
+// post-receive hook. Neither the hook nor the push should need a release file.
+#[test]
+fn a_push_is_reaped_when_the_hook_loses_its_test() {
+    for program in gits() {
+        let two = crate::sync::Two::new(program);
+        let a = &two.a;
+        let wait = a.dir.at("wait");
+        let seen = a.dir.at("seen");
+        fs::create_dir(&wait).unwrap();
+        let pause = hook_waits(&format!("{wait}/ready"));
+        two.hook("post-receive", &format!("echo $$ > '{seen}'\n{pause}"));
+        let mut command = Command::new(&two.git);
+        command
+            .args(["push", "--porcelain", "origin", "HEAD:refs/register/ledger"])
+            .current_dir(&a.code)
+            .env_clear()
+            .envs(plain_env(std::path::Path::new("/dev/null")))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = Running::start(&mut command);
+        until("the hook to start", || {
+            assert!(child.try_wait().unwrap().is_none());
+            fs::read_to_string(&seen).is_ok_and(|text| text.ends_with('\n'))
+        });
+        let pid = fs::read_to_string(&seen).unwrap();
+        fs::remove_dir(&wait).unwrap();
+        until("the push to finish", || child.try_wait().unwrap().is_some());
+        // post-receive cannot reject an accepted update.
+        assert!(child.wait().unwrap().success());
+        wait_until_gone("the hook to finish", "0", &[pid.trim()]);
     }
 }

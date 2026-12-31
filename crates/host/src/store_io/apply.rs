@@ -1,5 +1,5 @@
-//! Writing a plan (ARCHITECTURE section 5.1): first the objects, under temporary refs, then all refs in one
-//! transaction that names the value of each ref that the plan was computed from.
+//! Writing a plan (ARCHITECTURE section 5.1): first the objects, under temporary refs, then session refs and
+//! the ledger, in transactions that name the value of each ref that the plan was computed from.
 //!
 //! Whatever interrupts this, the store is valid, and the same plan or a new one can be applied again. Nothing here
 //! retries by itself after another writer, and nothing moves a ref without its old value.
@@ -25,12 +25,33 @@ const DIFF_TREE: &str = "diff-tree";
 /// Up to this many paths are looked up one by one. For more it is faster to list the whole ledger.
 const LOOKUPS: usize = 1000;
 
+/// From this many bytes of complete input, keep the compressed pack even for a few objects.
+const LARGE_IMPORT: usize = 16 * 1024 * 1024;
+
+fn import_args(bytes: usize) -> Vec<&'static str> {
+    // Wait for loose objects to reach disk before a ref can name them.
+    let mut args = Vec::with_capacity(9);
+    args.extend(["-c", "core.fsync=loose-object"]);
+    if bytes < LARGE_IMPORT {
+        // Git normally unpacks a small batch and compresses the loose objects again at level 1.
+        args.extend(["-c", "pack.compression=1"]);
+    } else {
+        // Avoid compressing a large transcript twice. Git can reuse this compression at the next gc,
+        // so use level 4 to stay close to the size gc would produce from loose objects.
+        args.extend(["-c", "pack.compression=4", "-c", "fastimport.unpackLimit=0"]);
+    }
+    // Otherwise Git tries to make the transcript a delta of its manifest.
+    args.extend([FAST_IMPORT, "--depth=0", "--quiet"]);
+    args
+}
+
 /// What became of a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Applied {
     /// The store is as the plan wants it. These are the refs that this call moved: none when all of it was there.
     Done(Moves),
-    /// The store is not as it was when the plan was computed, and nothing was moved. Read it again and plan again.
+    /// The plan no longer fits. Its first transaction may have succeeded already.
+    /// Read the store again and plan from what is there now.
     Moved,
 }
 
@@ -95,26 +116,47 @@ impl<H: Host> Store<'_, H> {
                 self.check_addition(merged, new, |_| true)?;
             }
         }
-        loop {
-            let (input, moves) = match written.decide(&current) {
-                Decision::Nothing => return Ok(Applied::Done(Moves::default())),
-                Decision::Moved => return Ok(Applied::Moved),
-                Decision::Transaction { input, moves } => (input, moves),
-            };
-            let status = self.update_refs(&input)?;
-            if status == 0 {
-                return Ok(Applied::Done(moves));
+        let (first, input, moves) = match written.decide(&current) {
+            Decision::Nothing => return Ok(Applied::Done(Moves::default())),
+            Decision::Moved => return Ok(Applied::Moved),
+            Decision::Transaction {
+                first,
+                input,
+                moves,
+            } => (first, input, moves),
+        };
+        if let Some(first) = first {
+            let status = self.update_refs(&first)?;
+            if status != 0 {
+                return self.refused(plan, &current, status);
             }
-            // Another writer was faster, or a ref cannot be locked. The refs tell which.
-            let now = refs_of(plan, self.find(&names_of(plan))?);
-            if now == current {
-                let in_the_way = self.lock_of_git(plan, &PACKED_REFS)?;
-                return Err(in_the_way.map_or(failed(UPDATE_REF, status), |path| {
-                    StoreError::LockedByGit { path }
-                }));
-            }
-            current = now;
+            written.after_first(&mut current, &moves);
         }
+        let status = self.update_refs(&input)?;
+        if status != 0 {
+            return self.refused(plan, &current, status);
+        }
+        Ok(Applied::Done(moves))
+    }
+
+    /// A faster writer calls for a new plan, even if this writer has
+    /// already moved a session. A lock in the way is reported by name.
+    fn refused(
+        &mut self,
+        plan: &StorePlan<'_>,
+        current: &Refs,
+        status: i32,
+    ) -> Result<Applied, StoreError> {
+        let now = refs_of(plan, self.find(&names_of(plan))?);
+        if &now != current {
+            return Ok(Applied::Moved);
+        }
+        let in_the_way = self.lock_of_git(plan, &PACKED_REFS)?;
+        Err(
+            in_the_way.map_or(failed(UPDATE_REF, status), |path| StoreError::LockedByGit {
+                path,
+            }),
+        )
     }
 
     /// The file with which some Git locks a ref of the plan, or else the first one of `of_all`, if there is one.
@@ -186,21 +228,7 @@ impl<H: Host> Store<'_, H> {
 
     /// Creates the objects of a stream, and gives what Git printed.
     pub(super) fn fast_import(&mut self, stream: &[u8]) -> Result<Vec<u8>, StoreError> {
-        // Git by default does not wait until single objects are on the disk, but does so for refs. After a power cut a
-        // ref could then name an object that is not there.
-        // It first writes a pack, and when that has few objects Git unpacks it and compresses each of them again, at level
-        // 1. So a better compression of the pack is time lost, and so are deltas: Git tries one between every two files that
-        // follow each other, for a transcript against its manifest, which takes as long as all the rest.
-        let args = [
-            "-c",
-            "core.fsync=loose-object",
-            "-c",
-            "pack.compression=1",
-            FAST_IMPORT,
-            "--depth=0",
-            "--quiet",
-        ];
-        let output = self.git(&args, stream)?;
+        let output = self.git(&import_args(stream.len()), stream)?;
         if output.status != 0 {
             // What failed is told. The next write finds a file that stays.
             let _ = self.remove_crash_files();
@@ -307,4 +335,23 @@ fn added_paths(printed: &[u8]) -> Option<Vec<&str>> {
         .iter()
         .all(|path| *path != FORMAT_PATH)
         .then_some(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::import_args;
+
+    // REQ-NFR-004: the size of the complete input selects the Git command, including the boundary.
+    #[test]
+    fn a_large_stream_keeps_its_pack_from_sixteen_mib() {
+        let limit = 16 * 1024 * 1024;
+        assert_eq!(
+            import_args(limit - 1).join(" "),
+            "-c core.fsync=loose-object -c pack.compression=1 fast-import --depth=0 --quiet"
+        );
+        assert_eq!(
+            import_args(limit).join(" "),
+            "-c core.fsync=loose-object -c pack.compression=4 -c fastimport.unpackLimit=0 fast-import --depth=0 --quiet"
+        );
+    }
 }
