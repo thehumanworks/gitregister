@@ -72,6 +72,78 @@ the scalar predicate gave the same result for each mutation. This
 argument does not apply to the aggregation across a block, which
 can contain several matches.
 
+### Cost of reading the generated session
+
+The combined CPU measurement covered identity, redaction and facts
+in a release build on one logical CPU. Each implementation saw the
+same 31,459,679 bytes. The first 12 samples per version were noisy
+(798.80 ms before, 730.29 ms after at the median). The next 16,
+alternating a sample at a time, gave 871.23 and 503.81 ms. Pooling
+all 28 samples per version gave the following medians.
+
+| Reader | CPU ms |
+|---|---:|
+| Original | 866.83 |
+| Block search with full indexing | 658.31 |
+| Block search with header lookup | 572.95 |
+
+Peak resident memory for the first and last versions was 65,172
+and 65,068 KiB. These counts omit Git and the rest of the CLI.
+
+### Keeping the pack of a large stream
+
+[The command](../../spec/ARCHITECTURE.md) and
+[decision D111](../../spec/DECISIONS.md) cover the 16 MiB threshold,
+the complete input, compression level and the unchanged durability
+and maintenance rules. The measurements below used separate bare
+stores, pinned Git and synthetic inputs. Each pair of passes took
+the alternatives in opposite orders. The CPU times include user and
+system time in `git fast-import`. They exclude all work by the CLI
+and cannot establish a wall-clock bound.
+
+| 30 MiB input | Git | Passes per version | Previous CPU ms | Level 4 CPU ms | Previous KiB after gc | Level 4 KiB after gc |
+|---|---|---:|---:|---:|---:|---:|
+| Growing Claude session | 2.56.1 | 4 | 1,153 | 861 | 7,392 | 7,565 |
+| Growing Claude session | 2.34.8 | 4 | 1,500 | 1,005 | 7,829 | 8,149 |
+| Code, diffs and logs | 2.56.1 | 2 | 682 | 485 | 5,568 | 5,744 |
+| Code, diffs and logs | 2.34.8 | 2 | 1,179 | 589 | 5,574 | 5,920 |
+| Base64 text | 2.56.1 | 2 | 2,077 | 1,171 | 23,140 | 23,140 |
+| Base64 text | 2.34.8 | 2 | 3,964 | 1,925 | 23,272 | 23,272 |
+
+Each stream produced the same output and object IDs across settings.
+The CPU columns give medians. The space columns use the first store
+per setting after a full object check and packing. The peak memory
+of Git was no higher at the median on these inputs.
+
+The repeated-capture trial on Git 2.56.1 packed both stores after
+eight and sixteen updates. After sixteen, keeping the level 1 pack
+left 25,373 KiB against 14,796 KiB in the original store. Level 4
+left 15,143 KiB, including 7,563 KiB of reachable and 7,577 KiB of
+unreachable objects. Both stores had the same 48 object IDs and
+passed `git fsck --full`.
+
+The boundary test passed just below and at 16 MiB. It caught
+using the short command at the boundary. The store test passed
+with both Git executables. It compared the complete object lists
+of a retained pack and an unpacked import, including IDs, kinds
+and sizes. A missing object caused status 128 and left no refs
+or temporary files. Six related tests passed, including a killed
+writer, the short command and the treatment of a kept pack.
+
+```sh
+cargo test --locked --offline -p register-host --lib \
+  store_io::apply::tests::a_large_stream_keeps_its_pack_from_sixteen_mib -- --exact
+cargo test --locked --offline -p register-host --test store \
+  apply::a_large_import_keeps_the_same_objects_in_a_pack -- --exact
+```
+
+In a separate interruption trial a temporary Git wrapper supplied
+the proposed arguments to the previous binary. A killed Git left
+a `.keep` file and a temporary pack after a checkpoint. The next
+import removed both, and a previous 30 MiB blob still matched byte
+for byte. Both `verify --full` and `git fsck --full` passed with
+each Git version on SHA-1 and SHA-256 stores.
+
 ## Second pass (2026-12-28)
 
 The search for secrets finds what it found before; I found no place that the one pass misses. Reading the whole ledger now takes 0.50 to 0.53 of the time before the packet (`sessions` 2.68 to 1.41 s, `transcript` 2.65 to 1.34 s, the second with the Git 2.43.0 of the host), because the reader of Git's answers now pauses in large ones. A transcript of 30 MiB is captured in 1.3 to 1.65 s with the Git of the dev shell. **With the Git 2.43.0 of the host (Ubuntu) it takes 1.9 to 2.4 s**, so there the bound of 2 s is met only in part.
