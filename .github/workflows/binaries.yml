@@ -76,7 +76,7 @@ jobs:
           artifacts: dist/*.tar.gz
           bin: gitregister/bin/gitregister gitregister/bin/git-register
           require: bin:git@2.34
-          resources: man=archive:gitregister/share/man/man1/git-register.1
+          resources: man/git-register=archive:gitregister/share/man/man1/git-register.1
           upload: false
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
