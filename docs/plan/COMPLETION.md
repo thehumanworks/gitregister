@@ -60,12 +60,13 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
   format checks and `nixfmt --check flake.nix` passed on `5205e35`,
-  `d7aa756`, `873a09b` and `9c14e9c`.
+  `d7aa756`, `873a09b`, `9c14e9c` and `f54a4b2`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
   passed on `6ee3c98` and `8ae5e4f`.
 - [x] `cargo check --workspace --all-targets --locked --offline --keep-going`
   passed in a separate checkout at `9c14e9c`. Cargo 1.99.0 checked all
-  targets without optimisation in 89 min 14 s.
+  targets without optimisation in 89 min 14 s. The repeat at
+  `f54a4b2` with the malformed-advertisement test passed in 1 min 11 s.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
   passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
   clone in the single-remote signature assertion. Using a borrowed slice
@@ -78,7 +79,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   At `d7aa756` the check passed in 49 min 32 s. The workspace with
   all four product fixes and the concurrent-reader change passed
   at `873a09b` in 116 min 42 s. At `9c14e9c` the incremental run
-  with the revised scan assertion passed in 4 min 10 s.
+  with the revised scan assertion passed in 4 min 10 s. At `f54a4b2`
+  it passed in 32.43 s.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -234,7 +236,7 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Interrupted scans](reports/verification-integration.md#a-capture-note-during-an-interrupted-scan).
   The revised capture check, the interruption sweep and the queued
   commit check passed at `bd99338`. The three earlier scan discovery
-  failures passed together again.
+  failures passed together again. The selections covered all 95 scan tests.
 - [x] [Interrupted scrub](reports/verification-integration.md#the-last-reply-of-a-scrub).
   All 48 interruptions passed in a focused harness and both negative
   controls failed as expected. The same test and four remote cases
@@ -286,8 +288,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   M7-5 item 121 has a correction at `97e727d` for a false cleanup
   warning. At `bd99338` both the late reader case and the control
   for genuinely stranded data passed together under Cargo.
-- [ ] Repeat the remaining affected checks on the combined changes.
-  No further independent pass is available.
+- [x] [Failed amend in another worktree](reviews/integration-2026-12-30.md#a-rebase-in-another-worktree).
+  All 17 queue tests passed together in the CLI library at `bd99338`.
+  The regression runs provide evidence for all four corrections.
+  The independent verdict applies to the earlier version.
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
   Kani verified 10 of 82 harnesses. The remaining 72 have no pass on this host.
 - [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).
@@ -300,7 +304,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   from the [push model](reports/MODEL-push-witness.md).
 - [ ] [Eight changed full configurations](reports/verification-integration.md#changed-full-configurations).
   Both lockless on-demand checks passed. The three scan and three drain
-  checks reached the one-hour limit on this run.
+  checks reached the one-hour limit on this run. `Scan.full.cfg` and
+  `Scan.anew.cfg` passed on repeat at the same limit.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small
