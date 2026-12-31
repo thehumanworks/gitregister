@@ -166,9 +166,19 @@ were not required. The two binaries used different optimisation
 levels and ran under load. Only the read counts and results support
 the comparison.
 
+### Quiet run on 31 December
+
+With the installed release from `1a52120`, the same size fixture
+and Git 2.56.1, `perf ledger` took three timed samples of a one-link
+sync. The median was 6.496 s and p95 was 7.306 s. One separate run
+counted 40 Git calls and measured 767 MiB for the program. The load
+average was 0.12 at the start of the ledger suite and 1.49 at its end.
+The [ledger trial](verification-integration.md#quiet-hook-and-ledger-trials)
+gives the driver and commands.
+
 ## Not done / known gaps
 
-Quiet-host timings remain open. REQ-NFR-005 sets bounds on other
+The quiet run used a local remote. REQ-NFR-005 sets bounds on other
 commands. See the [integration checklist](../COMPLETION.md) for gate
 results.
 

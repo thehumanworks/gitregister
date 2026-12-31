@@ -1616,6 +1616,68 @@ with the two labels normalised gave identical results, including all
 21 ledger rows and 16 hook rows. Controls caught the incorrect
 sampling floor and the ambiguous label. No timing or threshold changed.
 
+### Quiet hook and ledger trials
+
+On 31 December the same full-size SHA-1 fixture ran on the restarted
+Linux host. The [installed program](#uninterrupted-run-against-the-installed-release)
+and the performance driver were both built from the draft at
+`1a5212010f1593dce9e7558b1bb483910f1322a3`. The driver's SHA-256 was
+`58956596f8a691aa2d510ff6e11339d0fea298fcc5eac5f35b7f60f2e93663fb`.
+The host had four CPU equivalents on AMD EPYC 9V74, Linux 6.18.64,
+overlayfs and Git 2.56.1. The sample limits were the defaults.
+Load went from 1.38 to 1.59 for hooks and 0.12 to 1.49 for the ledger.
+The report classified both runs as quiet.
+
+```sh
+cargo build --locked --offline --release -p perf
+bench=target/release/perf
+# Use a disposable fixture directory and the installed gitregister path.
+"$bench" fixture "$fixture" --format sha1 --program "$program"
+"$bench" hooks "$fixture" --format sha1 --program "$program"
+"$bench" ledger "$fixture" --format sha1 --program "$program"
+"$bench" report "$fixture"
+```
+
+The 16 hook and 21 ledger measurements finished. Each of the nine
+Git hook cases used 200 samples. All nine met the 20 ms bound at
+p95, from 4.9 ms for the manual message hook to 19.4 ms for an
+agent's one-pair rewrite. All five REQ-NFR-005 measurements passed.
+
+| Operation | Median (ms) | p95 (ms) | Bound (ms) | Samples |
+|---|---:|---:|---:|---:|
+| Show one commit | 30.2 | 48.8 | 100 | 200 |
+| Show with a local transcript | 27.6 | 47.8 | 100 | 200 |
+| Record one link | 54.3 | 94.1 | 100 | 200 |
+| Verify 100 new ledger commits | 90.9 | 192 | 1,000 | 192 |
+| Verify the entire ledger | 4,970 | 5,975 | 60,000 | 5 |
+
+For the one-link sync to a local bare remote the median was 6,496 ms
+and the p95 was 7,306 ms over three runs. The instrumented run used 40
+Git calls and 767 MiB excluding Git. The absent-commit fixture and
+SHA-256 object format were outside this run.
+
+### An open session in the drain fixture
+
+The first full-size `perf drain` attempt on that host stopped after
+nine rows. It timed out on the 4 KiB marked commit. Status showed
+one commit waiting for a transcript, zero failed events and 207
+sessions. The benchmark had sent `Stop` for sessions 21, 22 and 23
+and left them open while session 24 committed in the same worktree.
+Under [the drain rules](../../spec/ARCHITECTURE.md) a stop ends a
+turn. Until the agent ends its session, a later turn can supply new
+evidence for that commit.
+
+These timings had already been printed when the run ended. There was
+no completed drain report. All three 30 MiB cases missed their limits.
+
+| Operation | Median (ms) | p95 (ms) | Bound (ms) | Samples | Peak MiB excluding Git |
+|---|---:|---:|---:|---:|---:|
+| Agent commit with 1 MiB | 304 | 523 | 1,000 | 37 | 14 |
+| Agent commit with 30 MiB | 2,376 | 2,521 | 1,000 | 5 | 100 |
+| Manual commit | 66.6 | 131 | 1,000 | 177 | 10 |
+| Stop with 30 MiB | 2,138 | 2,731 | 2,000 | 6 | 99 |
+| Import a growing 30 MiB transcript | 2,074 | 2,455 | 2,000 | 10 | 98 |
+
 ## Kernel proofs (REQ-VER-003)
 
 The full `scripts/qa/kani.sh` run exited 1. Kani 0.69.0 and CBMC
