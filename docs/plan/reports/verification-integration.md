@@ -1804,8 +1804,8 @@ also returned success.
 The wrapper now requires the pinned runner's completed report. The
 exit status, list of survivors and counts must agree. It rejects an
 empty run, any timeout and every survivor lacking an exact entry with
-a reason. The [seven documented exceptions](../../../verification/mutants-accepted.txt)
-are unchanged.
+a reason. The seven [documented exceptions](../../../verification/mutants-accepted.txt)
+at that revision were unchanged.
 
 The [control script](../../../scripts/qa/mutation-results.sh) exercised
 twelve synthetic reports. All twelve gave the expected verdict at
@@ -1843,6 +1843,39 @@ in render. The seven unchanged exceptions still matched exactly.
 The [D110 trial](M4-5c-push-outcome.md#checking-the-whole-advertisement)
 caught 12 of 14 changes to `advertises_update` before the new test
 and all 14 at `f54a4b2`. A complete run over all four crates is still due.
+
+### Mutations of the new readers
+
+The listing on draft `3ca8ec0` found 7,339 mutations. Of these, 361
+were in the kernel, 5,642 in core, 837 in adapters and 499 in render.
+All nine exception names matched. The four crates and exception list
+were unchanged from `a4c53bf`, where the two selections below ran with
+cargo-mutants 27.1.0. Use a separate disposable checkout for each
+invocation. Both worktrees were clean after the runs.
+
+```sh
+export CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1
+export CARGO_PROFILE_TEST_OPT_LEVEL=0 RUST_TEST_THREADS=1 GITREGISTER_TESTS=whole
+scripts/qa/mutants.sh --in-place \
+  --file crates/core/src/json/mod.rs --file crates/core/src/json/parse.rs \
+  --re 'mod.rs:(19|23|34|39):|parse.rs:187:' --cargo-arg=--test=json
+scripts/qa/mutants.sh --in-place \
+  --file crates/adapters/src/format.rs --file crates/adapters/src/claude/mod.rs \
+  --re 'format.rs:167:|mod.rs:299:' --cargo-arg=--test=claude
+```
+
+| Selection | Tested | Caught | Could not compile | Survived | Timed out | Elapsed |
+|---|---:|---:|---:|---:|---:|---:|
+| JSON and lines | 18 | 13 | 3 | 2 | 0 | 4 min 51 s |
+| Claude session key | 5 | 3 | 2 | 0 | 0 | 3 min 27 s |
+
+The three line iterator replacements returned mutable references
+where shared slices are required. The two other replacements
+required `Default` for types without it. The two survivors were
+exactly the [disjoint byte predicates](M7-7-capture-speed.md#finding-line-ends-and-json-string-boundaries).
+Changing the block aggregation in the same way was caught. Both
+selections passed the result checker. These runs cover 23 of the
+7,339 entries.
 
 ## Protocol checks (REQ-VER-007)
 

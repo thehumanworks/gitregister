@@ -89,3 +89,10 @@ including on a repeat outside the command sandbox.
 nix flake check --offline --no-update-lock-file --option sandbox true \
   --option sandbox-fallback false --max-jobs 1 --cores 2 -L
 ```
+
+At draft `3ca8ec0`, `nix flake check --no-build --all-systems --offline --no-update-lock-file`
+evaluated the same three platforms in 37.76 seconds. The pinned
+toolchain ran with the disposable checkout explicitly named in a
+temporary Git configuration. All six gate and package derivations
+evaluated and Nix returned status 0. No native test or package build
+is implied by evaluation.
