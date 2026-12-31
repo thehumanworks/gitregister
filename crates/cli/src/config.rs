@@ -21,6 +21,8 @@ const MAX_BYTES: &str = "register.maxTranscriptBytes";
 const LITERAL: &str = "register.redact.literal";
 const ENV: &str = "register.redact.env";
 const EXCLUDE: &str = "register.exclude";
+/// Whether a command that a pipeline runs fails on what a person is only told of.
+const STRICT: &str = "register.strict";
 /// Which forge the one host is that is not public. For one remote it is [`forge_of`].
 pub const FORGE: &str = "register.forge";
 
@@ -65,6 +67,27 @@ pub fn read(host: &mut impl Host) -> Result<Config, ConfigError> {
     from_entries(&entries(host, KEYS)?, |name| host.env(name))
 }
 
+/// The extra addresses that mark an agent commit (FORMATS section 7).
+pub fn agents(host: &mut impl Host) -> Result<Vec<String>, ConfigError> {
+    let key = "register.check.agent";
+    let args = [
+        "config",
+        "--get-regexp",
+        "--show-scope",
+        "-z",
+        r"^register\.check\.agent$",
+    ];
+    let entries = printed(host, &args)?;
+    values_of(key, &entries)
+        .map(|(_, value)| {
+            value
+                .filter(|address| !address.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| ConfigError::unusable(key, format!("{key} needs an e-mail address")))
+        })
+        .collect()
+}
+
 /// The key that says which forge the host of a remote is.
 pub fn forge_of(remote: &RemoteName) -> String {
     format!("register.{}.forge", remote.as_str())
@@ -105,6 +128,24 @@ fn setting_of(key: &str, printed: &[u8]) -> Result<Option<Setting>, ConfigError>
         };
     }
     found
+}
+
+/// What `register.strict` says, as Git reads a boolean. It is asked for by itself, so a wrong value stops only the commands that
+/// go by it, and never a drain or an import.
+pub fn strict(host: &mut impl Host) -> Result<bool, ConfigError> {
+    let args = ["config", "--get", "--type=bool", STRICT];
+    let output = host
+        .git(Repo::Code, &args, b"")
+        .map_err(ConfigError::Host)?;
+    match (output.status, output.stdout.trim_ascii_end()) {
+        (0, b"true") => Ok(true),
+        // 1 is for no such key.
+        (0, b"false") | (1, _) => Ok(false),
+        _ => {
+            let problem = format!("{STRICT} is neither true nor false");
+            Err(ConfigError::unusable(STRICT, problem))
+        }
+    }
 }
 
 /// The values of a key in what Git prints with `--show-scope`, and whether each is of the repository's own configuration. One

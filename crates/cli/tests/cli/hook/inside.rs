@@ -7,6 +7,7 @@ use std::io::{self, Read, repeat};
 use std::path::Path;
 use std::rc::Rc;
 
+use register_core::event::{self, Body, Parsed, Phase};
 use register_host::fake::{Call, FakeHost};
 use register_host::{GitVersion, Host, Mode, RealHost, Repo};
 
@@ -35,6 +36,17 @@ fn machine(writes: Writes) -> With<FakeHost> {
 }
 
 fn run(machine: &mut With<FakeHost>, arguments: &[&str]) {
+    if arguments.first() == Some(&"pre-push") && machine.host.missing() == 0 {
+        let ask = [
+            "config",
+            "--get-regexp",
+            "-z",
+            r"^(register\..*\.(commits|auto)|remote\..*)$",
+        ];
+        machine
+            .host
+            .expect(Call::git(Repo::Code, &ask, b""), printed(""));
+    }
     let ran = run_on(&[&["hook"], arguments].concat(), machine);
     assert_eq!(
         (ran.status, &*ran.out, &*ran.err),
@@ -155,8 +167,27 @@ fn the_drain_is_started_once_for_what_waits() {
     }
 }
 
-// REQ-PRIV-004, REQ-CAPTURE-009: a drain that sees one of two directories does not know that a file in the other one is
-// excluded. So there is one for a repository, after all of its events.
+/// Check the complete publication seen by another drain even before this hook can start its own.
+fn group(bytes: &[u8], paths: &[&str], at: u64) {
+    let Parsed::Known(event) = event::parse(bytes).unwrap() else {
+        panic!("unknown event")
+    };
+    let Body::Session(session) = event.body() else {
+        panic!("{event:?}")
+    };
+    assert_eq!(
+        session.session.as_str(),
+        "antigravity:5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5"
+    );
+    assert_eq!(session.phase, Phase::Stop);
+    assert_eq!(session.at.seconds(), at);
+    assert!(!session.is_outside);
+    let given: Vec<_> = session.directories().map(|path| path.as_str()).collect();
+    assert_eq!(given, paths);
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-009, D107. Even a running drain sees all the directories at once.
+// model: Workspaces.OnlyWholeEvents
 #[test]
 fn the_drain_is_started_after_the_events_of_all_paths() {
     let given = String::from_utf8(input("antigravity-stop.json", "/code")).unwrap();
@@ -169,8 +200,12 @@ fn the_drain_is_started_after_the_events_of_all_paths() {
     let calls = machine.calls.iter();
     let calls = calls.filter(|call| call.starts_with("create") || call.starts_with("start"));
     let calls: Vec<&String> = calls.collect();
-    // One call for all of them, so nothing is between two names.
-    let names = [0, 1, 2].map(name).join(" ");
+    let names = name(0);
+    group(
+        machine.host.file(&names).unwrap(),
+        &["/code", "/code/other", "/code/private"],
+        1_800_000_000,
+    );
     let expected = [format!("create {names}"), "start [\"drain\"]".to_string()];
     assert_eq!(calls, expected.iter().collect::<Vec<_>>());
 }
@@ -187,17 +222,18 @@ fn the_events_of_one_call_have_one_time() {
     run(&mut machine, &["agent", "antigravity"]);
     let created = machine.calls.iter().find(|call| call.starts_with("create"));
     let paths: Vec<&str> = created.unwrap().split(' ').skip(1).collect();
-    assert_eq!(paths.len(), 3);
+    assert_eq!(paths.len(), 1);
     for path in paths {
         let name = path.rsplit_once('/').unwrap().1;
         let text = std::str::from_utf8(machine.host.file(path).unwrap()).unwrap();
         let second = name[..20].parse::<u64>().unwrap() / 1_000_000_000;
         assert!(text.contains(&format!("\"at\":{second},")), "{path} {text}");
         assert_eq!(second, 1_800_000_001);
+        group(text.as_bytes(), &["/code", "/code/a", "/code/b"], second);
     }
 }
 
-// REQ-CAPTURE-009: of several events only those whose name is taken get another one, and each is there once.
+// REQ-CAPTURE-009, D107. A collision moves the whole group to the first free name, exactly once.
 #[test]
 fn an_event_whose_name_is_taken_gets_another() {
     for taken in [vec![1], vec![0, 1, 2], vec![0, 3]] {
@@ -214,11 +250,14 @@ fn an_event_whose_name_is_taken_gets_another() {
         let files = (0..16).filter_map(|number| machine.host.file(&name(number)));
         let texts = files.map(|bytes| std::str::from_utf8(bytes).unwrap());
         let (old, new): (Vec<_>, Vec<_>) = texts.partition(|text| *text == "taken");
-        assert_eq!((old.len(), new.len()), (taken.len(), 3), "{taken:?}");
-        for cwd in ["/code", "/code/a", "/code/b"] {
-            let cwd = format!("\"cwd\":\"{cwd}\"");
-            assert_eq!(new.iter().filter(|text| text.contains(&cwd)).count(), 1);
+        assert_eq!((old.len(), new.len()), (taken.len(), 1), "{taken:?}");
+        for number in &taken {
+            assert_eq!(machine.host.file(&name(*number)).unwrap(), b"taken");
         }
+        let free = (0..16).find(|n| !taken.contains(n)).unwrap();
+        let bytes = machine.host.file(&name(free)).unwrap();
+        assert_eq!(new[0].as_bytes(), bytes);
+        group(bytes, &["/code", "/code/a", "/code/b"], 1_800_000_000);
         assert_eq!((machine.host.spawned.len(), log(&machine)), (1, ""));
     }
 }
@@ -343,6 +382,7 @@ fn the_drain_works_on_the_repository_of_the_hook() {
             without_locks: false,
             meanwhile: None,
             before_write: None,
+            before_call: None,
             instead: Vec::new(),
             buffers: Vec::new(),
             most_messages: usize::MAX,
@@ -416,7 +456,9 @@ fn nothing_depends_on_the_version_of_git() {
             machine.host.write_file_atomic(file, b"one\n").unwrap();
             let ask = ["config", "--get", "--type=bool", "register.trailer"];
             let call = Call::git(Repo::Code, &ask, b"");
-            machine.host.expect(call, printed("true\n"));
+            if arguments[0] == "prepare-commit-msg" {
+                machine.host.expect(call, printed("true\n"));
+            }
             run(&mut machine, &arguments);
             let files = [file, &name(0), "/code/.git/register/log"];
             let files = files.map(|file| machine.host.file(file).map(<[u8]>::to_vec));
@@ -465,5 +507,95 @@ fn a_hook_of_our_own_git_does_nothing() {
             assert_eq!(log(&machine), "", "{arguments:?}");
             assert_eq!(machine.host.spawned.len(), 0, "{arguments:?}");
         }
+    }
+}
+
+// REQ-SYNC-008, REQ-PRIV-001
+// model: Sharing.EveryPushIsFollowedEverywhere
+// model: Sharing.AWaitingPushIsShownEverywhere
+#[test]
+fn only_one_process_follows_a_push_to_the_commits_remote() {
+    for enabled in [None, Some("false"), Some("true")] {
+        let mut machine = machine(Writes::Kept);
+        let mut config = "remote.origin.url\nPLANTED\0remote.mirror.url\nPLANTED\0remote.off.url\nPLANTED\0register.mirror.commits\norigin\0register.off.commits\nelsewhere\0register.off.auto\ntrue\0".to_string();
+        if let Some(value) = enabled {
+            config.push_str(&format!(
+                "register.mirror.auto\n{value}\0register.origin.auto\n{value}\0"
+            ));
+        }
+        for target in ["origin", "mirror"] {
+            let ask = [
+                "config",
+                "--get-regexp",
+                "-z",
+                r"^(register\..*\.(commits|auto)|remote\..*)$",
+            ];
+            machine
+                .host
+                .expect(Call::git(Repo::Code, &ask, b""), printed(&config));
+            run(&mut machine, &["pre-push", target, "PLANTED"]);
+            assert!(machine.host.unexpected().is_empty());
+            assert_eq!(machine.host.missing(), 0);
+            assert_eq!(
+                machine.host.spawned.len(),
+                usize::from(enabled == Some("true"))
+            );
+            if let Some(args) = machine.host.spawned.first() {
+                assert_eq!(args, &["sync", "--after-push", "origin"]);
+            }
+            let events =
+                [0, 1].map(|n| std::str::from_utf8(machine.host.file(&name(n)).unwrap()).unwrap());
+            for (event, remote) in events.into_iter().zip(["mirror", "origin"]) {
+                assert!(
+                    event.contains(&format!("\"remote\":\"{remote}\"")),
+                    "{event}"
+                );
+                assert!(!event.contains("PLANTED"));
+            }
+            assert_eq!(machine.host.file(&name(2)), None);
+        }
+    }
+}
+
+// REQ-SYNC-008, REQ-PRIV-001. Neither a URL nor a ref belongs on the worker's command line.
+#[test]
+fn the_push_carries_only_its_own_bounded_proposals() {
+    let old = "0".repeat(40);
+    let id = "1f".repeat(20);
+    let line = format!("HEAD {id} refs/heads/main {old}\n");
+    let expected = "21496fe868687a7a4bb404167853b92e25cefd7e42369681074f99d188f7a067";
+    for (given, usable) in [
+        (line.clone(), true),
+        (format!("{line}bad\n"), false),
+        (format!("{line}{}", "a".repeat(100_000)), false),
+        (String::new(), false),
+    ] {
+        let mut machine = machine(Writes::Kept);
+        machine.input = Box::new(io::Cursor::new(given));
+        let ask = [
+            "config",
+            "--get-regexp",
+            "-z",
+            r"^(register\..*\.(commits|auto)|remote\..*)$",
+        ];
+        let config = "remote.origin.url\n../code.git\0remote.notes.url\n../notes.git\0register.notes.commits\norigin\0register.notes.auto\ntrue\0";
+        machine
+            .host
+            .expect(Call::git(Repo::Code, &ask, b""), printed(config));
+        run(&mut machine, &["pre-push", "origin", "../code.git"]);
+        let mut command = vec!["sync", "--after-push", "origin"];
+        if usable {
+            command.extend(["--updates", expected]);
+        }
+        assert_eq!(machine.host.spawned, [command]);
+        for i in 0..2 {
+            let bytes = machine.host.file(&name(i)).unwrap();
+            let text = std::str::from_utf8(bytes).unwrap();
+            assert_eq!(text.contains(expected), usable);
+            for secret in ["../code.git", "refs/heads/main", &id] {
+                assert!(!text.contains(secret));
+            }
+        }
+        assert!(machine.host.unexpected().is_empty());
     }
 }

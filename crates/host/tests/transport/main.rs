@@ -1,7 +1,7 @@
 //! Looking at a remote, fetching into the store and pushing from it, with real Git and remotes on this machine.
 //!
 //! Every test runs with the Git on `PATH`, and once more with the one that `GITREGISTER_OLD_GIT` names, on both ends of
-//! the connection. The dev shell sets that variable; where it is not set the tests run once.
+//! the connection. The dev shell and both sandboxed checks set it.
 
 mod answers;
 mod cleanup;
@@ -49,12 +49,11 @@ const PROJECT: &str = "one\n";
 fn each_git(test: impl Fn(&str)) {
     eprintln!("with the git on PATH");
     test("");
-    if let Some(old) = std::env::var_os("GITREGISTER_OLD_GIT") {
-        eprintln!("with {}", old.display());
-        let old = Path::new(&old);
-        assert!(old.is_absolute() && old.is_file());
-        test(old.parent().unwrap().to_str().unwrap());
-    }
+    let old = std::env::var_os("GITREGISTER_OLD_GIT").expect("GITREGISTER_OLD_GIT is not set");
+    eprintln!("with {}", old.display());
+    let old = Path::new(&old);
+    assert!(old.is_absolute() && old.is_file());
+    test(old.parent().unwrap().to_str().unwrap());
 }
 
 /// A bare remote with a branch and tags, and room for clones of it.

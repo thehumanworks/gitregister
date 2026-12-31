@@ -1,20 +1,13 @@
 //! The edits of an agent's file.
 
 use register_core::install::agent::{Agent, Event, Reason, add, programs, remove};
-use register_core::install::{Change, Program};
+use register_core::install::{Change, Program, Removal};
 use register_core::json::{Json, JsonError, Limits, parse};
 
-use crate::program;
+use crate::{change, program};
 
 /// The agents whose files have groups of handlers under `hooks`.
 const WITH_GROUPS: [Agent; 2] = [Agent::ClaudeCode, Agent::Codex];
-
-fn change(change: Result<Change, Reason>) -> String {
-    match change {
-        Ok(Change::Write(new)) => String::from_utf8(new).unwrap(),
-        other => panic!("{other:?}"),
-    }
-}
 
 fn added(file: &str) -> String {
     let new = change(add(Some(file.as_bytes()), Agent::ClaudeCode, &program()));
@@ -307,7 +300,7 @@ fn only_our_handlers_go_from_a_file_that_was_edited_since() {
     assert_eq!(removed(&fill(&file)), left.replace("MINE", mine));
     let again = left.replace("MINE", mine);
     let again = remove(again.as_bytes(), Agent::ClaudeCode);
-    assert_eq!(again, Ok(Change::Unchanged));
+    assert_eq!(again, Ok(Removal::Unchanged));
 }
 
 // REQ-INST-004
@@ -317,11 +310,11 @@ fn values_that_are_no_handlers_are_passed_over() {
         r#"{"hooks": {"Stop": [1, {"hooks": 2}, {"hooks": [3, {"command": 4}, {"command": "if [ -f "}, []]}, {"hooks": []}], "X": 5, "Y": {"hooks": [{"command": COMMAND}]}}}"#,
     );
     let unchanged = remove(file.as_bytes(), Agent::ClaudeCode);
-    assert_eq!(unchanged, Ok(Change::Unchanged));
+    assert_eq!(unchanged, Ok(Removal::Unchanged));
     assert_eq!(removed(&added(&file)), file);
     for file in ["{}", "{\"hooks\": {}}", "{\"a\": [{\"hooks\": 1}]}"] {
         let unchanged = remove(file.as_bytes(), Agent::ClaudeCode);
-        assert_eq!(unchanged, Ok(Change::Unchanged));
+        assert_eq!(unchanged, Ok(Removal::Unchanged));
     }
 }
 
@@ -356,7 +349,7 @@ fn a_file_of_another_shape_is_left_alone() {
             assert_eq!(refused, Err(reason.clone()), "{file}");
             let refused = remove(file.as_bytes(), agent);
             if let Reason::EventNotAnArray(_) = reason {
-                assert_eq!(refused, Ok(Change::Unchanged));
+                assert_eq!(refused, Ok(Removal::Unchanged));
             } else {
                 assert_eq!(refused, Err(reason.clone()), "{file}");
             }

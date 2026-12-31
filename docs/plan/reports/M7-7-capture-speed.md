@@ -1,5 +1,174 @@
 # M7-7-capture-speed
 
+## Large captures on 31 December
+
+GATE-BLOCKED: The first [full-size trial](verification-integration.md#an-open-session-in-the-drain-fixture)
+missed three latency limits. The [checklist](../COMPLETION.md) tracks
+the follow-up checks and the workspace gates. The stage timings below
+use CPU time on a shared Linux host. Only the end-to-end measurements
+of a release executable can establish user-visible latency.
+
+### Reading the identity without indexing every tool call
+
+When a capture needs only the identity of a Claude Code session, it
+now [reads the initial header](../../../crates/adapters/src/format.rs).
+The full reader uses the same header routine and subsequently adds a
+cleaned model name. The first conversation turn already determines the
+main and sub-agent keys. The other formats still use the full reader.
+Compressed data gets the same refusal as before. Reading facts or
+checking file exclusions still builds the index.
+
+On a generated 31,459,679-byte Claude session with 22,383 lines the
+previous full index took 109.78 ms at the median. Three batches of
+10,000 identity lookups took 28.144 ms per batch at the median.
+These are separate measurements of one stage. The narrow path returns
+the session key, without materialising entries for the caller.
+
+A focused release-linked driver checked the key and error against the
+full reader in four tests, including 20,000 generated examples. Cases
+include the first-turn search bound, line and depth limits, bad names,
+side chains, all four formats and compressed inputs. The driver also
+had the proposed JSON changes. Run the checked-in tests with
+
+```sh
+cargo test --offline --locked -p register-adapters --test claude --test claude_properties
+```
+
+### Finding line ends and JSON string boundaries
+
+The [line reader](../../../crates/core/src/json/mod.rs) keeps the
+line feed, including in malformed input. Both the adapters and the
+redactor use it. For a JSON string the search still stops at the
+first quote, backslash or control byte. The loop checks the first
+16 bytes individually for short keys. It can then compare whole
+16-byte blocks before locating the exact offset. Formatting, escapes,
+input limits and errors are unchanged.
+
+Twelve alternating passes over the same generated Claude text measured
+97.41 ms of CPU time at the median for splitting and parsing originally
+and 61.96 ms with the new search. A trial with short keys exposed a
+regression in a version that read a whole block first. On batches of
+300,000 short objects it took 324.0 ms against 316.6 ms. Checking
+the first bytes individually brought that to 303.4 ms.
+
+The original and revised readers gave the same digest for 100,000
+generated inputs including malformed bytes, custom literals,
+environment values and small limits. The comparison covered JSON
+values, locations, errors, transcript bytes, findings and line counts.
+It included 37,491 valid inputs, 154,456 findings and 991 refusals.
+Both digests were
+`0cf18f0307e19f34ceb0adea013c01ac4b39698d3f819bf37f8bea4ed675bcfd`.
+
+All 19 [JSON tests](../../../crates/core/tests/json.rs) passed in
+a focused build. A deliberately missed prefix exposed a gap in the
+first test. The revised test covers offsets zero through 64 and
+caught that change, a lost control check and changes to the block
+comparison. The line test also caught a changed separator.
+
+The two `|` to `^` mutations in the string byte predicate are
+equivalent. A byte cannot be both a quote and a backslash and each
+of those values exceeds 31. Checking all 256 possible bytes against
+the scalar predicate gave the same result for each mutation. This
+argument does not apply to the aggregation across a block, which
+can contain several matches.
+
+### Cost of reading the generated session
+
+The combined CPU measurement covered identity, redaction and facts
+in a release build on one logical CPU. Each implementation saw the
+same 31,459,679 bytes. The first 12 samples per version were noisy
+(798.80 ms before, 730.29 ms after at the median). The next 16,
+alternating a sample at a time, gave 871.23 and 503.81 ms. Pooling
+all 28 samples per version gave the following medians.
+
+| Reader | CPU ms |
+|---|---:|
+| Original | 866.83 |
+| Block search with full indexing | 658.31 |
+| Block search with header lookup | 572.95 |
+
+Peak resident memory for the first and last versions was 65,172
+and 65,068 KiB. These counts omit Git and the rest of the CLI.
+
+### Keeping the pack of a large stream
+
+[The command](../../spec/ARCHITECTURE.md) and
+[decision D111](../../spec/DECISIONS.md) cover the 16 MiB threshold,
+the complete input, compression level and the unchanged durability
+and maintenance rules. The measurements below used separate bare
+stores, pinned Git and synthetic inputs. Each pair of passes took
+the alternatives in opposite orders. The CPU times include user and
+system time in `git fast-import`. They exclude all work by the CLI
+and cannot establish a wall-clock bound.
+
+| 30 MiB input | Git | Passes per version | Previous CPU ms | Level 4 CPU ms | Previous KiB after gc | Level 4 KiB after gc |
+|---|---|---:|---:|---:|---:|---:|
+| Growing Claude session | 2.56.1 | 4 | 1,153 | 861 | 7,392 | 7,565 |
+| Growing Claude session | 2.34.8 | 4 | 1,500 | 1,005 | 7,829 | 8,149 |
+| Code, diffs and logs | 2.56.1 | 2 | 682 | 485 | 5,568 | 5,744 |
+| Code, diffs and logs | 2.34.8 | 2 | 1,179 | 589 | 5,574 | 5,920 |
+| Base64 text | 2.56.1 | 2 | 2,077 | 1,171 | 23,140 | 23,140 |
+| Base64 text | 2.34.8 | 2 | 3,964 | 1,925 | 23,272 | 23,272 |
+
+Each stream produced the same output and object IDs across settings.
+The CPU columns give medians. The space columns use the first store
+per setting after a full object check and packing. The peak memory
+of Git was no higher at the median on these inputs.
+
+The repeated-capture trial on Git 2.56.1 packed both stores after
+eight and sixteen updates. After sixteen, keeping the level 1 pack
+left 25,373 KiB against 14,796 KiB in the original store. Level 4
+left 15,143 KiB, including 7,563 KiB of reachable and 7,577 KiB of
+unreachable objects. Both stores had the same 48 object IDs and
+passed `git fsck --full`.
+
+The boundary test passed just below and at 16 MiB. It caught
+using the short command at the boundary. The store test passed
+with both Git executables. It compared the complete object lists
+of a retained pack and an unpacked import, including IDs, kinds
+and sizes. A missing object caused status 128 and left no refs
+or temporary files. Six related tests passed, including a killed
+writer, the short command and the treatment of a kept pack.
+
+```sh
+cargo test --locked --offline -p register-host --lib \
+  store_io::apply::tests::a_large_stream_keeps_its_pack_from_sixteen_mib -- --exact
+cargo test --locked --offline -p register-host --test store \
+  apply::a_large_import_keeps_the_same_objects_in_a_pack -- --exact
+```
+
+In a separate interruption trial a temporary Git wrapper supplied
+the proposed arguments to the previous binary. A killed Git left
+a `.keep` file and a temporary pack after a checkpoint. The next
+import removed both, and a previous 30 MiB blob still matched byte
+for byte. Both `verify --full` and `git fsck --full` passed with
+each Git version on SHA-1 and SHA-256 stores.
+
+### Repeating the interruption with installed commands
+
+The [installed draft](verification-integration.md#installation-after-the-capture-changes)
+at `3ca8ec0` repeated the interruption on Git 2.56.1 and 2.34.8,
+each with SHA-1 and SHA-256. These four trials used Git directly.
+After a checkpoint on a synthetic blob, the driver waited for the
+index, `.keep` and temporary pack to exist together and killed only
+that `git fast-import` process.
+
+In each fresh repository the driver ran `git register import --json`
+on a synthetic 30 MiB Claude session containing a configured literal
+once. The import removed both remnants. The earlier blob was
+unchanged and readable and the new pack remained. The literal was
+absent from the 31,459,951 stored bytes. Its redaction appeared
+once. `git register verify --full` and `git fsck --full` passed.
+
+The control was the installation at `1a52120`. A first comparison
+used a different worktree path. Transcript bytes matched but the
+snapshot IDs differed. The only differing manifest field was `scope`,
+which correctly changed from `repo` to `mixed` because the transcript
+referred to the original worktree. In a fresh repository at the
+same path, the old and new commands produced identical manifests,
+snapshot IDs, transcript bytes, blob IDs and session commits in all
+four trials.
+
 ## Second pass (2026-12-28)
 
 The search for secrets finds what it found before; I found no place that the one pass misses. Reading the whole ledger now takes 0.50 to 0.53 of the time before the packet (`sessions` 2.68 to 1.41 s, `transcript` 2.65 to 1.34 s, the second with the Git 2.43.0 of the host), because the reader of Git's answers now pauses in large ones. A transcript of 30 MiB is captured in 1.3 to 1.65 s with the Git of the dev shell. **With the Git 2.43.0 of the host (Ubuntu) it takes 1.9 to 2.4 s**, so there the bound of 2 s is met only in part.

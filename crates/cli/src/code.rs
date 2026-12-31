@@ -53,6 +53,8 @@ pub type Known = shown::Known<Subject>;
 pub struct Told {
     pub commit: Commit,
     pub said: Said,
+    /// The author and committer addresses, only when they mark this commit for `check`.
+    pub agents: [String; 2],
 }
 
 /// The commits that several names name.
@@ -74,6 +76,8 @@ pub struct Code<'m, H> {
     layout: &'m Layout,
     program: &'m str,
     can_fetch: bool,
+    /// When checking agent marks, the extra addresses beside those built in.
+    agents: Option<&'m [String]>,
     /// What Git printed about messages. Each answer takes the place of the one before.
     printed: Vec<u8>,
 }
@@ -91,8 +95,14 @@ impl<'m, H: Host> Code<'m, H> {
             layout,
             program,
             can_fetch,
+            agents: None,
             printed: Vec::new(),
         })
+    }
+
+    /// Asks for agent addresses with the messages, for the policy `linked`.
+    pub fn keep_agents(&mut self, agents: &'m [String]) {
+        self.agents = Some(agents);
     }
 
     /// The machine, for what is not about the user's commits.
@@ -162,12 +172,14 @@ impl<'m, H: Host> Code<'m, H> {
     ///
     /// A range is one argument, of any form that names commits for Git: `A`, `A..B`, `A..`, `..B`, `A...B`, `^A`, `A^@`,
     /// `A^!`, `A^-`. Each name in it has to lead to a commit.
+    /// Without such a name this asks for the history of the current branch, which can still be empty.
     pub fn range(
         &mut self,
-        range: &str,
+        asked: Option<&str>,
         paths: &[&str],
         limit: usize,
     ) -> Result<Result<Vec<CommitId>, u64>, String> {
+        let range = asked.unwrap_or("HEAD");
         let what = "the commits that change a path cannot be looked for here";
         if let Some(problem) = self.would_fetch(what).filter(|_| !paths.is_empty()) {
             return Err(format!("{problem}, or leave out --path."));
@@ -183,6 +195,9 @@ impl<'m, H: Host> Code<'m, H> {
         let most = format!("--max-count={}", limit.saturating_add(1));
         let options = [&most, "--no-commit-header", ONLY_ID];
         let listed = self.rev_list(&options, range, &names)?;
+        if listed.is_none() && asked.is_none() && self.is_unborn_for(&names)? {
+            return Ok(Ok(Vec::new()));
+        }
         let listed = listed.ok_or_else(|| self.refused(cannot_list(range, has_paths)))?;
         let commits = ids(&listed)?;
         let ends = self.ends(range)?;
@@ -288,7 +303,11 @@ impl<'m, H: Host> Code<'m, H> {
         if let Some(id) = whole {
             let untold = |id, known| {
                 let (commit, said) = (Commit { id, known }, Said::default());
-                Ok(Some(Told { commit, said }))
+                Ok(Some(Told {
+                    commit,
+                    said,
+                    agents: Default::default(),
+                }))
             };
             if self.can_fetch {
                 return untold(id, Known::NotAsked);

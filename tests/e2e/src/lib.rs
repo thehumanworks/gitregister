@@ -30,9 +30,12 @@ pub mod notes;
 mod picture;
 mod program;
 pub mod reading;
+pub mod removal;
 mod repo;
 mod run;
 mod sandbox;
+pub mod scan;
+pub mod scene;
 pub mod sha256;
 mod sound;
 mod store;
@@ -41,7 +44,9 @@ pub mod transport;
 pub mod viewer;
 mod watch;
 
-pub use agent::{Agent, Call, Program, eventually, hook_commands, next_second, now_ms, rfc3339};
+pub use agent::{
+    Agent, Call, NO_HOOKS, Program, eventually, hook_commands, next_second, now_ms, rfc3339,
+};
 pub use json::Json;
 pub use picture::Picture;
 pub use program::{copy_program, kill_group, put_program};

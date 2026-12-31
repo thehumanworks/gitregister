@@ -10,6 +10,7 @@ use register_kernel::names::LEDGER_REF;
 use super::commits::{BEGIN, commit_in, made};
 use super::rewrites::{linked, replaced};
 use super::waiting::at;
+use super::whole::{Damage, damage};
 use super::{
     CLAUDE, CLAUDE_ID, CLAUDE_SUB, CODEX, CODEX_ID, before_the_calls, claude, codex, spoke,
 };
@@ -109,6 +110,40 @@ fn while_waiting(commits: usize) -> [(usize, usize); 2] {
     [idle, asked()]
 }
 
+// REQ-NFR-004, REQ-LINK-008 (ARCHITECTURE section 5.2, "Decided again"): while a commit waits, a turn that ends asks for what it asks
+// without the commit. These are the numbers of the program before it knew which sessions have no file any more. The entry of
+// another session is damaged, and the log says nothing of it: nobody asked about every session.
+#[test]
+fn a_turn_that_ends_while_a_commit_waits_asks_nothing_of_the_whole_store() {
+    let (fixture, transcript) = with_waiting(1);
+    let elsewhere = fixture.place("c/s.jsonl", CODEX);
+    let (here, codex) = (&fixture.code, codex(CODEX_ID));
+    let stop = |number, cwd: &str, session: &SessionKey, transcript: &str| {
+        let event = spoke(cwd, BEGIN + 650, Phase::Stop, session, transcript);
+        fixture.queue(number, event);
+    };
+    stop(5000, "/", &codex, &elsewhere);
+    stop(5001, here, &claude(CLAUDE_ID), &transcript);
+    fixture.drain_with(&mut at(&fixture, 700));
+    assert_eq!(fixture.ledger().sessions().len(), 2);
+    let mut found = Vec::new();
+    for (session, cwd, transcript, other) in [
+        (&codex, "/", &elsewhere, &claude(CLAUDE_ID)),
+        (&claude(CLAUDE_ID), &here[..], &transcript, &codex),
+    ] {
+        let (register, whole) = (fixture.register(), fixture.dir.at("whole"));
+        crate::copy(&register, &whole);
+        damage(&fixture, other, Damage::Words);
+        stop(5002, cwd, session, transcript);
+        let mut machine = at(&fixture, 710);
+        fixture.drain_with(&mut machine);
+        assert_eq!((fixture.queued().len(), fixture.log().as_str()), (1, ""));
+        found.push((machine.git.len(), machine.read.len(), machine.opened.len()));
+        crate::copy(&whole, &register);
+    }
+    assert_eq!(found, [(12, 8, 8), (12, 8, 8)]);
+}
+
 // REQ-NFR-004, REQ-LINK-008: between two decisions the number of the commits that wait does not matter.
 #[test]
 fn a_thousand_commits_that_wait_cost_what_one_costs() {
@@ -119,7 +154,7 @@ fn a_thousand_commits_that_wait_cost_what_one_costs() {
     assert_eq!(many, one);
 }
 
-// REQ-NFR-003, REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): commits that nothing reaches, each with a note. Until their
+// REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): commits that nothing reaches, each with a note. Until their
 // minute is over a drain starts no Git and asks for no lock, also when the clock went back. Then their number does not matter.
 #[test]
 fn commits_that_wait_for_their_pairs_cost_nothing() {
@@ -153,7 +188,7 @@ fn commits_that_wait_for_their_pairs_cost_nothing() {
     assert!(found[0].0 > 0 && found[0] == found[1], "{found:?}");
 }
 
-// REQ-NFR-003, REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): so it is with an old pair that stays for the note of its
+// REQ-NFR-004, REQ-LINEAGE-001 (ARCHITECTURE section 5.1): so it is with an old pair that stays for the note of its
 // new commit.
 #[test]
 fn an_old_pair_of_a_commit_that_waits_costs_nothing() {
@@ -247,6 +282,58 @@ fn a_transcript_that_is_read_again_asks_nothing_of_git_for_commits() {
         assert!(!machine.git.iter().any(is_look), "{:#?}", machine.git);
         assert_eq!(fixture.queued().len(), 3);
     }
+}
+
+// REQ-NFR-004 (D92): when a round has room for all, the rules for a crowded round cost nothing.
+#[test]
+fn a_round_with_room_for_all_asks_for_what_it_needs() {
+    let fixture = Fixture::with_store("sha1");
+    let commits = [60, 61].map(|at| fixture.commit(at, &[&format!("f{at}")]));
+    let session = claude(CLAUDE_ID);
+    let sub = format!("p/{CLAUDE_ID}/subagents/agent-a1b2c3d4e5f60718.jsonl");
+    fixture.place(&sub, CLAUDE_SUB);
+    let transcript = fixture.place(&format!("p/{CLAUDE_ID}.jsonl"), CLAUDE);
+    let note = format!("{}/state/packed", fixture.register());
+    let mut found = Vec::new();
+    let mut drain = |seconds| {
+        let mut machine = at(&fixture, seconds);
+        fixture.drain_with(&mut machine);
+        assert_eq!((fixture.queued(), fixture.log()), Default::default());
+        let totals = (machine.git.len(), machine.read.len(), machine.opened.len());
+        let runs = |args: &str| machine.git.iter().filter(|cmd| cmd.ends_with(args)).count();
+        let writes = (
+            runs(" update-ref --stdin"),
+            runs(" count-objects -v"),
+            machine.reads_of(&note),
+        );
+        found.push((totals, writes));
+    };
+    let stop = |number| {
+        let here = &fixture.code;
+        let event = spoke(here, BEGIN + 95, Phase::Stop, &session, &transcript);
+        fixture.queue(number, event);
+    };
+    // A turn that ends, a turn with a commit, a commit alone, and a turn in which nothing was written.
+    stop(1);
+    drain(100);
+    stop(2);
+    fixture.queue_commit(3, 60, &commits[0]);
+    drain(101);
+    fixture.queue_commit(4, 61, &commits[1]);
+    drain(102);
+    stop(5);
+    drain(103);
+    // Only the first round writes. D72 adds a transaction for the session refs before the ledger.
+    // D102 replaces gc --auto with count-objects and adds one open and read of state/packed.
+    assert_eq!(
+        found,
+        [
+            ((8, 11, 12), (2, 1, 1)),
+            ((19, 9, 10), (0, 0, 0)),
+            ((19, 8, 9), (0, 0, 0)),
+            ((12, 8, 9), (0, 0, 0)),
+        ]
+    );
 }
 
 /// The commands of a drain that decides a commit which was amended, beside another rewrite that leads to the new commit.

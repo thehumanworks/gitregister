@@ -83,7 +83,7 @@ impl Notes {
     /// How many purges are not known to be finished in this clone.
     pub fn here(&self) -> usize {
         let here = self.known.iter();
-        let here = here.filter(|(_, note)| note.kind() == Kind::Purge && note.is_open_here());
+        let here = here.filter(|(_, note)| note.is_open_here());
         here.count()
     }
 
@@ -216,8 +216,16 @@ pub fn settle<M: Machine>(
     look: &Look,
     program: &str,
 ) -> Result<bool, String> {
-    take_lock(machine, layout, program)?;
-    let settled = settle_locked(machine, layout, session, remote, ending, look, program);
+    let lock = take_lock(machine, layout, program)?;
+    let settled = settle_locked(
+        machine,
+        layout,
+        session,
+        remote,
+        ending,
+        look,
+        (lock, program),
+    );
     let _ = machine.unlock(&layout.lock());
     settled
 }
@@ -229,7 +237,7 @@ fn settle_locked<M: Machine>(
     remote: &RemoteName,
     ending: Ending,
     look: &Look,
-    program: &str,
+    (lock, program): (register_host::Locked, &str),
 ) -> Result<bool, String> {
     let note = read(machine, layout, session);
     let mut purging = match note.map_err(|error| advice::of_host(&error, program))? {
@@ -248,7 +256,21 @@ fn settle_locked<M: Machine>(
     }
     let before = purging.clone();
     purging.end(remote, ending);
-    if purging != before {
+    if purging.kind() == Kind::Scrub
+        && purging != before
+        && (purging.is_open_here() || purging.remotes().is_empty() && !purging.held().is_empty())
+    {
+        // The last remote stays in the file until the held transcripts and the objects are gone too.
+        if !before.is_open_here()
+            && let Some(key) = before.session().cloned()
+        {
+            let opened =
+                Purging::scrub(&key, before.at(), vec![], Some(before), Default::default())
+                    .ok_or("A purge has taken over the scrub.")?;
+            write(machine, layout, session, &opened, program)?;
+        }
+        super::scrubbing::finish(machine, layout, &mut purging, lock, program)?;
+    } else if purging != before {
         write(machine, layout, session, &purging, program)?;
     }
     Ok(true)

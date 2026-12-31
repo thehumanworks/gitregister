@@ -13,7 +13,7 @@ use crate::view::text;
 use crate::words::{size, things};
 
 /// What is said of a remote, in both forms.
-struct Row<'a> {
+pub(crate) struct Row<'a> {
     remote: &'a str,
     place: Option<&'a Remote>,
     /// None in a dry run.
@@ -24,7 +24,7 @@ struct Row<'a> {
 }
 
 impl Visited {
-    fn row(&self) -> Row<'_> {
+    pub(crate) fn row(&self) -> Row<'_> {
         match self {
             Visited::Tried(removed) => {
                 let received = &removed.done.received;
@@ -55,7 +55,7 @@ impl Visited {
 }
 
 /// The answer in both forms.
-pub fn answer(done: &Done, is_dry: bool, program: &str) -> Answer {
+pub(super) fn answer(done: &Done, is_dry: bool, program: &str) -> Answer {
     let rows: Vec<Row<'_>> = done.remotes.iter().map(Visited::row).collect();
     let here = &done.here;
     let key = done.session.as_str();
@@ -184,7 +184,7 @@ fn shown(urls: &[String]) -> String {
     urls.join(" and ")
 }
 
-fn of_remote(row: &Row<'_>, is_dry: bool) -> Vec<String> {
+pub(crate) fn of_remote(row: &Row<'_>, is_dry: bool) -> Vec<String> {
     let at = match row.place {
         Some(place) => {
             let (fetch, push) = (shown(place.fetch_urls()), shown(place.push_urls()));
@@ -221,7 +221,7 @@ fn of_remote(row: &Row<'_>, is_dry: bool) -> Vec<String> {
     lines
 }
 
-fn member(row: &Row<'_>, is_dry: bool) -> Json {
+pub(crate) fn member(row: &Row<'_>, is_dry: bool) -> Json {
     let urls =
         |urls: &[String]| Json::Array(urls.iter().map(|url| text(&shown_url(url))).collect());
     let (fetch, push) = match row.place {
@@ -241,7 +241,7 @@ fn member(row: &Row<'_>, is_dry: bool) -> Json {
     members(row_members)
 }
 
-fn members(members: Vec<(&'static str, Json)>) -> Json {
+pub(crate) fn members(members: Vec<(&'static str, Json)>) -> Json {
     let members = members.into_iter();
     Json::Object(
         members

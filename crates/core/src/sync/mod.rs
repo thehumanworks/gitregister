@@ -18,6 +18,7 @@ mod push;
 pub mod receive;
 mod remote_error;
 mod restore;
+pub mod scrub;
 mod select;
 mod sharing;
 pub mod sign;

@@ -37,7 +37,7 @@ fn assert_all_are_linked(is_told: bool) {
     world.drains();
     world.env.clear();
     world.tells("Stop");
-    world.drains();
+    world.drains_until_empty();
     assert_eq!(world.waiting(), 0);
     for commit in &made {
         let links = shown(&world, commit);

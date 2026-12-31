@@ -6,7 +6,9 @@
 
 use std::fmt;
 
+use register_core::event::RemoteName;
 use register_core::ids::{CommitId, Time};
+use register_core::plan::Run;
 use register_core::sync::sign::{Key, Made, ToSign, TreeId, message};
 
 use super::leftovers::Others;
@@ -183,7 +185,50 @@ impl<H: Host> Store<'_, H> {
         signed
     }
 
-    fn sign_in_own(
+    /// Names the remote in the directory a sync just locked. A standalone purge omits it.
+    pub fn mark_remote(&mut self, wanted: &ToSign, remote: &RemoteName) -> Result<(), StoreError> {
+        let name = format!("{}/remote", self.own(wanted));
+        self.host
+            .write_file_atomic(&name, remote.as_str().as_bytes())?;
+        Ok(())
+    }
+
+    /// A name alone can be left by a killed sync. A lock alone can be that of a purge.
+    /// Nothing in another directory, or behind a symbolic link, is a sign.
+    pub fn waiting_for(&mut self, remote: &RemoteName) -> Result<bool, StoreError> {
+        let entries = match self.host.list_dir(&self.signing) {
+            Ok(listing) => listing.entries,
+            Err(error) if error.is_not_found() => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            if entry.kind != EntryKind::Dir || Run::parse(&entry.name).is_none() {
+                continue;
+            }
+            let directory = format!("{}/{}", self.signing, entry.name);
+            let name = format!("{directory}/remote");
+            let file = |file: &crate::Metadata| file.kind == EntryKind::File;
+            if self.host.metadata(&name).as_ref().is_ok_and(file)
+                && self
+                    .host
+                    .read_start(&name, remote.as_str().len() as u64 + 1)
+                    .is_ok_and(|bytes| bytes == remote.as_str().as_bytes())
+                && self
+                    .host
+                    .metadata(&format!("{directory}/{LOCK}"))
+                    .as_ref()
+                    .is_ok_and(file)
+                && self.is_at_work(&directory)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Like [`Store::sign`], keeping the directory and its lock until [`Store::leave`].
+    /// The caller notes the answer before giving up the lock of this run (D103).
+    pub fn sign_in_own(
         &mut self,
         wanted: &ToSign,
         waits: &mut dyn FnMut(),
@@ -266,7 +311,7 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// Removes the directory of a run and gives its lock back. Best effort: what stays is found by the next writer.
-    fn leave(&mut self, wanted: &ToSign) {
+    pub fn leave(&mut self, wanted: &ToSign) {
         let directory = self.own(wanted);
         let _ = self.remove_own(&directory);
         let _ = self.host.unlock(&format!("{directory}/{LOCK}"));

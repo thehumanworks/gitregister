@@ -70,6 +70,30 @@ impl Replacements {
         }
     }
 
+    /// A rebase and an amend of its input cannot take a last try separately.
+    /// These are the chains in this batch whose counterpart is still outside.
+    pub(super) fn across_cut(&self, rewrites: &[Queued<Rewrite>]) -> BTreeSet<EventName> {
+        let amended = self.amended_to.values().flatten().map(|(old, _)| old);
+        let amended: BTreeSet<_> = amended.collect();
+        let needs_other = |queued: &&Queued<Rewrite>| {
+            let event = &queued.event;
+            match event.how {
+                How::Rebase => event
+                    .pairs
+                    .as_slice()
+                    .iter()
+                    .any(|(old, _)| amended.contains(old)),
+                How::Amend => olds(event).any(|old| self.rebased.contains(old)),
+            }
+        };
+        let split = rewrites.iter().filter(needs_other);
+        let names: Vec<_> = split.map(|queued| queued.name).collect();
+        if names.is_empty() {
+            return BTreeSet::new();
+        }
+        Ways::of(rewrites).with_chains(names)
+    }
+
     /// Whether another commit took the place of this one.
     pub fn has(&self, commit: &CommitId) -> bool {
         self.olds.contains(commit)
@@ -129,6 +153,10 @@ enum Way {
     /// It leads to a new commit of the other one as well, as in a squash, where the links of one can stand for those of
     /// another.
     Beside,
+    /// The rebase says that an amendment's input was a real commit, even when it left that input unchanged.
+    Source,
+    /// An amendment needs this rebase as evidence. They wake or go aside together.
+    Amendment,
 }
 
 /// The rewrites of a queue, by the commits that they lead from and to.
@@ -136,6 +164,7 @@ pub(super) struct Ways<'a> {
     rewrites: BTreeMap<EventName, &'a Rewrite>,
     by_old: BTreeMap<&'a CommitId, Vec<EventName>>,
     by_new: BTreeMap<&'a CommitId, Vec<EventName>>,
+    sources: BTreeMap<&'a CommitId, Vec<EventName>>,
 }
 
 impl<'a> Ways<'a> {
@@ -144,9 +173,15 @@ impl<'a> Ways<'a> {
             rewrites: BTreeMap::new(),
             by_old: BTreeMap::new(),
             by_new: BTreeMap::new(),
+            sources: BTreeMap::new(),
         };
         for Queued { name, event } in rewrites {
             ways.rewrites.insert(*name, event);
+            if event.how == How::Rebase {
+                for (old, _) in event.pairs.as_slice() {
+                    ways.sources.entry(old).or_default().push(*name);
+                }
+            }
             for old in olds(event) {
                 ways.by_old.entry(old).or_default().push(*name);
             }
@@ -182,16 +217,21 @@ impl<'a> Ways<'a> {
 
     /// These and all that lead to them.
     pub fn with_earlier(&self, events: Vec<EventName>) -> BTreeSet<EventName> {
-        self.spread(events, &[Way::Earlier])
+        self.spread(events, &[Way::Earlier, Way::Source])
     }
 
     /// These and the whole chains that they are in.
     pub fn with_chains(&self, events: Vec<EventName>) -> BTreeSet<EventName> {
-        self.spread(events, &[Way::Later, Way::Earlier])
+        self.spread(
+            events,
+            &[Way::Later, Way::Earlier, Way::Source, Way::Amendment],
+        )
     }
 
     fn spread(&self, mut open: Vec<EventName>, ways: &[Way]) -> BTreeSet<EventName> {
         let mut found = BTreeSet::new();
+        let mut sources = BTreeSet::new();
+        let mut amendments = BTreeSet::new();
         // Each event leads on once, so this ends.
         while let Some(event) = open.pop() {
             let Some(rewrite) = self.rewrites.get(&event).filter(|_| found.insert(event)) else {
@@ -202,6 +242,27 @@ impl<'a> Ways<'a> {
                     Way::Later => open.extend(self.from(news(rewrite))),
                     Way::Earlier => open.extend(self.to(olds(rewrite))),
                     Way::Beside => open.extend(self.to(news(rewrite))),
+                    Way::Source if rewrite.how == How::Amend => {
+                        for old in olds(rewrite).filter(|old| sources.insert(*old)) {
+                            if let Some(names) = self.sources.get(old) {
+                                open.extend(names);
+                            }
+                        }
+                    }
+                    Way::Amendment if rewrite.how == How::Rebase => {
+                        for (old, _) in rewrite.pairs.as_slice() {
+                            if amendments.insert(old)
+                                && let Some(names) = self.by_old.get(old)
+                            {
+                                open.extend(names.iter().filter(|name| {
+                                    self.rewrites
+                                        .get(*name)
+                                        .is_some_and(|one| one.how == How::Amend)
+                                }));
+                            }
+                        }
+                    }
+                    Way::Source | Way::Amendment => {}
                 }
             }
         }
@@ -252,7 +313,16 @@ pub fn resting(
     };
     let mut new = ways.from(around.due.iter().copied());
     new.extend(ways.rewrites.keys().copied().filter(is_new));
-    let new = ways.spread(new, &[Way::Later, Way::Earlier, Way::Beside]);
+    let new = ways.spread(
+        new,
+        &[
+            Way::Later,
+            Way::Earlier,
+            Way::Beside,
+            Way::Source,
+            Way::Amendment,
+        ],
+    );
     let names = ways.rewrites.into_keys();
     names
         .filter(|event| around.handled.contains(event) && !new.contains(event))

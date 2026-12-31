@@ -281,7 +281,7 @@ fn without_the_setting_nothing_is_left_out() {
 // REQ-LEDGER-006: the commit that can be named for the unsigned ones is the last of them, and there is none when a signature
 // came before one of them, or when the user has named one already.
 #[test]
-fn unsigned_commits_are_a_beginning_when_no_signature_came_before_them() {
+fn a_beginning_must_precede_every_signature() {
     check(6_000, 12, world, |world| {
         let before = world.before();
         let (Ok(judged), _) = world.judge(&before, &world.from()) else {
@@ -308,7 +308,16 @@ fn unsigned_commits_are_a_beginning_when_no_signature_came_before_them() {
                 }
                 None => {
                     let last = unsigned.iter().find(is_last);
-                    last.map(|last| Unsigned::Beginning(id(*last)))
+                    last.map(|last| {
+                        let before_each = history
+                            .iter()
+                            .all(|n| world.says[*n] == NotSigned || before[*n][*last]);
+                        if before_each {
+                            Unsigned::Beginning(id(*last))
+                        } else {
+                            Unsigned::BesideSigned(id(*last))
+                        }
+                    })
                 }
             };
             expected.extend(how.map(|how| (name.to_string(), how)));
@@ -338,6 +347,22 @@ fn an_unsigned_commit_that_the_named_one_does_not_leave_out_is_no_beginning() {
         unsigned.map(|(_, how)| how).collect::<Vec<_>>()
     };
     let line: [&[usize]; 3] = [&[], &[0], &[1]];
+    // REQ-LEDGER-006. The date and order of a join say nothing about which line came first.
+    let parallel: [&[usize]; 3] = [&[], &[], &[0, 1]];
+    for signed in [Accepted, NotAccepted, CannotVerify] {
+        let one_side = [NotSigned, signed, Accepted];
+        assert_eq!(
+            how(&parallel, &one_side, None),
+            [Unsigned::BesideSigned(id(0))]
+        );
+        let interleaved = [NotSigned, signed, NotSigned];
+        assert_eq!(
+            how(&line, &interleaved, None),
+            [Unsigned::AfterSigned(id(2))]
+        );
+        let prefix = [NotSigned, NotSigned, signed];
+        assert_eq!(how(&line, &prefix, None), [Unsigned::Beginning(id(1))]);
+    }
     let nothing = [NotSigned; 3];
     assert_eq!(how(&line, &nothing, None), [Unsigned::Beginning(id(2))]);
     assert_eq!(how(&line, &nothing, Some(1)), [Unsigned::NotLeftOut(id(2))]);
@@ -347,6 +372,16 @@ fn an_unsigned_commit_that_the_named_one_does_not_leave_out_is_no_beginning() {
     assert_eq!(how(&line, &first, Some(1)), [Unsigned::AfterSigned(id(2))]);
     // The third commit forks below the named one, and a signed merge brings it in.
     let side: [&[usize]; 4] = [&[], &[0], &[0], &[1, 2]];
+    let signed_after_fork = [NotSigned, Accepted, NotSigned, Accepted];
+    assert_eq!(
+        how(&side, &signed_after_fork, None),
+        [Unsigned::BesideSigned(id(2))]
+    );
+    let signed_after_prefix = [NotSigned, Accepted, Accepted, Accepted];
+    assert_eq!(
+        how(&side, &signed_after_prefix, None),
+        [Unsigned::Beginning(id(0))]
+    );
     let says = [NotSigned, NotSigned, NotSigned, Accepted];
     assert_eq!(how(&side, &says, Some(1)), [Unsigned::NotLeftOut(id(2))]);
 }

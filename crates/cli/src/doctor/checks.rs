@@ -5,7 +5,7 @@ use std::fmt::Display;
 use register_core::ledger::TreeProblem;
 use register_host::{
     BadPacks, Damage, GitVersion, Holds, HostError, Layout, Leftover, Leftovers, Locked,
-    OLDEST_GIT, ObjectFormat, ObjectKind, StoreError, Stranger, Unread,
+    OLDEST_GIT, ObjectKind, StoreError, Stranger, Unread,
 };
 
 use crate::advice;
@@ -35,7 +35,7 @@ pub struct Check {
 }
 
 /// The names of the checks, in the order in which they are printed.
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
     "git",
     "repository",
     "store",
@@ -50,6 +50,7 @@ pub const NAMES: [&str; 14] = [
     "claude-code",
     "codex",
     "antigravity",
+    "pi",
 ];
 
 /// The name of the line that is there only for a person who has that program.
@@ -160,6 +161,8 @@ pub fn repository(layout: &Result<Layout, HostError>) -> Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreFact {
     Absent,
+    /// What the Git of a drain made again after somebody deleted the register.
+    Pieces,
     /// A directory that Git does not take for a repository.
     NotARepository,
     Repository {
@@ -171,15 +174,26 @@ pub enum StoreFact {
     },
 }
 
-pub fn store(fact: &Result<StoreFact, HostError>, layout: &Layout, program: &str) -> Outcome {
+/// `init` is the command that creates a store and leaves the hooks as they are.
+pub fn store(
+    fact: &Result<StoreFact, HostError>,
+    layout: &Layout,
+    init: &str,
+    program: &str,
+) -> Outcome {
     let path = layout.store();
     let expected = layout.object_format.as_str();
-    let replace = format!("move {path:?} to another place, then run '{program} init'");
+    let replace = format!("move {path:?} to another place, then run '{init}'");
     match fact {
         Err(error) => unreadable(error),
         Ok(StoreFact::Absent) => warn(
             "there is no register yet, so nothing is recorded here",
-            format!("{program} init"),
+            init,
+        ),
+        // The words of `place::in_the_way`, which stops `init` and `share` there.
+        Ok(StoreFact::Pieces) => fail(
+            format!("what is left of a deleted register is in the way, in {path:?}"),
+            format!("'{program} uninstall --delete-data' removes it; then run '{program} init'"),
         ),
         Ok(StoreFact::NotARepository) => fail(format!("{path:?} is not a Git repository"), replace),
         Ok(StoreFact::Repository { is_bare: false, .. }) => {
@@ -203,11 +217,11 @@ pub fn store(fact: &Result<StoreFact, HostError>, layout: &Layout, program: &str
 }
 
 /// The outcome of `store` when one of the register's own names is a symbolic link.
-pub fn link(path: &str, program: &str) -> Outcome {
+pub fn link(path: &str, init: &str) -> Outcome {
     fail(
         format!("{path:?} is a symbolic link, and the register is never used through one"),
         format!(
-            "look at where it leads, remove the link if you did not make it, then run '{program} init'"
+            "look at where it leads, remove the link if you did not make it, then run '{init}'"
         ),
     )
 }
@@ -235,8 +249,29 @@ pub fn permissions(fact: &Result<Option<u32>, HostError>, layout: &Layout) -> Ou
     }
 }
 
+/// Something that is no regular file, where a command puts the file with which it says that it waits for the lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoSign {
+    pub path: String,
+    /// What is there.
+    pub what: &'static str,
+}
+
 /// `fact` is none when there is no lock file.
-pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
+pub fn lock(fact: &Result<Option<Locked>, HostError>, no_sign: Option<&NoSign>) -> Outcome {
+    match (of_lock(fact), no_sign) {
+        // The lock itself is in order (ARCHITECTURE section 7.2).
+        (Outcome::Ok(state), Some(NoSign { path, what })) => warn(
+            format!(
+                "{state}; {path:?} is {what}, so a command that waits for the lock cannot say so, and drains can go before it"
+            ),
+            format!("move {path:?} to another place; a command that waits makes the file again"),
+        ),
+        (outcome, _) => outcome,
+    }
+}
+
+fn of_lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
     match fact {
         Err(
             error @ HostError::Io {
@@ -251,7 +286,7 @@ pub fn lock(fact: &Result<Option<Locked>, HostError>) -> Outcome {
         Ok(Some(Locked::Held)) => ok("free"),
         Ok(Some(Locked::Busy)) => ok("held right now by another gitregister"),
         Ok(Some(Locked::Unsupported)) => warn(
-            "this filesystem has no locks; two commands at once are safe but do some work twice",
+            "this filesystem has no locks. Run commands one at a time",
             "keep the repository on a local disk",
         ),
     }
@@ -299,12 +334,14 @@ pub fn leftovers(
         Leftover::PackedRefsLock,
         Leftover::GcPid,
         Leftover::GcLock,
+        Leftover::ConfigLock,
     ]);
     let crash_reports = of(&[Leftover::CrashReport]);
     let files = of(&[
         Leftover::UnfinishedPack,
         Leftover::PackWithoutIndex,
         Leftover::UnfinishedObject,
+        Leftover::EmptyObject,
         Leftover::Keep,
     ]);
     let signatures = of(&[Leftover::Signature]);
@@ -315,21 +352,33 @@ pub fn leftovers(
             if is_whole { ", which do no harm" } else { "" }
         ),
     };
+    let fetch = match left.fetch_notes() {
+        0 => String::new(),
+        1 => ". 1 .keep file mentions fetch-pack".to_string(),
+        count => format!(". {count} .keep files mention fetch-pack"),
+    };
     if refs + locks + crash_reports + files + signatures + damaged.len() == 0 {
-        return ok(format!("none{strange}"));
+        return ok(format!("none{strange}{fetch}"));
     }
     let mut named = named(left, layout);
     named.push_str(&no_objects(damaged, layout));
     let found = format!(
         "from an interrupted write, or from one that is running: {refs} temporary refs, {locks} locks, {crash_reports} crash reports, {files} unfinished files, {signatures} unfinished signatures{named}"
     );
-    if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
+    if left.of(Leftover::ConfigLock) != 0
+        || (!damaged.is_empty() && *lock == Ok(Some(Locked::Unsupported)))
+    {
+        warn(format!("{found}{strange}{fetch}"), alone)
+    } else if locks > 0 && *lock == Ok(Some(Locked::Unsupported)) {
         warn(
-            format!("{found}; without locks no write removes the locks{strange}"),
+            format!("{found}; without locks no write removes the locks{strange}{fetch}"),
             alone,
         )
     } else {
-        warn(format!("{found}{strange}"), format!("{program} repair"))
+        warn(
+            format!("{found}{strange}{fetch}"),
+            format!("{program} repair"),
+        )
     }
 }
 
@@ -404,6 +453,9 @@ fn named(left: &Leftovers, layout: &Layout) -> String {
             "; the pack {pack}{others} has no index, so nobody can read it"
         ));
     }
+    if let Some(file) = path(Leftover::ConfigLock) {
+        named.push_str(&format!("; the file {file} is of a configuration change"));
+    }
     // Git makes the one from the other.
     if let Some(file) = path(Leftover::GcLock).or_else(|| path(Leftover::GcPid)) {
         named.push_str(&format!(
@@ -426,14 +478,9 @@ fn no_objects(damaged: &[String], layout: &Layout) -> String {
     format!("; the file {first:?}{others} is damaged: Git finds no object in it")
 }
 
-/// How many loose objects Git's own `gc --auto` leaves alone, as files in one of the 256 directories: it divides its
-/// limit of 6,700 by 256 and rounds up.
-const LOOSE_IN_ONE: usize = 27;
-
-/// `in_one` is the number of loose objects in the directory `17`. A pack that is damaged, or its index, is said in the words of
-/// `repair`. Why anything else cannot be read `verify` and `repair` say.
+/// A damaged pack or its index takes precedence over what a drain would do.
 pub fn objects(
-    in_one: &Result<usize, HostError>,
+    due: &Result<bool, StoreError>,
     unread: Option<&Unread>,
     packs: &BadPacks,
     layout: &Layout,
@@ -450,27 +497,11 @@ pub fn objects(
         };
         return warn(format!("{found}{others}"), fix);
     }
-    match in_one {
+    match due {
         Err(error) => unreadable(error),
-        Ok(in_one) if *in_one <= LOOSE_IN_ONE => ok("packed well enough"),
-        Ok(in_one) => warn(
-            format!(
-                "about {} objects are not packed, which makes commands slow",
-                in_one.saturating_mul(256)
-            ),
-            format!("{program} repair"),
-        ),
+        Ok(false) => ok("packed well enough"),
+        Ok(true) => ok("due to be packed; the next capture does it"),
     }
-}
-
-/// The names of a loose object's file: the ID without its first two digits.
-pub fn is_loose_object(name: &str, format: ObjectFormat) -> bool {
-    let digits = match format {
-        ObjectFormat::Sha1 => 38,
-        ObjectFormat::Sha256 => 62,
-    };
-    let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-    name.len() == digits && name.bytes().all(is_hex)
 }
 
 /// Whether the ledger has a `format` that this version does not know.

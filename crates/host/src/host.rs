@@ -124,6 +124,11 @@ pub struct Metadata {
 /// never the register itself. When somebody has deleted that, or is deleting it, a write that fails says
 /// [`HostError::NoStore`]. The machine in memory finds no repository, so it creates every directory.
 pub trait Host {
+    /// A porcelain blame by the rules of [`Host::git`]. The text following each `summary ` may be empty.
+    fn blame(&mut self, args: &[&str]) -> Result<Output, HostError> {
+        self.git(Repo::Code, args, b"")
+    }
+
     /// Runs `git` on one of the two repositories, with the rules of ARCHITECTURE section 7.1. While this host holds the lock of
     /// the store, a command of [`crate::STORE_WRITERS`] on the store keeps that lock until it has ended, and what it prints as
     /// errors is lost, but for `index-pack` without an input. A `fetch` and a `push` of [`crate::transport`] keep the lock too.
@@ -161,12 +166,18 @@ pub trait Host {
         printed.extend_from_slice(&output.stdout);
         Ok(output.status)
     }
+    /// The entries of a HEAD reflog the drain needs, newest first. Each line gives a commit name, a space and an
+    /// action. The part after the first `: ` may be omitted. A real host discards it while reading Git's output.
+    fn reflog_actions(&mut self, head: &str, newest: usize) -> Result<Output, HostError> {
+        let count = format!("--max-count={newest}");
+        self.git(Repo::Code, &reflog_actions(head, &count), b"")
+    }
     /// Runs another program, such as `ps`.
     fn run(&mut self, program: &str, args: &[&str], stdin: &[u8]) -> Result<Output, HostError>;
-    /// Runs a program that asks a forge, for [`crate::forge::ask`]. It has the environment that this program was started
-    /// with, without what ties Git to a repository and what gitregister sets for a Git of its own. What it prints as errors is
-    /// lost. Past one of the bounds it is ended: the error is [`HostError::OutputTooLarge`], or
-    /// [`HostError::Io`] with the kind [`ErrorKind::TimedOut`].
+    /// Runs a program that asks a forge, for [`crate::forge::ask`], or one that unpacks a file, for [`crate::unpack::unpack`].
+    /// It has the environment that this program was started with, without what ties Git to a repository and what gitregister
+    /// sets for a Git of its own. What it prints as errors is lost. Past one of the bounds it is ended: the error is
+    /// [`HostError::OutputTooLarge`], or [`HostError::Io`] with the kind [`ErrorKind::TimedOut`].
     fn run_within(
         &mut self,
         program: &str,
@@ -188,6 +199,13 @@ pub trait Host {
     /// The same for a file that can be made again, so nobody waits until the content is on the disk (DECISIONS D39).
     /// After a power cut the file can be missing, empty, cut short, or have its old content.
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError>;
+    /// Creates the directory and the parents that are absent, but returns false if the final name is taken.
+    fn create_directory(&mut self, path: &str) -> Result<bool, HostError>;
+    /// Replaces the file at path from a temporary file in an existing directory. Creates the target's parents
+    /// only. A drain whose directory disappeared cannot write a state file (D85).
+    fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError>;
+    /// Removes temporary files of gitregister older than the given age from this one directory.
+    fn remove_temporaries(&mut self, directory: &str, age: u64) -> Result<u64, HostError>;
     /// Creates a file, or gives false when the name is taken. It is for a hook, which does not wait until the content is on
     /// the disk (DECISIONS D39). Other processes see a whole file or none. After a power cut it can be missing, empty or cut
     /// short.
@@ -222,6 +240,16 @@ pub trait Host {
     /// Gives a file another name in the same filesystem. It replaces a file that has that name, and creates the directory
     /// for it.
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError>;
+    /// Removes one file and says whether this caller removed it. The answer and
+    /// removal are a single operation. A host that cannot tell leaves the file.
+    fn remove_if_present(&mut self, path: &str) -> Result<bool, HostError> {
+        Err(HostError::Io {
+            operation: "remove",
+            path: path.to_string(),
+            kind: ErrorKind::Unsupported,
+            code: None,
+        })
+    }
     /// Removes a file. One that is not there counts as removed.
     fn remove_file(&mut self, path: &str) -> Result<(), HostError>;
     /// Removes a directory that is empty, but for temporary files of this program, which no listing shows and which go with it. So
@@ -343,4 +371,19 @@ fn there<T>(answer: Result<T, HostError>) -> Result<Option<T>, HostError> {
         }) => Ok(None),
         answer => answer.map(Some),
     }
+}
+
+/// The exact form guarded by `code_commands::reads_reflog`, also used by the fake host.
+pub(crate) fn reflog_actions<'a>(head: &'a str, count: &'a str) -> [&'a str; 9] {
+    [
+        "log",
+        "-g",
+        "--no-show-signature",
+        "--no-mailmap",
+        "-s",
+        "--format=%H %gs",
+        count,
+        head,
+        "--",
+    ]
 }

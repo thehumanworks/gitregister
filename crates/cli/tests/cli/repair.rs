@@ -1,5 +1,6 @@
 //! `repair`: what it puts right, what it leaves and says, and that a second one has nothing to do.
 
+mod beside;
 mod in_pack;
 mod reading;
 mod strangers;
@@ -100,11 +101,15 @@ fn everything_that_a_killed_writer_left_is_put_in_order() {
         let ran = planted.verify();
         assert_eq!(results(&ran), ["pass", "pass", "not checked", "fail"]);
         leave_everything(&planted.store);
+        // Killed between creating the importer's empty file and taking its name away.
+        let input = format!("{}/objects/tmp_obj_input.123.0", planted.store);
+        fs::write(&input, b"").unwrap();
 
         let ran = repairs(&planted.fixture, &["repair"]);
+        assert!(!fs::exists(input).unwrap());
         // Git itself takes the `gc.pid` over, which names no process.
         assert!(!fs::exists(format!("{}/gc.pid", planted.store)).unwrap());
-        let removed = "removed 1 temporary ref, 4 locks, 1 crash report, 4 unfinished files, 1 unfinished signature";
+        let removed = "removed 1 temporary ref, 4 locks, 1 crash report, 5 unfinished files, 1 unfinished signature";
         assert_eq!(says(&ran, "leftovers"), removed);
         let completed = "completed 1 capture, which had no entry in the ledger";
         assert_eq!(says(&ran, "captures"), completed);
@@ -179,6 +184,16 @@ fn a_tombstone_keeps_a_capture_from_being_completed() {
         let line = "none was half done; 1 transcript of a purged or scrubbed capture still here";
         assert_eq!(says(&ran, "captures"), line);
         assert_eq!(remains(&ran).len(), 1);
+        assert!(
+            ran.out.contains("gitregister purge <session>"),
+            "{}",
+            ran.out
+        );
+        assert!(
+            ran.out.contains("gitregister scrub <session>"),
+            "{}",
+            ran.out
+        );
         assert_eq!(ledger_paths(&planted.store), before);
         assert_eq!(planted.fixture.refs(), refs);
     }
@@ -1102,7 +1117,12 @@ fn a_damaged_single_copy_costs_no_pack() {
             let host = Counted::new(&planted.fixture, &program).host();
             let mut machine = Disturbed::on(host);
             let ran = run_on(arguments, &mut machine);
-            let done = "removed 1 damaged file; made the index of 1 pack that had none";
+            // D102: the zero-byte case goes as a leftover before Git is asked.
+            let done = if content.is_empty() {
+                "removed 1 unfinished file; made the index of 1 pack that had none"
+            } else {
+                "removed 1 damaged file; made the index of 1 pack that had none"
+            };
             assert_eq!(says(&ran, "leftovers"), done, "{}", ran.out);
             assert_eq!(says(&ran, "sessions"), "all valid", "{}", ran.out);
             assert_eq!(ran.status, 0, "{}", ran.out);
@@ -1797,7 +1817,7 @@ fn an_event_that_is_put_back_begins_at_no_tries() {
     );
 
     // A file of a newer version is not written over.
-    let newer = br#"{"decided":[],"events":{},"t":"tried","v":2}"#;
+    let newer = br#"{"decided":[],"events":{},"t":"tried","v":3}"#;
     write(&tried, newer);
     fs::rename(format!("{register}/events/{}", name(1)), &aside).unwrap();
     let ran = fixture.run(&["repair"]);
@@ -2017,8 +2037,8 @@ fn a_commit_that_waits_did_not_fail() {
     assert_eq!(fixture.links(&commit).len(), 1);
 }
 
-// REQ-INST-006, DECISIONS D41: what drains leave in `state/drains` where there are no locks goes by age, as a drain would
-// remove it, and else on the word of a person. What is left is counted, with the age of the oldest.
+// REQ-INST-006, DECISIONS D41, D85, D94: what drains leave in `state/drains` where there are no locks goes by age, as a drain would
+// remove it, and else on the word of a person. A repair beside an active drain now waits, then gives way, as for a busy lock.
 #[test]
 fn the_notes_of_drains_go_when_nothing_is_running() {
     let fixture = Fixture::with_store("sha1");
@@ -2037,19 +2057,27 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
         let mut machine = Disturbed::new(&fixture.code);
         machine.now = now * 1_000_000_000;
         machine.without_locks = true;
-        run_on(arguments, &mut machine)
+        let ran = run_on(arguments, &mut machine);
+        if ran.status == 2 && ran.err.contains("another gitregister command") {
+            assert_eq!(machine.pauses, 200);
+        }
+        ran
     };
     // An empty directory says nothing.
     fs::create_dir_all(&directory).unwrap();
     assert_eq!(run(&["repair"]).out, NOTHING);
 
     leave(&of_a_drain(300), 2);
-    let ran = run(&["repair"]);
-    assert_eq!((ran.status, says(&ran, "leftovers")), (2, "none to remove"));
-    let alone = "when no other gitregister or Git command is at work in this repository, run 'gitregister repair --nothing-running'";
-    let rest = "one that was killed keeps others from working for an hour";
-    let one = format!("1 drain that state/drains says is running, for 5 min; {rest}; {alone}");
-    assert_eq!(remains(&ran), [one]);
+    let busy = |ran: Ran| {
+        assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+        assert!(
+            ran.err.contains("another gitregister command is running")
+                && ran.err.contains("repair --nothing-running"),
+            "{}",
+            ran.err
+        );
+    };
+    busy(run(&["repair"]));
     // `status` means the same drains.
     let running = |machine: Ran| {
         let drain = machine.json().get("drain").cloned().unwrap();
@@ -2059,22 +2087,22 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
     let oldest = of_a_drain(3_540);
     leave(&oldest, 7_000);
     leave("of nobody", 0);
-    // Not a file of a drain, and not a file.
-    fs::create_dir(format!("{directory}/directory")).unwrap();
+    // A directory announces an active drain too, even with an unrecognised name.
+    let dir = format!("{directory}/directory");
+    fs::create_dir(&dir).unwrap();
+    fs::File::open(&dir)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(now - 60))
+        .unwrap();
     let before = fixture.everything();
-    let ran = run(&["repair"]);
-    let three = format!(
-        "3 drains that state/drains says are running, the oldest for 59 min; {rest}; {alone}"
-    );
-    assert_eq!((ran.status, remains(&ran)), (2, vec![&*three]));
+    busy(run(&["repair"]));
     assert!(fixture.everything() == before);
-    // These keep no drain from working any more.
+    // The old announcements were taken while repair first announced itself.
     leave(&of_a_drain(3_601), 0);
     leave("of somebody", 3_601);
-    let ran = run(&["repair"]);
-    assert_eq!(says(&ran, "leftovers"), "removed 2 notes of drains");
-    assert_eq!((ran.status, remains(&ran)), (2, vec![&*three]));
+    busy(run(&["repair"]));
     assert!(fixture.everything() == before);
+    assert!(fs::exists(&dir).unwrap());
 
     // One that cannot be removed is named, and the others go.
     let mut machine = Disturbed::new(&fixture.code);
@@ -2084,7 +2112,7 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
     drop(machine);
     assert_eq!(
         (ran.status, says(&ran, "leftovers")),
-        (2, "removed 2 notes of drains")
+        (2, "removed 3 notes of drains")
     );
     let [remains] = remains(&ran)[..] else {
         panic!("{}", ran.out)
@@ -2101,7 +2129,7 @@ fn the_notes_of_drains_go_when_nothing_is_running() {
         (ran.status, says(&ran, "leftovers")),
         (0, "removed 1 note of a drain")
     );
-    assert_eq!(fixture.names("state/drains"), ["directory"]);
+    assert!(fixture.names("state/drains").is_empty());
     assert_eq!(run(&["repair", "--nothing-running"]).out, NOTHING);
 }
 
@@ -2495,7 +2523,16 @@ fn an_empty_file_is_gone_before_repair_writes() {
                 let done = "completed 1 capture, which had no entry in the ledger";
                 assert_eq!(says(&ran, "captures"), done);
                 let removed = says(&ran, "leftovers");
-                assert_eq!(removed, "removed 1 damaged file", "{}", ran.out);
+                assert_eq!(
+                    removed,
+                    if way == Harm::Empty {
+                        "removed 1 unfinished file"
+                    } else {
+                        "removed 1 damaged file"
+                    },
+                    "{}",
+                    ran.out
+                );
                 assert!(ledger_paths(&planted.store).contains(&half.path().to_string()));
             }
         }
@@ -2521,7 +2558,16 @@ fn a_file_that_is_no_object_goes_before_the_gc() {
                 let what = format!("{way:?}, needed: {is_needed}");
                 let ran = is_whole_after_one(&planted, &program, &what);
                 let removed = says(&ran, "leftovers");
-                assert_eq!(removed, "removed 1 damaged file", "{what}: {}", ran.out);
+                assert_eq!(
+                    removed,
+                    if way == Harm::Empty {
+                        "removed 1 unfinished file"
+                    } else {
+                        "removed 1 damaged file"
+                    },
+                    "{what}: {}",
+                    ran.out
+                );
                 assert!(!fs::exists(&path).unwrap(), "{what}");
             }
         }
@@ -2630,6 +2676,7 @@ fn a_damaged_pack_beside_whole_copies_loses_nothing() {
 // model: Store.RefsNameWhatIsThere, Store.WhatIsNeededIsNeverDeleted
 #[test]
 fn a_kept_pack_costs_no_whole_copy() {
+    whole_after_a_drain(true);
     for program in gits() {
         let twice = Twice::new(Planted::new("sha1"), Second::Kept);
         for object in 0..twice.objects.len() {
@@ -2648,6 +2695,7 @@ fn the_gc_of_a_drain_reads_what_a_kept_pack_has_too() {
     let transcript = fixture.place("p/s.jsonl", CLAUDE);
     fixture.stop(1, &claude(CLAUDE_ID), &transcript);
     let mut machine = Disturbed::new(&fixture.code);
+    crate::drain::due::due(&mut machine);
     fixture.drain_with(&mut machine);
     let packs = machine
         .git
@@ -2960,4 +3008,137 @@ fn a_file_that_cannot_be_opened_stays_and_is_named() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     planted.fixture.wait_for_lock();
     repairs(&planted.fixture, &["repair"]);
+}
+
+/// The same failure as in a_kept_pack_costs_no_whole_copy for the
+/// detached drain. In the original --auto form, even a plain pack cost
+/// the last copy. The damaged object is needed, and only whole loose.
+pub(crate) fn whole_after_a_drain(kept: bool) {
+    for program in gits() {
+        let second = if kept { Second::Kept } else { Second::Pack };
+        let twice = Twice::new(Planted::new("sha1"), second);
+        let object = twice
+            .objects
+            .iter()
+            .position(|(id, _)| id == twice.planted.head.as_str())
+            .unwrap();
+        twice.harm_in_pack(object);
+        let fixture = &twice.planted.fixture;
+        let transcript = fixture.place("p/s.jsonl", CLAUDE);
+        fixture.stop(1, &claude(CLAUDE_ID), &transcript);
+        let mut machine = Disturbed::on(Counted::new(fixture, &program).host());
+        crate::drain::due::due(&mut machine);
+        fixture.drain_with(&mut machine);
+        assert!(
+            machine
+                .git
+                .iter()
+                .any(|cmd| cmd.contains(" gc ") && !cmd.contains("--auto")),
+            "{:?}",
+            machine.git
+        );
+        assert!(twice.has_whole(object), "{program:?}, kept {kept}");
+        assert_eq!(fixture.stored(&claude(CLAUDE_ID)), [CLAUDE]);
+        assert_eq!(twice.planted.verify().status, 0);
+    }
+}
+
+// REQ-STORE-007. D90, D94. A failed index-pack is not proof of damage.
+// model: Store.WhatIsNeededIsNeverDeleted
+#[test]
+fn a_pack_that_a_ref_needs_stays() {
+    let planted = Planted::new("sha1");
+    let pack = lose_index(&planted);
+    let old = fs::read(&pack).unwrap();
+    let command = ["repair", "--nothing-running"];
+    let mut machine = Disturbed::new(&planted.fixture.code);
+    machine.without_locks = true;
+    machine.answers = Some((
+        "index-pack",
+        register_host::Output {
+            status: 128,
+            stdout: vec![],
+            stderr: b"fatal: File too large\n".to_vec(),
+        },
+    ));
+    let ran = run_on(&command, &mut machine);
+    assert_eq!(ran.status, 2, "{ran:?}");
+    assert!(
+        ran.out.contains(pack.rsplit_once('/').unwrap().1),
+        "{ran:?}"
+    );
+    assert_eq!(fs::read(&pack).unwrap(), old);
+    assert!(!machine.git.iter().any(|line| line.contains(" gc ")));
+    machine.answers = None;
+    let again = run_on(&command, &mut machine);
+    assert_eq!(again.status, 0, "{again:?}");
+    assert_eq!(planted.verify().status, 0);
+}
+
+// REQ-STORE-007, D96. A damaged loose file has a fixed name that a writer could reuse.
+// model: Store.OnlyLeftoversAreRemoved
+// model: Store.NoLeftoverStays
+#[test]
+fn a_file_that_is_no_object_waits_for_the_word() {
+    for needed in [true, false] {
+        let planted = Planted::new("sha1");
+        let copy = single_transcript(&planted);
+        git(&planted.store, &["repack", "-a", "-d", "-q"]);
+        let path = if needed {
+            copy
+        } else {
+            file_of(&planted.store, &"12".repeat(20))
+        };
+        put(&path, b"no object at all");
+        let mut machine = Disturbed::new(&planted.fixture.code);
+        machine.without_locks = true;
+        // Stop Git before it can take away a duplicate. This isolates what repair itself removes.
+        machine.refuses = Some(" gc ");
+        machine.before_git = Some(Box::new(|args| assert!(!args.contains(&"--prune=now"))));
+        let plain = run_on(&["repair"], &mut machine);
+        assert_eq!(plain.status, 2, "{plain:?}");
+        assert!(machine.git.iter().any(|cmd| cmd.contains(" gc ")));
+        assert_eq!(fs::read(&path).unwrap(), b"no object at all");
+        machine.before_git = None;
+        machine.refuses = None;
+        let ran = run_on(&["repair", "--nothing-running"], &mut machine);
+        assert_eq!(ran.status, 0, "{ran:?}");
+        assert!(ran.out.contains("removed 1 damaged file"), "{ran:?}");
+        assert!(!fs::exists(path).unwrap());
+        assert_eq!(planted.verify().status, 0);
+    }
+}
+
+// REQ-STORE-007, D96 point 7. Even with --prune=never, Git itself removes a loose copy
+// when the object is in a pack (Store.GcDropsIndexes). It must keep the whole transcript.
+// model: Store.WhatIsNeededIsNeverDeleted
+#[test]
+fn a_lockless_gc_takes_only_the_duplicate() {
+    for program in gits() {
+        let planted = Planted::new("sha1");
+        let copy = single_transcript(&planted);
+        let other = file_of(&planted.store, &"12".repeat(20));
+        git(&planted.store, &["repack", "-a", "-d", "-q"]);
+        put(&copy, b"no object at all");
+        put(&other, b"unrelated");
+        let mut machine = Disturbed::on(Counted::new(&planted.fixture, &program).host());
+        machine.without_locks = true;
+        let before = copy.clone();
+        machine.before_git = Some(Box::new(move |args| {
+            if args.contains(&"gc") {
+                assert!(args.contains(&"--prune=never"));
+                assert_eq!(fs::read(&before).unwrap(), b"no object at all");
+            }
+        }));
+        let ran = run_on(&["repair"], &mut machine);
+        assert_eq!(ran.status, 0, "{program:?}: {ran:?}");
+        assert!(machine.git.iter().any(|cmd| cmd.contains(" gc ")));
+        assert_eq!(says(&ran, "leftovers"), "none to remove");
+        assert!(!fs::exists(copy).unwrap());
+        assert_eq!(fs::read(other).unwrap(), b"unrelated");
+        let stored = planted.fixture.stored(&session(1));
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].as_bytes(), TRANSCRIPT);
+        assert_eq!(planted.verify().status, 0);
+    }
 }

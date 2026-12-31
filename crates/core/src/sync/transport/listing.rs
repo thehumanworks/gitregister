@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use register_kernel::{hex, names, sha256::Sha256};
+
 use super::{RemoteRef, at_tab, whole_lines};
+use crate::event::{RemoteName, Updates};
 use crate::ids::CommitId;
 
 const SESSIONS: &str = "refs/register/sessions/*";
@@ -149,4 +152,111 @@ fn is_head(name: &[u8]) -> bool {
             .is_some_and(|rest| !rest.is_empty())
     };
     is_below(BRANCHES) || is_below(TAGS)
+}
+
+/// Maximum input accepted as evidence for one pre-push call (ARCHITECTURE 5.5).
+pub const MAX_PUSH_BYTES: usize = 65_536;
+
+/// Only the destination of a proposal is a full ref name. The source can be a revision expression.
+fn destination(name: &[u8]) -> bool {
+    name.starts_with(b"refs/")
+        && !name.ends_with(b".")
+        && !name.windows(2).any(|part| matches!(part, b".." | b"@{"))
+        && !name
+            .iter()
+            .any(|byte| byte.is_ascii_control() || b" ~^:?*[\\".contains(byte))
+        && name
+            .split(|b| *b == b'/')
+            .all(|part| !part.is_empty() && !part.starts_with(b".") && !part.ends_with(b".lock"))
+}
+
+/// A common prefix for the exact destination and object pairs. No credential travels with a
+/// reminder or appears in the detached command (FORMATS 6).
+fn prefix(remote: &RemoteName, endpoint: &[u8]) -> Sha256 {
+    let mut hash = Sha256::new();
+    hash.update(b"gitregister push\0");
+    hash.update(remote.as_str().as_bytes());
+    hash.update(b"\0");
+    hash.update(endpoint);
+    hash.update(b"\0");
+    hash
+}
+
+fn update(mut hash: Sha256, name: &[u8], oid: &[u8]) -> String {
+    hash.update(name);
+    hash.update(b"\0");
+    hash.update(oid);
+    hex::encode(&hash.finish())
+}
+
+/// Reads pre-push input as one bounded set. A partial set or a deletion grants no permission.
+pub fn proposed_updates(remote: &RemoteName, endpoint: &[u8], bytes: &[u8]) -> Option<Updates> {
+    if bytes.len() > MAX_PUSH_BYTES || endpoint.is_empty() || endpoint.contains(&0) {
+        return None;
+    }
+    let prefix = prefix(remote, endpoint);
+    let mut destinations = BTreeSet::new();
+    let mut ids = Vec::new();
+    let mut width = None;
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        let mut fields = line.strip_suffix(b"\n")?.split(|b| *b == b' ');
+        let (local, new, name, old) = (
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+        );
+        let delete = new.iter().all(|b| *b == b'0');
+        if fields.next().is_some()
+            || local.is_empty()
+            || local.iter().any(u8::is_ascii_control)
+            || delete != (local == b"(delete)")
+            || !destination(name)
+            || !destinations.insert(name)
+            || !names::is_commit_id(str::from_utf8(old).ok()?)
+            || !names::is_commit_id(str::from_utf8(new).ok()?)
+            || new.len() != old.len()
+            || *width.get_or_insert(new.len()) != new.len()
+        {
+            return None;
+        }
+        if !delete && new != old && is_head(name) {
+            if ids.len() == Updates::MAX {
+                return None;
+            }
+            ids.push(update(prefix.clone(), name, new));
+        }
+    }
+    ids.sort_unstable();
+    Updates::new(ids)
+}
+
+/// Whether a complete advertisement confirms a proposed update. A peeled tag describes what
+/// the tag reaches, never the object that the push actually proposed.
+pub fn advertises_update(
+    remote: &RemoteName,
+    endpoint: &str,
+    output: &[u8],
+    updates: &BTreeSet<String>,
+) -> bool {
+    let prefix = prefix(remote, endpoint.as_bytes());
+    let mut seen = BTreeSet::new();
+    let mut matches = false;
+    let mut width = None;
+    for line in output.split_inclusive(|b| *b == b'\n') {
+        let Some((id, name)) = line.strip_suffix(b"\n").and_then(at_tab) else {
+            return false;
+        };
+        if !str::from_utf8(id).is_ok_and(names::is_commit_id)
+            || *width.get_or_insert(id.len()) != id.len()
+            || !destination(name.strip_suffix(PEELED).unwrap_or(name))
+            || !seen.insert(name)
+        {
+            return false;
+        }
+        if !matches && is_head(name) && !name.ends_with(PEELED) {
+            matches = updates.contains(&update(prefix.clone(), name, id));
+        }
+    }
+    matches
 }

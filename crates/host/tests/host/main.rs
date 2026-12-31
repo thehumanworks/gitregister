@@ -20,6 +20,7 @@ mod running;
 mod store;
 #[path = "../support/mod.rs"]
 mod support;
+mod unpack;
 
 use std::path::Path;
 use std::time::{Duration, Instant};

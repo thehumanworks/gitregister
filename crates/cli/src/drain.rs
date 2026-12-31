@@ -5,30 +5,36 @@
 //! sessions said, `tried`, what is known of the transcripts, and only then the events. The hooks start it as a command of its own, and a command that is about to read the
 //! store calls [`before_reading`].
 
-mod announce;
+mod above;
+pub(crate) mod announce;
 mod arena;
 mod family;
 mod files;
-mod folders;
+pub(crate) mod folders;
 mod history;
 mod look;
 mod news;
-mod places;
+mod pieces;
+pub(crate) mod places;
 mod queue;
-mod reflog;
+pub(crate) mod reflog;
 mod round;
+mod scan_asked;
+pub(crate) mod scan_captures;
+pub(crate) mod scan_commits;
 mod search;
 mod standing;
 mod stated;
 mod view;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use register_core::drain::{Carried, Fault, Parsed, StateError, Tried};
+use register_core::drain::{Carried, Fault, Packed, Parsed, StateError, Tried};
 use register_core::ids::{CommitId, Time};
 use register_host::log::{self, Entry, Kind};
-use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, Repo};
+use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, StoreError};
+use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use crate::config::{self, ConfigError};
 use crate::machine::Machine;
@@ -36,11 +42,14 @@ use crate::place::{
     StoreState, is_waited_for, open, store_state, there, wait_for_lock_of_store, wait_for_turn,
 };
 use crate::real_paths::RealPaths;
-use crate::worktrees;
+use crate::{advice, worktrees};
 pub use announce::{announced, directory as announcements, running};
+pub(crate) use look::is_only_begun;
 use news::news;
 use queue::{Found, Queue};
-use round::{Around, Given};
+pub(crate) use round::Around;
+use round::Given;
+pub use round::MAX_SESSION_STATE;
 pub(crate) use standing::git_directory;
 use standing::{is_busy, wait_for_ends};
 
@@ -52,6 +61,7 @@ const PACK: &str = "drain-pack";
 /// The same for a failure before the first round.
 const QUEUE: &str = "drain-queue";
 const CAPTURE: &str = "drain-capture";
+const LINK: &str = "drain-link";
 const WRITE: &str = "drain-write";
 /// The same for a mistake in this program.
 const DRAIN: &str = "drain";
@@ -118,6 +128,30 @@ impl Stopped {
             Stopped::Newer => Some(Entry::new(QUEUE, Kind::Newer)),
             Stopped::Format => Some(Entry::new(QUEUE, Kind::Format)),
             Stopped::Host(operation, error) => Some(Entry::of(operation, error)),
+        }
+    }
+}
+
+impl Stopped {
+    /// The words for a person whose command needs what a drain needs.
+    pub(crate) fn words(&self, layout: &Layout, program: &str) -> String {
+        match self {
+            Stopped::Busy => "another gitregister command is running; try again.".to_string(),
+            Stopped::Link(link) => advice::of_link(link),
+            Stopped::Broken => advice::of_broken_store(layout, program),
+            Stopped::Config => {
+                "a setting of gitregister cannot be used. Run 'git config --show-origin --get-regexp ^register' to see where it is set.".to_string()
+            }
+            Stopped::Clock => {
+                "the clock of this machine is wrong, and a record needs the time. Set it right.".to_string()
+            }
+            Stopped::Newer => {
+                "a newer gitregister wrote the register, and this one cannot add to it. Update gitregister, then run the command again.".to_string()
+            }
+            Stopped::Format => {
+                format!("which version wrote the register cannot be told. Run '{program} doctor' to check the register.")
+            }
+            Stopped::Host(_, error) => advice::of_host(error, program),
         }
     }
 }
@@ -237,13 +271,29 @@ fn turn<'l>(
         // Nobody else can be kept away, so a drain that seems to run already is left alone.
         let announced = announce::announce(machine, layout).map_err(of_lock)?;
         let announced = announced.ok_or(Stopped::Busy)?;
-        let done = rounds(machine, &mut around, &mut queue, lock, purpose, before);
+        let done = rounds(
+            machine,
+            &mut around,
+            &mut queue,
+            lock,
+            purpose,
+            before,
+            Some(&announced),
+        );
         before.around = Some(around);
         // After an hour it counts for nothing, if this fails.
-        let _ = machine.remove_file(&announced);
+        announce::end(machine, &announced).map_err(of_lock)?;
         return done;
     }
-    let done = rounds(machine, &mut around, &mut queue, lock, purpose, before);
+    let done = rounds(
+        machine,
+        &mut around,
+        &mut queue,
+        lock,
+        purpose,
+        before,
+        None,
+    );
     before.around = Some(around);
     // The system releases it when this program ends, if this fails.
     let _ = machine.unlock(&path);
@@ -262,7 +312,9 @@ fn known(tried: Result<Parsed<Tried>, StateError>) -> Tried {
 fn has_work(machine: &mut impl Machine, layout: &Layout, queue: &Queue) -> Result<bool, HostError> {
     let tried = known(tried(machine, layout));
     let is_paused = is_paused(machine, layout)?;
-    let news = news(machine, layout, queue)?;
+    // We don't know if this filesystem has locks until we try. This check can only cause a round,
+    // which checks for itself before taking the decision.
+    let news = news(machine, layout, queue, Some(&tried), is_paused)?;
     let now = Time::new(machine.now() / 1_000_000_000);
     // Of a worktree that cannot be looked at, a round says so.
     let is_busy = |worktree: &str| is_busy(machine, layout, worktree).unwrap_or(false);
@@ -270,7 +322,7 @@ fn has_work(machine: &mut impl Machine, layout: &Layout, queue: &Queue) -> Resul
 }
 
 /// Whether capture is paused now.
-fn is_paused(machine: &mut impl Machine, layout: &Layout) -> Result<bool, HostError> {
+pub(crate) fn is_paused(machine: &mut impl Machine, layout: &Layout) -> Result<bool, HostError> {
     let paused = machine.metadata(&format!("{}/state/paused", layout.register()));
     Ok(there(paused)?.is_some())
 }
@@ -295,7 +347,10 @@ fn ledger_head(
 }
 
 /// What all rounds need to know of the repository.
-fn around<'l>(machine: &mut impl Machine, layout: &'l Layout) -> Result<Around<'l>, Stopped> {
+pub(crate) fn around<'l>(
+    machine: &mut impl Machine,
+    layout: &'l Layout,
+) -> Result<Around<'l>, Stopped> {
     let of_capture = |error| Stopped::Host(CAPTURE, error);
     let config = config::read(machine).map_err(|error| match error {
         ConfigError::Host(error) => of_capture(error),
@@ -309,6 +364,7 @@ fn around<'l>(machine: &mut impl Machine, layout: &'l Layout) -> Result<Around<'
         worktrees,
         paths,
         known: BTreeMap::new(),
+        damaged: BTreeSet::new(),
         made: None,
     })
 }
@@ -328,6 +384,7 @@ fn rounds(
     lock: Locked,
     purpose: Purpose,
     before: &mut Before<'_>,
+    announced: Option<&str>,
 ) -> Result<Done, Stopped> {
     let of_queue = |error| Stopped::Host(QUEUE, error);
     let layout = around.layout;
@@ -347,20 +404,26 @@ fn rounds(
     let carried = &before.carried;
     let mut carried = carried.for_next_turn(|event| queue.has(event));
     loop {
-        let news = news(machine, layout, queue).map_err(of_queue)?;
+        let is_paused = is_paused(machine, layout).map_err(of_queue)?;
+        let watches = match (lock, &tried) {
+            (Locked::Held, Ok(Parsed::Known(tried))) => Some(tried),
+            _ => None,
+        };
+        let news = news(machine, layout, queue, watches, is_paused).map_err(of_queue)?;
         let (files, others, replaced) = queue.give();
         let given = Given {
             files,
             others,
             replaced,
-            news,
+            news: news.sessions,
+            changed_files: news.changed,
             carried,
             tried: tried.clone(),
-            is_paused: is_paused(machine, layout).map_err(of_queue)?,
+            is_paused,
             head: ledger_head(machine, layout)?,
             lock,
         };
-        let (ended, did) = round::run(machine, around, given)?;
+        let (ended, did) = round::run(machine, around, given, queue, announced)?;
         done.rounds += 1;
         done.most_held = done.most_held.max(did.held);
         done.has_written |= did.has_written;
@@ -371,16 +434,26 @@ fn rounds(
         if let Some(new) = &ended.tried {
             if let Some(bytes) = new.encode() {
                 let path = format!("{}/state/tried", layout.register());
-                let written = machine.write_unsynced(&path, &bytes);
+                let written = replace(machine, announced, &path, &bytes);
                 written.map_err(|error| Stopped::Host(WRITE, error))?;
             }
             tried = Ok(Parsed::Known(new.clone()));
         }
         for (path, bytes) in &did.cache {
             // Without one of them the transcript is read once more.
-            let _ = machine.write_unsynced(path, bytes);
+            if let Err(error) = replace(machine, announced, path, bytes)
+                && announced.is_some()
+                && error.is_not_found()
+            {
+                return Err(Stopped::Host(WRITE, error));
+            }
         }
         queue.finish(machine, &ended);
+        if did.damaged > 0 {
+            let damaged = did.damaged as u64;
+            let entry = Entry::new(LINK, Kind::Damaged).with_number("sessions", damaged);
+            note(machine, layout, &entry);
+        }
         for line in &ended.log {
             note(machine, layout, &Entry::of_drain(line));
         }
@@ -412,12 +485,26 @@ fn rounds(
         }
         if !is_packed && done.has_written {
             is_packed = true;
-            pack(machine, layout);
+            pack(machine, layout, lock, announced)?;
             if look(machine, layout, queue, &tried, &carried)?.is_new {
                 continue;
             }
         }
         return Ok(done);
+    }
+}
+
+/// D85. With no lock, only a rename from the announcement can replace state. After a takeover
+/// that rename must fail, including when a new drain has already left again.
+fn replace(
+    host: &mut impl Host,
+    announced: Option<&str>,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), HostError> {
+    match announced {
+        Some(directory) => host.write_from(directory, path, bytes),
+        None => host.write_unsynced(path, bytes),
     }
 }
 
@@ -452,37 +539,115 @@ pub fn tried(machine: &mut impl Machine, layout: &Layout) -> Result<Parsed<Tried
     }
 }
 
-/// Lets Git pack the store when there is enough to pack, with its own thresholds, and in the foreground, because the lock
-/// is only held until this program ends.
-fn pack(machine: &mut impl Machine, layout: &Layout) {
-    let args = [
-        "-c",
-        "gc.auto=6700",
-        "-c",
-        "gc.autoPackLimit=50",
-        "-c",
-        "gc.autoDetach=false",
-        "-c",
-        "gc.pruneExpire=2.weeks.ago",
-        // As for every `git gc` of this program (DECISIONS D96, point 9).
-        "-c",
-        "repack.packKeptObjects=true",
-        "gc",
-        "--auto",
-        "--quiet",
-    ];
-    let failure = match machine.git(Repo::Store, &args, b"") {
-        Ok(output) if output.status == 0 => return,
-        Ok(output) => {
-            let entry = Entry::new(PACK, Kind::ProgramFailed);
-            match u64::try_from(output.status) {
-                Ok(status) => entry.with_number("status", status),
-                Err(_) => entry,
-            }
-        }
-        Err(error) => Entry::of(PACK, &error),
+/// Tells the commits that wait that something was captured which is news for them (ARCHITECTURE section 5.1). Whoever stores a
+/// snapshot that `state/captured/` does not name calls this first, with the lock held: `captured/` says afterwards that the
+/// session is known, and then no drain finds news any more. A file that cannot be read or is of a newer version stays as it is.
+/// `write` is how the command writes its state files.
+pub fn tell_commits<M: Machine>(
+    machine: &mut M,
+    layout: &Layout,
+    write: impl FnOnce(&mut M, &str, &[u8]) -> Result<(), HostError>,
+) -> Result<(), HostError> {
+    let Ok(Parsed::Known(tried)) = tried(machine, layout) else {
+        return Ok(());
     };
-    note(machine, layout, &failure);
+    match tried.with_news().and_then(|told| told.encode()) {
+        Some(bytes) => {
+            let path = format!("{}/state/tried", layout.register());
+            write(machine, &path, &bytes)
+        }
+        None => Ok(()),
+    }
+}
+
+/// The one state file that a newer version does not keep us from replacing (D102).
+pub(crate) fn packed(host: &mut impl Host, layout: &Layout) -> Packed {
+    let path = format!("{}/state/packed", layout.register());
+    let read = host.read_file(&path, MAX_CANONICAL_BYTES as u64);
+    match read.ok().and_then(|bytes| Packed::parse(&bytes).ok()) {
+        Some(Parsed::Known(last)) => last,
+        Some(Parsed::Newer) | None => Packed::default(),
+    }
+}
+
+/// A failed packing costs one line in the log, and no event has to be tried again.
+fn pack(
+    machine: &mut impl Host,
+    layout: &Layout,
+    lock: Locked,
+    announced: Option<&str>,
+) -> Result<(), Stopped> {
+    let Some(now) = weigh(machine, layout) else {
+        return Ok(());
+    };
+    let last = packed(machine, layout);
+    let due = now.is_due(last);
+    if !due && !now.is_lighter_than(last) {
+        return Ok(());
+    }
+    // If the packing is killed, the next drain need not do it all again.
+    if !record(machine, layout, announced, now)? || !due {
+        return Ok(());
+    }
+    if let Err(error) = pack_store(machine, layout, lock) {
+        failed_to_pack(machine, layout, &error);
+    }
+    // Even a packing that failed can have made the store heavier or lighter.
+    if let Some(after) = weigh(machine, layout) {
+        record(machine, layout, announced, after)?;
+    }
+    Ok(())
+}
+
+fn pack_store(machine: &mut impl Host, layout: &Layout, lock: Locked) -> Result<(), StoreError> {
+    let mut store = open(machine, layout);
+    store.prepare_to_pack(lock)?;
+    if lock == Locked::Held {
+        store.remove_no_objects()?;
+    }
+    store.pack(lock)?;
+    Ok(())
+}
+
+fn weigh(machine: &mut impl Host, layout: &Layout) -> Option<Packed> {
+    match open(machine, layout).weight() {
+        Ok(now) => Some(now),
+        Err(error) => {
+            failed_to_pack(machine, layout, &error);
+            None
+        }
+    }
+}
+
+fn failed_to_pack(machine: &mut impl Host, layout: &Layout, error: &StoreError) {
+    let entry = match error {
+        StoreError::Host(error) => Entry::of(PACK, error),
+        _ => Entry::new(PACK, Kind::Damaged),
+    };
+    note(machine, layout, &entry);
+}
+
+/// Whether the note was written. As for `tried`, a drain whose announcement is
+/// no longer there must give way at once (D85).
+fn record(
+    machine: &mut impl Host,
+    layout: &Layout,
+    announced: Option<&str>,
+    weight: Packed,
+) -> Result<bool, Stopped> {
+    let path = format!("{}/state/packed", layout.register());
+    let entry = match weight.encode() {
+        Some(bytes) => match replace(machine, announced, &path, &bytes) {
+            Ok(()) => return Ok(true),
+            Err(error) if announced.is_some() && error.is_not_found() => {
+                return Err(Stopped::Host(PACK, error));
+            }
+            Err(error) => Entry::of(PACK, &error),
+        },
+        None => Entry::new(PACK, Kind::Limit),
+    };
+    note(machine, layout, &entry);
+    Ok(false)
 }
 
 /// Writes a line in the log about a panic, when this process was at work on a queue. It says nothing of the panic, whose

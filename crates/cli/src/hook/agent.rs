@@ -6,8 +6,8 @@ use std::io::{self, Read, sink};
 use register_core::event::{self, AbsolutePath, Body, Event, Phase};
 use register_core::ids::SessionKey;
 use register_core::json::{Json, Limits, parse};
-use register_host::HookPlace;
 use register_host::log::Kind;
+use register_host::{EntryKind, HookPlace};
 
 use super::{Problem, event_of, within, work_at_time, wrong_call};
 use crate::antigravity;
@@ -27,7 +27,7 @@ struct Provider {
 /// Every one, with what is known of others that run its hooks (`docs/research/more-agents.md`). Grok Build, once Cursor, is
 /// two programs, and the settings of Claude Code are read by both. What the one in the terminal gives a hook has keys that
 /// Claude Code does not have, and none of those that it has.
-const PROVIDERS: [Provider; 3] = [
+const PROVIDERS: [Provider; 4] = [
     Provider {
         name: "claude-code",
         foreign_keys: &["cursor_version"],
@@ -35,6 +35,11 @@ const PROVIDERS: [Provider; 3] = [
     },
     Provider {
         name: "codex",
+        foreign_keys: &[],
+        foreign_variables: &[],
+    },
+    Provider {
+        name: "pi",
         foreign_keys: &[],
         foreign_variables: &[],
     },
@@ -48,13 +53,23 @@ const PROVIDERS: [Provider; 3] = [
 const ANTIGRAVITY: &str = "antigravity";
 
 /// How many of the paths are looked at that Antigravity gives. Each costs a run of Git, for which the agent waits.
-const MAX_PATHS: usize = 8;
+const MAX_PATHS: usize = event::MAX_WORKSPACES;
 
 /// The most that is read of standard input. It can hold the last message of the model.
 const LIMITS: Limits = Limits {
     max_bytes: 1024 * 1024,
     max_depth: Limits::TRANSCRIPT_LINE.max_depth,
 };
+
+/// What else the input says beside the absolute paths looked at.
+#[derive(Clone, Copy)]
+enum Remainder {
+    None,
+    /// A value that was no absolute path. The conversation is mixed.
+    Outside,
+    /// A further absolute path. The set of directories of any repository may be incomplete.
+    Overflow,
+}
 
 /// What the input says.
 enum Told {
@@ -64,7 +79,7 @@ enum Told {
     Session {
         each: Vec<Session>,
         /// Whether the agent named a place that is none of these.
-        has_others: bool,
+        remainder: Remainder,
     },
     /// Something else than an agent says, with the directory that it names all the same, if it does.
     Damaged(Option<AbsolutePath>),
@@ -76,6 +91,7 @@ struct Session {
     session: SessionKey,
     transcript: AbsolutePath,
     cwd: AbsolutePath,
+    child: Option<(SessionKey, AbsolutePath)>,
 }
 
 impl Provider {
@@ -111,7 +127,7 @@ pub fn report(machine: &mut impl Machine, arguments: &[OsString]) {
     };
     match told {
         Told::Nothing => {}
-        Told::Session { each, has_others } => record(machine, each, has_others),
+        Told::Session { each, remainder } => record(machine, each, remainder),
         Told::Damaged(cwd) => {
             let directory = cwd.as_ref().map(AbsolutePath::as_str);
             within(machine, OPERATION, directory, false, |_| {
@@ -121,84 +137,104 @@ pub fn report(machine: &mut impl Machine, arguments: &[OsString]) {
     }
 }
 
-/// Writes the event of each session in the repository of its directory. Each says whether the conversation was outside of that
-/// repository, so all are looked for before the first is written. One that Git did not find in time is outside, like one that
-/// is no repository.
-fn record(machine: &mut impl Machine, each: Vec<Session>, has_others: bool) {
+/// Group by the common Git directory before looking for a place to write. Each repository sees exactly one
+/// file for the conversation, even if a drain is already running while the hook writes (D107).
+fn record(machine: &mut impl Machine, each: Vec<Session>, remainder: Remainder) {
     let directories: Vec<&str> = each.iter().map(|told| told.cwd.as_str()).collect();
     let places = machine.discover_each_for_hook(&directories);
-    let places = places.into_iter().map(Result::ok);
-    let each: Vec<(Session, Option<HookPlace>)> = each.into_iter().zip(places).collect();
-    let common_dirs = each.iter().map(|(_, place)| {
-        let place = place.as_ref();
-        place.map(|place| place.layout.common_dir.clone())
-    });
-    let common_dirs: Vec<Option<String>> = common_dirs.collect();
     let mut repositories: Vec<Repository> = Vec::new();
-    let mut is_work = false;
-    let now = machine.now();
-    for (told, place) in each {
-        // Without a repository nothing is written. The machine is where it looked last.
-        let Some(place) = place.filter(|_| machine.return_to(told.cwd.as_str())) else {
+    let mut outside = !matches!(remainder, Remainder::None) || places.len() != each.len();
+    for (told, place) in each.into_iter().zip(places) {
+        let Ok(place) = place else {
+            outside = true;
             continue;
         };
         let own = &place.layout.common_dir;
-        let is_elsewhere = |other: &Option<String>| other.as_ref() != Some(own);
-        let is_outside = has_others || common_dirs.iter().any(is_elsewhere);
-        is_work |= told.phase != Phase::Start;
-        let (directory, here) = (told.cwd.clone(), place.clone());
-        let mut made = None;
-        work_at_time(machine, OPERATION, now, place, |hook| {
-            made = Some(event_of(Body::Session(event::Session {
-                at: hook.at()?,
-                session: told.session,
-                phase: told.phase,
-                transcript: told.transcript,
-                cwd: told.cwd,
-                is_outside,
-            }))?);
-            Ok(())
-        });
-        let Some(made) = made else {
-            continue;
-        };
-        let is_it =
-            |known: &&mut Repository| known.place.layout.common_dir == here.layout.common_dir;
+        let is_it = |known: &&mut Repository| &known.place.layout.common_dir == own;
         match repositories.iter_mut().find(is_it) {
-            Some(known) => known.events.push(made),
+            Some(known) => {
+                known.place.has_unsupported_worktree |= place.has_unsupported_worktree;
+                known.also.push(told.cwd);
+            }
             None => repositories.push(Repository {
-                directory,
-                place: here,
-                events: vec![made],
+                told,
+                place,
+                also: Vec::new(),
             }),
         }
     }
-    // The events of a repository get their names together, and one drain is started after that: one that sees one directory of
-    // two does not know that a file in the other one is excluded.
+    let is_outside = outside || repositories.len() > 1;
+    let now = machine.now();
     for Repository {
-        directory,
+        told,
         place,
-        events,
+        mut also,
     } in repositories
     {
-        if machine.return_to(directory.as_str()) {
-            work_at_time(machine, OPERATION, now, place, |hook| {
-                hook.queue(events)?;
-                match is_work {
-                    true => hook.start_drain(),
-                    false => Ok(()),
-                }
-            });
+        if !machine.return_to(told.cwd.as_str()) {
+            continue;
         }
+        work_at_time(machine, OPERATION, now, place, |hook| {
+            // We cannot tell which repository an unexamined absolute path belongs to.
+            if matches!(remainder, Remainder::Overflow) {
+                return Err(Problem::Is(Kind::Input));
+            }
+            let at = hook.at()?;
+            let mut cwd = told.cwd;
+            for next in &mut also {
+                if *next < cwd {
+                    std::mem::swap(&mut cwd, next);
+                }
+            }
+            also.sort();
+            let event = event_of(Body::Session(event::Session {
+                at,
+                session: told.session,
+                phase: told.phase,
+                transcript: told.transcript,
+                cwd: cwd.clone(),
+                also,
+                is_outside,
+            }))?;
+            let mut made = vec![event];
+            // Always retain the parent. Only a known child can also end. The drain checks the contents,
+            // including the child's transcript and time, under the lock.
+            if let Some((session, transcript)) = told.child {
+                let register = hook.place.layout.register();
+                let path = format!("{register}/state/sessions/{}", session.id().as_str());
+                if hook
+                    .machine
+                    .metadata(&path)
+                    .is_ok_and(|file| file.kind == EntryKind::File)
+                {
+                    let end = event::Session {
+                        at,
+                        session,
+                        transcript,
+                        cwd,
+                        also: Vec::new(),
+                        phase: Phase::ChildEnd,
+                        is_outside: false,
+                    };
+                    if let Ok(event) = Event::new(Body::Session(end)) {
+                        made.push(event);
+                    }
+                }
+            }
+            hook.queue(made)?;
+            if told.phase != Phase::Start {
+                hook.start_drain()?;
+            }
+            Ok(())
+        });
     }
 }
 
-/// A repository that the agent works in, with what is written there.
+/// Session details are the same for all directories in one call.
 struct Repository {
-    /// The first of its directories that the agent named.
-    directory: AbsolutePath,
+    told: Session,
     place: HookPlace,
-    events: Vec<Event>,
+    also: Vec<AbsolutePath>,
 }
 
 /// The input, up to one byte more than is accepted. The rest is read and dropped, so that the agent can write all of it.
@@ -229,6 +265,23 @@ fn understand(provider: &str, input: &Json) -> Told {
     let path = |name| text(name).and_then(AbsolutePath::new);
     let session = text("session_id");
     let session = session.and_then(|native| SessionKey::new(&format!("{provider}:{native}")));
+    let child = || {
+        if text("hook_event_name")? != "SubagentStop" {
+            return None;
+        }
+        let parent = session.as_ref()?;
+        let id = text("agent_id")?;
+        if !register_kernel::names::is_native_id(id) {
+            return None;
+        }
+        let key = match provider {
+            "claude-code" if !id.contains('.') => format!("{}.{id}", parent.as_str()),
+            "codex" if id != parent.native() => format!("codex:{id}"),
+            _ => return None,
+        };
+        Some((SessionKey::new(&key)?, path("agent_transcript_path")?))
+    };
+    let child = child();
     match (session, path("transcript_path"), path("cwd")) {
         (Some(session), Some(transcript), Some(cwd)) => Told::Session {
             each: vec![Session {
@@ -236,8 +289,9 @@ fn understand(provider: &str, input: &Json) -> Told {
                 session,
                 transcript,
                 cwd,
+                child,
             }],
-            has_others: false,
+            remainder: Remainder::None,
         },
         (_, _, cwd) => Told::Damaged(cwd),
     }
@@ -247,13 +301,17 @@ fn understand(provider: &str, input: &Json) -> Told {
 fn of_antigravity(input: &Json) -> Told {
     let mut paths = Vec::new();
     // Of a path that is not looked at, and of what is none, nobody knows where it is.
-    let mut has_others = false;
+    let mut remainder = Remainder::None;
     let given = input.get("workspacePaths").and_then(Json::as_array);
     for (at, path) in given.unwrap_or_default().iter().enumerate() {
         match path.as_str().and_then(AbsolutePath::new) {
             Some(path) if paths.contains(&path) => {}
             Some(path) if at < MAX_PATHS => paths.push(path),
-            _ => has_others = true,
+            Some(_) => {
+                remainder = Remainder::Overflow;
+                break;
+            }
+            None => remainder = Remainder::Outside,
         }
     }
     // As for the others, and there is no place to note anything without a path.
@@ -281,9 +339,10 @@ fn of_antigravity(input: &Json) -> Told {
         session: session.clone(),
         transcript: transcript.clone(),
         cwd,
+        child: None,
     };
     Told::Session {
         each: paths.into_iter().map(of).collect(),
-        has_others,
+        remainder,
     }
 }

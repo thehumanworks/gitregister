@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::process::Command;
 
 use register_core::check::{History, Signature};
 use register_core::ids::CommitId;
@@ -9,7 +10,7 @@ use register_core::sync::sign::Key;
 use register_core::verify::NotInLedger;
 
 use crate::signing::named;
-use crate::support::git;
+use crate::support::{git, plain_env};
 use crate::{Clone, Field, each_git, script};
 
 use Signature::{Accepted, CannotVerify, LeftOut, NotAccepted, NotSigned};
@@ -176,7 +177,7 @@ fn a_program_that_does_not_run_refuses_nothing() {
     });
 }
 
-// REQ-LEDGER-003: a history of which something is out of sight is never one that was read, wherever that is hidden.
+// REQ-LEDGER-003, REQ-NFR-009: a shallow boundary or a missing parent makes a history incomplete. A graft cannot hide one.
 #[test]
 fn a_history_that_is_not_whole_is_not_read() {
     each_git(|program| {
@@ -198,18 +199,39 @@ fn a_history_that_is_not_whole_is_not_read() {
             [Some(whole.to_vec())]
         );
 
-        // Git lists what is before these as if it were all.
-        for (file, content) in [
-            ("shallow", format!("{}\n", two.as_str())),
-            ("info/grafts", format!("{}\n", two.as_str())),
-        ] {
+        // Git alone stops at either boundary, even with replacements disabled. The host ignores local grafts
+        // (ARCHITECTURE section 7.1), so it must still find and judge the unsigned parent.
+        let (head, cut) = (three.as_str(), two.as_str());
+        fs::create_dir_all(format!("{store}/info")).unwrap();
+        for (file, expected) in [("shallow", None), ("info/grafts", Some(whole.to_vec()))] {
             let file = format!("{store}/{file}");
-            fs::create_dir_all(format!("{store}/info")).unwrap();
-            fs::write(&file, content).unwrap();
-            assert_eq!(look(&mut a, &[("o", &three)], &[]).0, [None], "{file}");
+            fs::write(&file, format!("{cut}\n")).unwrap();
+            let plain = Command::new(field.real_git())
+                .current_dir(&store)
+                .env_clear()
+                .envs(plain_env(field.dir.at("home").as_ref()))
+                .env("GIT_NO_REPLACE_OBJECTS", "1")
+                .args(["rev-list", "--parents", head])
+                .output()
+                .unwrap();
+            assert!(plain.status.success(), "{file}");
+            assert_eq!(
+                plain.stdout,
+                format!("{head} {cut}\n{cut}\n").as_bytes(),
+                "{file}"
+            );
+            assert_eq!(
+                look(&mut a, &[("o", &three)], &[]).0,
+                std::slice::from_ref(&expected),
+                "{file}"
+            );
             // Another remote is judged all the same.
             let (found, _) = look(&mut a, &[("a", &one), ("o", &three)], &[]);
-            assert_eq!(found, [Some(vec![(one.clone(), NotSigned)]), None]);
+            assert_eq!(
+                found,
+                [Some(vec![(one.clone(), NotSigned)]), expected],
+                "{file}"
+            );
             fs::remove_file(&file).unwrap();
         }
 

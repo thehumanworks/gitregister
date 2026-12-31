@@ -1,0 +1,104 @@
+name: Stage GitRegister preview
+
+# Only populate an existing, empty draft. Publishing is a separate decision.
+on:
+  push:
+    branches: ['release/v*-preview.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.repository == 'thehumanworks/gitregister'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      revision: ${{ steps.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Locate the successful build for the pinned tag and commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(jq -er .version nix/binary/release.json)"
+          revision=$(jq -er .revision nix/binary/release.json)
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[1-9][0-9]*$ ]]
+          [[ $revision =~ ^[0-9a-f]{40}$ ]]
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            test "$GITHUB_REF_NAME" = "release/$tag"
+          fi
+          test "$(git rev-parse --verify "refs/tags/$tag^{commit}")" = "$revision"
+          git merge-base --is-ancestor "$revision" HEAD
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$revision&event=push&status=success" |
+            jq -er --arg tag "$tag" --arg rev "$revision" '
+              [.workflow_runs[] | select(.path == ".github/workflows/binaries.yml" and
+              .head_branch == $tag and .head_sha == $rev and .conclusion == "success")][0].id')
+          printf 'tag=%s\nrevision=%s\nrun=%s\n' "$tag" "$revision" "$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: dist
+      - name: Verify the signed archives and reproduce the Nix hashes
+        env:
+          TAG: ${{ steps.source.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(find dist -type f | wc -l)" -eq 5
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends nix-bin
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/packslip" \
+            https://github.com/jdx/packslip/releases/download/v1.13.0/packslip-v1.13.0-linux-x64
+          echo "ea326562f448e1994b4cf2a4698872ded00df2d0824d61eeaa0fcaf1a33b7e86  $RUNNER_TEMP/packslip" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/packslip"
+          PATH="$RUNNER_TEMP:$PATH" bash scripts/ci/nix-archives.sh "$TAG" dist
+          git diff --exit-code -- nix/binary/release.json
+          cd dist
+          sha256sum gitregister-*.tar.gz gitregister-*.nar.xz packslip.sigstore.json > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 10
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-preview
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  stage:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-preview
+          path: dist
+      - name: Attach files to the empty draft prerelease
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease,targetCommitish,tagName,assets |
+            jq -e --arg tag "$TAG" --arg rev "$REVISION" '
+              .isDraft and .isPrerelease and .tagName == $tag and
+              .targetCommitish == $rev and (.assets | length) == 0'
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
+            gitregister-*.tar.gz gitregister-*.nar.xz packslip.sigstore.json SHA256SUMS

@@ -11,7 +11,8 @@ use register_core::record::Rewrite as How;
 use register_host::{Host, Locked};
 use register_kernel::names::LEDGER_REF;
 
-use super::commits::{BEGIN, link, links_in};
+use super::commits::{BEGIN, link, links_in, made};
+use super::scenarios::of_codex;
 use super::{CLAUDE_ID, CODEX, CODEX_ID, absolute, claude, codex, name, spoke};
 use crate::disturbed::Disturbed;
 use crate::{Fixture, Ran, plant, real, run_on};
@@ -184,6 +185,42 @@ fn a_reader_with_nothing_to_drain_asks_git_nothing_for_it() {
     fixture.stop(4, &codex(CODEX_ID), &transcript);
     assert_eq!(DOCUMENTS.map(commands), expected);
     assert_eq!(fixture.queued(), [name(3), name(4)]);
+}
+
+// REQ-CAPTURE-009, REQ-QUERY-006 (DECISIONS D102): the state file of a session cannot be written, so the event of the session
+// stays, or the commit whose marker alone names the session. The answer has what was stored, and says that events wait, until the
+// file can be written.
+// model: Drain.AnAnswerSaysWhatItLacks (UnwrittenPaused, NamedByAnother)
+#[test]
+fn a_reader_says_when_a_state_could_not_be_written() {
+    for (document, is_named) in DOCUMENTS.iter().flat_map(|of| [(of, false), (of, true)]) {
+        let (fixture, commit, stays) = if is_named {
+            let fixture = Fixture::with_store("sha1");
+            let commit = fixture.commit(11, &["x"]);
+            let text = fixture.told(CODEX, &commit);
+            fixture.place(&of_codex(CODEX_ID), text);
+            let marker = [("codex", Some(CODEX_ID))];
+            fixture.queue(1, made(&fixture.code, 11, &commit, &marker));
+            (fixture, commit, name(1))
+        } else {
+            let (fixture, commit) = queued();
+            (fixture, commit, name(2))
+        };
+        for _ in 0..2 {
+            let mut machine = Disturbed::new(&fixture.code);
+            machine.unwritten = Some("/state/sessions/");
+            let ran = read_with(document, &mut machine);
+            assert_eq!((ran.status, ran.err.as_str()), (0, NOT_READ));
+            assert!(is_not_read(&ran));
+            assert!(ran.out.contains(CODEX_ID), "{}", ran.out);
+            assert_eq!(fixture.queued(), [stays.as_str()]);
+        }
+        let ran = fixture.run(document);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+        assert!(!is_not_read(&ran));
+        assert_eq!(fixture.queued(), [""; 0]);
+        assert_eq!(fixture.links(&commit).len(), 1);
+    }
 }
 
 // REQ-CAPTURE-009, REQ-QUERY-006: a drain that cannot come to its end. The answer is what the store has, it says so once on

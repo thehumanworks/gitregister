@@ -35,7 +35,10 @@
 
    WHAT IS LEFT OUT.
    - Other remotes. They are asked one after another, each as here.
-   - A file system without locks: nothing is fetched there (D93 point 4).
+   - Without locks, what happens inside the physical deletion belongs to Store.tla. There a repair with the
+     person's word takes the objects away under Git's lock file. Here the look for that lock file can fail
+     before a fetch (Blocked), and until that repair nothing drops an object. What the command itself
+     may have left has to be named. Every older configuration still models the same hold of the lock.
    - What can be wrong with a tree: Foreign stands for all that section 7.2 refuses. "bad" shares nothing with an honest state,
      and "child" has one as its parent, which no conforming client writes (FORMATS 4).
    - A scrub. For this command it is a purge of one snapshot: a tombstone in the ledger and another commit at the ref. That the
@@ -43,8 +46,8 @@
    - What happens inside a merge, a purge and a removal. Each is one step here, and of what a kill leaves in them only the merge
      that has moved the copy of the remote's ledger and not the ledger of this clone (cut). The other models have the rest. A
      removal that cannot take everything out is said by the command.
-   - A second `transcript --fetch` of the same session in this clone. It can have kept a newer state of the remote since the
-     look. When the older one is whole here too, it takes the ref back, and the next `--fetch` brings the newer one again.
+   - What the second reader does before keeping a state. AnotherReader publishes one checked state the remote can
+     have at this point. It can do so while we look, and without locks even during our fetch and judgement.
    - The looks that the receiving half makes by itself when another command of this clone was faster.
    - Time. The lock is held as long as a download lasts, and a command that waits for it gives up after a while.
    - A pack can have more than the commit needs (the fault "extra"). D93 point 7 accepts that, so NothingStaysWithoutARef leaves
@@ -73,6 +76,16 @@
      OnDemand.cfg        fast  all but the kill, two tries, four starts                      1,270,505    27    17s
      OnDemand.ends.cfg   fast  ItEnds, five tries, two starts                                  291,522    72    15s
      OnDemand.full.cfg   full  everything, five tries, all starts                           11,809,351    72   110s
+
+   D94 AND TWO READERS. With no locks the store's ledger can change again after the look. EndsMerge runs before Judge
+   and Publish compares that ledger. Even with locks a second reader could have published a newer state after the first
+   look. The old state may still be whole under our own ref. Each try therefore takes the initial local value before
+   looking. A change to a third value costs a try. The final transaction checks both the ledger and the previous ref.
+   A move after a successful publication is a new observation, outside the command. One worker, locked TLC jar:
+     OnDemand.unlocked.cfg          two tries, crossing a purge or cut merge                  1,120,302    29
+     OnDemand.unlocked.ends.cfg     ItEnds, five tries                                          203,713    52
+     OnDemand.readers.cfg           two tries, crossing another reader                           11,818    25
+     OnDemand.readers.unlocked.cfg  the same without locks                                       33,711    28
 
    AGAINST THE AUDIT. With the steps of the code as it was in the second audit of M4-5a, and the remote of that audit (four
    commits, another one at each of three connections in turn, 64 orders, four starts), this model leaves objects in the same 15
@@ -133,6 +146,12 @@
      the hold of the lock does not ask for the tombstone                         WhatIsPurgedHereStaysAway   7
      a ref that is gone at the second look is called a purge                     ItSaysWhatIs                10
      a transcript without an entry is refused at the first look                  NoHonestTranscriptIsRefused 8
+     publish despite the ledger changing without locks                           WhatIsPurgedHereHasNoRef    14
+     leave out the warning when no prune is possible                             WhatStaysIsNamed            12
+     omit the second ref check without locks                                     WhatIsKeptWasStillThere     14
+     leave a second cut merge unfinished                                         NothingPurgedIsKept         15
+     let the locked reader overwrite a second reader (one try)                   NoReaderIsUndone             8
+     let the unlocked reader do so after judgement (one try)                     NoReaderIsUndone             9
      a try that found the ref elsewhere is not counted                           ItEnds                      17 and back to 4 *)
 EXTENDS Naturals
 
@@ -156,7 +175,9 @@ VARIABLES
   own, kept,         \* the store's refs of the session: the clone's own, and the one of this remote
   led, cut,          \* the ledger of this clone, as `knows` and `tomb` of the remote's; and the store's copy of the remote's
                      \* ledger, when another command of this clone was killed in its merge and `led` lacks something of it
-  pc, tries, held,   \* the command: its next step, its tries so far, whether it holds the lock
+  pc, tries, held,   \* the command: its next step, its tries so far, whether in the part that normally holds the lock
+  judged, warned,    \* ledger at judgement, for the check in the transaction; user told to run repair
+  initial, previous, \* local ref at the start of this try and before its publication, for another reader of this session
   seen,              \* its last look: what the ledger had, whether that is news here (moved), the ref, and whether both are as in
                      \* the look before (same)
   listed, line,      \* its fetch: what the listing of the connection had, and the commit of the line that Git printed
@@ -170,10 +191,11 @@ far     == <<ref, knows, tomb, proto, astray>>
 here    == <<store, code, own, kept, led, loose>>
 fetch   == <<listed, line, alone, came>>
 command == <<pc, tries, held, seen, fetch, said>>
-vars    == <<far, fresh, here, cut, command, last, calm>>
+vars    == <<far, fresh, here, cut, command, last, calm, judged, warned, initial, previous>>
 others  == <<far, cut>>   \* what no step of the command changes, but for EndsMerge
 
 -----------------------------------------------------------------------------
+Unlocked == "unlocked" \in Events
 None    == "none"
 Honest  == {"old", "new"}
 Foreign == {"bad", "child"}
@@ -209,6 +231,7 @@ Init ==
   /\ led \in {[knows |-> {"old"}, tomb |-> FALSE], [knows |-> knows, tomb |-> FALSE]} /\ cut = NoLedger
   /\ fresh \in [acc : BOOLEAN, seen : {TRUE}] /\ (led.knows # knows \/ tomb => fresh.acc)
   /\ pc = "look" /\ tries = 0 /\ held = FALSE
+  /\ judged = NoLedger /\ warned = FALSE /\ initial = None /\ previous = None
   /\ seen = [knows |-> {}, tomb |-> FALSE, moved |-> FALSE, ref |-> None, same |-> FALSE]
   /\ listed = None /\ line = None /\ alone = FALSE /\ came = "nothing" /\ said = "nothing"
   /\ last = [tomb |-> FALSE, has |-> FALSE, astray |-> FALSE] /\ calm = TRUE /\ astray = FALSE
@@ -225,13 +248,14 @@ To(next) == pc' = next /\ UNCHANGED <<tries, held, seen, said>>
 \* this try.
 SomethingStays(keeps) ==
   \/ came = "more"
-  \/ ~keeps /\ (came = "this" \/ pc = "judge")
+  \/ ~keeps /\ (came = "this" \/ pc \in {"judge", "publish"})
   \/ keeps /\ kept \notin {None, seen.ref}
 
 EndsTry(keeps) ==
   /\ kept' = IF keeps THEN seen.ref ELSE kept
-  /\ store' = IF SomethingStays(keeps) THEN All(own) \cup All(kept') ELSE store
-  /\ loose' = IF SomethingStays(keeps) THEN {} ELSE IF pc = "judge" THEN loose \ All(seen.ref) ELSE loose
+  /\ store' = IF ~Unlocked /\ SomethingStays(keeps) THEN All(own) \cup All(kept') ELSE store
+  /\ loose' = IF ~Unlocked /\ SomethingStays(keeps) THEN {}
+              ELSE IF pc \in {"judge", "publish"} THEN loose \ All(seen.ref) ELSE loose
   /\ held' = FALSE /\ listed' = None /\ line' = None /\ alone' = FALSE /\ came' = "nothing"
   /\ UNCHANGED <<own, code, led, tries, seen>>
 
@@ -262,8 +286,8 @@ ReadRef ==
 Takes(l, sweeps) ==
   /\ led' = [knows |-> led.knows \cup l.knows, tomb |-> led.tomb \/ l.tomb]
   /\ IF led'.tomb THEN own' = None /\ kept' = None ELSE UNCHANGED <<own, kept>>
-  /\ store' = IF led'.tomb \/ sweeps THEN All(own') \cup All(kept') ELSE store
-  /\ loose' = IF led'.tomb \/ sweeps THEN {} ELSE loose
+  /\ store' = IF ~Unlocked /\ (led'.tomb \/ sweeps) THEN All(own') \cup All(kept') ELSE store
+  /\ loose' = IF ~Unlocked /\ (led'.tomb \/ sweeps) THEN {} ELSE loose
   /\ UNCHANGED code
 
 TakeLedger ==
@@ -281,7 +305,9 @@ TakeLedger ==
 \* clone can have been killed in its merge since [...])", and at the start of the hold too: the copy can have the tombstone that
 \* the second look finds, which is no news then.
 EndsMerge ==
-  /\ cut # NoLedger /\ ~held /\ pc \in {"look", "hold"} /\ held' = (pc = "hold")
+  /\ cut # NoLedger
+  /\ (~held /\ pc \in {"look", "hold"}) \/ (Unlocked /\ pc \in {"hold", "judge"})
+  /\ held' = (pc \in {"hold", "judge"})
   /\ Takes(cut, FALSE) /\ cut' = NoLedger
   /\ UNCHANGED <<far, fresh, pc, tries, seen, fetch, said, last, calm>>
 
@@ -372,14 +398,35 @@ LookAtRef ==
 
 \* The checks of 7.2, by the ledger that is here now. What another session's tombstone took out of the store is fetched again.
 \* "a snapshot without an entry is refused only when a second look finds the remote's ledger unmoved".
+\* Even with locks, another reader could have kept a more recent state after the first look.
+\* The old tree may still be whole here (for instance under the clone's own ref). Only keep
+\* it if this remote's ref stayed where it was before that look, or already names that tree.
+MayKeep == "reader" \notin Events \/ kept \in {initial, seen.ref}
+
 Judge ==
-  /\ pc = "judge"
+  /\ pc = "judge" /\ (~Unlocked \/ cut = NoLedger)
   /\ IF led.tomb THEN Says("purged")
      ELSE IF ~Whole(seen.ref) THEN TriesAgain
      ELSE IF seen.ref \in Foreign THEN Says("refused")
      ELSE IF seen.ref \notin led.knows THEN IF seen.same THEN Says("refused") ELSE TriesAgain
+     ELSE IF Unlocked THEN To("publish") /\ UNCHANGED <<here, fetch>>
+     ELSE IF ~MayKeep THEN TriesAgain
      ELSE Ends(IF seen.ref = Newest(led.knows) THEN "shown" ELSE "older", TRUE)
   /\ UNCHANGED <<others, fresh, last, calm>>
+
+\* The state was judged against judged. A transaction must verify that ledger even if the tree is
+\* already there. A purge between the check and this step makes the transaction fail.
+Publish ==
+  /\ pc = "publish"
+  /\ IF led # judged \/ ~MayKeep THEN TriesAgain
+     ELSE Ends(IF seen.ref = Newest(judged.knows) THEN "shown" ELSE "older", TRUE)
+  /\ UNCHANGED <<others, fresh, last, calm>>
+
+\* Before each fetch of a ledger or session a Git lock file may already be there.
+Blocked ==
+  /\ Unlocked /\ "blocked" \in Faults /\ (pc = "list" \/ (pc = "ledger" /\ seen.moved))
+  /\ Says("busy") /\ calm' = FALSE
+  /\ UNCHANGED <<others, fresh, last>>
 
 \* A look or the fetch of the ledger that gets no answer, and a ledger that is not accepted.
 NoAnswer ==
@@ -395,7 +442,7 @@ LedgerIsGone ==
 
 Command ==
   \/ ReadLedger \/ ReadRef \/ TakeLedger \/ EndsMerge \/ Hold \/ List \/ Pack \/ Fill \/ LookAtRef \/ Judge
-  \/ NoAnswer \/ LedgerIsGone
+  \/ NoAnswer \/ LedgerIsGone \/ Publish \/ Blocked
 
 -----------------------------------------------------------------------------
 (* What others do meanwhile. *)
@@ -424,14 +471,25 @@ StrayComes ==
 
 \* Other commands of this clone, while this one does not hold the lock. One that takes the ledger of the remote in can be
 \* killed: "The copy of the remote's ledger moves first, in a transaction of its own [...], and the local ledger after it".
-Beside == "beside" \in Events /\ ~held /\ ~Ended /\ calm' = FALSE /\ UNCHANGED <<far, command, last>>
+Beside == "beside" \in Events /\ (Unlocked \/ ~held) /\ ~Ended /\ calm' = FALSE /\ UNCHANGED <<far, command, last>>
 PurgeHere   == Beside /\ ~led.tomb /\ Takes([NoLedger EXCEPT !.tomb = TRUE], TRUE) /\ UNCHANGED <<fresh, cut>>
-RemovalHere == Beside /\ store # Reached /\ Takes(NoLedger, TRUE) /\ UNCHANGED <<fresh, cut>>
+RemovalHere == ~Unlocked /\ Beside /\ store # Reached /\ Takes(NoLedger, TRUE) /\ UNCHANGED <<fresh, cut>>
 Accepts     == Beside /\ fresh.acc /\ fresh' = [fresh EXCEPT !.acc = FALSE]
 FetchHere   == Accepts /\ Takes([knows |-> knows, tomb |-> tomb], FALSE) /\ cut' = NoLedger
 CutHere ==
   /\ Accepts /\ ~(knows \subseteq led.knows /\ (tomb => led.tomb))
   /\ cut' = [knows |-> knows, tomb |-> tomb] /\ UNCHANGED here
+
+\* Another reader of the same session can keep the remote's state while we look.
+\* Its fetch and judgement are taken as one, for a commit that has an entry here.
+\* The old ref can leave objects behind without locks. That reader is the one to say so.
+AnotherReader ==
+  /\ "reader" \in Events /\ Beside /\ ~led.tomb /\ ~tomb /\ ref \in led.knows /\ ref # kept
+  /\ kept' = ref
+  /\ store' = IF ~Unlocked /\ kept # None THEN All(own) \cup All(ref) ELSE store \cup All(ref)
+  /\ loose' = IF Unlocked THEN (loose \cup All(kept)) \ All(ref)
+              ELSE IF kept # None THEN {} ELSE loose \ All(ref)
+  /\ UNCHANGED <<fresh, cut, led, code, own>>
 
 \* The system gives the lock back.
 Kill ==
@@ -441,26 +499,36 @@ Kill ==
 Finished == Ended /\ UNCHANGED vars
 
 Others == \/ RefMoves \/ EntryComes \/ OtherRecord \/ Tombstone \/ StrayComes
-          \/ PurgeHere \/ RemovalHere \/ FetchHere \/ CutHere \/ Kill
-Next   == Command \/ Others \/ Finished
+          \/ PurgeHere \/ RemovalHere \/ FetchHere \/ CutHere \/ AnotherReader \/ Kill
+\* The answer remembers every unfinished removal, even across retries. A failed fetch can leave
+\* objects even when Git did not say what it brought.
+LeavesTry == ~Ended /\ (pc' = "end" \/ (pc # "look" /\ pc' = "look" /\ ~held'))
+Observe ==
+  /\ initial' = IF "reader" \in Events /\ ~held /\ pc = "look" /\ pc' = "look at ref" THEN kept ELSE initial
+  /\ previous' = IF "reader" \in Events /\ LeavesTry /\ said' \in {"shown","older"} THEN kept ELSE previous
+  /\ judged' = IF pc' = "publish" THEN IF pc = "publish" THEN judged ELSE led ELSE NoLedger
+  /\ warned' = (warned \/ (Unlocked /\ LeavesTry /\ SomethingStays(said' \in {"shown", "older"})))
+Next   == /\ Command \/ Others \/ Finished
+          /\ Observe
 
 Spec     == Init /\ [][Next]_vars
-FairSpec == Spec /\ WF_vars(Command)
+FairSpec == Spec /\ WF_vars(Command /\ Observe)
 
 -----------------------------------------------------------------------------
 (* The promises. *)
 
 TypeOK ==
+  /\ {initial, previous} \subseteq {None} \cup Honest
   /\ ref \in {None} \cup Commits /\ knows \subseteq Honest /\ tomb \in BOOLEAN /\ proto \in {0, 2}
   /\ fresh \in [acc : BOOLEAN, seen : BOOLEAN]
   /\ store \subseteq Commits /\ loose \subseteq Commits /\ own \in {None, "old"} /\ kept \in {None} \cup Commits
   /\ code \in [whole : SUBSET Honest, part : SUBSET Honest]
-  /\ {led, cut} \subseteq [knows : SUBSET Honest, tomb : BOOLEAN]
-  /\ pc \in {"look", "look at ref", "ledger", "hold", "list", "pack", "fill", "after", "failed", "judge", "end", "dead"}
+  /\ {led, cut, judged} \subseteq [knows : SUBSET Honest, tomb : BOOLEAN] /\ warned \in BOOLEAN
+  /\ pc \in {"look", "look at ref", "ledger", "hold", "list", "pack", "fill", "after", "failed", "judge", "publish", "end", "dead"}
   /\ tries \in 0..Tries /\ held \in BOOLEAN /\ alone \in BOOLEAN /\ calm \in BOOLEAN
   /\ seen \in [knows : SUBSET Honest, tomb : BOOLEAN, moved : BOOLEAN, ref : {None} \cup Commits, same : BOOLEAN]
   /\ listed \in {None} \cup Commits /\ line \in {None} \cup Commits /\ came \in {"nothing", "this", "more"}
-  /\ said \in {"nothing", "shown", "older", "no such ref", "purged", "refused", "not fetched", "no answer", "moving"}
+  /\ said \in {"nothing", "shown", "older", "no such ref", "purged", "refused", "not fetched", "no answer", "moving", "busy"}
   /\ last \in [tomb : BOOLEAN, has : BOOLEAN, astray : BOOLEAN] /\ astray \in BOOLEAN
 
 HasKept == said \in {"shown", "older"}
@@ -485,6 +553,16 @@ NothingPurgedIsKept     == HasKept => ~last.tomb
 \* What this clone knows to be purged is not in its store, also when the command is killed.
 WhatIsPurgedHereStaysAway == led.tomb => store = {}
 
+\* D94. A removal without locks leaves here in the purge file (Store.tla). Even if this command
+\* is killed, none of the local refs can still lead to a state the ledger says was purged.
+WhatIsPurgedHereHasNoRef == led.tomb => Reached = {}
+
+\* With no purge file to name it, what the command brought but did not keep must be reported.
+WhatStaysIsNamed == pc = "end" /\ ~led.tomb /\ ~(store \subseteq Reached \cup loose) => warned
+
+\* M7-5 item 121. No reader who kept a newer state has its work taken back by an older look.
+NoReaderIsUndone == HasKept => previous \in {initial, kept}
+
 \* (iv) The command ends, whatever the remote does.
 ItEnds == <>Ended
 
@@ -494,7 +572,7 @@ ItSaysWhatIs ==
   /\ said = "purged" => led.tomb
   /\ said = "refused" => seen.ref \in Foreign \/ seen.ref \notin seen.knows
   /\ said = "moving" => ~calm \/ ~seen.same
-  /\ said \in {"not fetched", "no answer"} => ~calm
+  /\ said \in {"not fetched", "no answer", "busy"} => ~calm
 
 NoHonestTranscriptIsRefused == said = "refused" => seen.ref \in Foreign \/ last.astray
 

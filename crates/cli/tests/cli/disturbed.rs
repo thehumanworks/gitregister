@@ -116,6 +116,8 @@ pub struct Disturbed {
     pub before_removing: Option<Box<dyn FnMut()>>,
     /// What another program does just before a file is written, given its path.
     pub before_write: Option<OnPath>,
+    /// The source path just before a rename.
+    pub before_rename: Option<OnPath>,
     /// Whether the command may change hooks.
     pub installs: bool,
     /// Whether each file can be run, whatever mode it is given, as on a file system without permission bits.
@@ -126,12 +128,16 @@ pub struct Disturbed {
     pub after_read: Option<OnPath>,
     /// Whether the command may write to the log and move files, as only the drain does.
     pub drains: bool,
+    /// Whether a round of automatic sync may append its summary.
+    pub auto_log: bool,
     /// A word of a command of Git that is always refused.
     pub refuses: Option<&'static str>,
     /// What another program does before the first of them.
     pub before_refusal: Option<Box<dyn FnOnce()>>,
     /// A word of a command of Git that is not run, and what it answers.
     pub answers: Option<(&'static str, Output)>,
+    /// Successive answers of count-objects. The last one stands until another is supplied.
+    pub counts: Vec<Output>,
     /// A program that a command may ask for and that is not there.
     pub lacks: Option<&'static str>,
     /// Whether a command may run programs, as `doctor` does to ask for their versions.
@@ -231,14 +237,17 @@ impl Disturbed {
             while_removing: None,
             before_removing: None,
             before_write: None,
+            before_rename: None,
             installs: false,
             without_modes: false,
             is_full: false,
             after_read: None,
             drains: false,
+            auto_log: false,
             refuses: None,
             before_refusal: None,
             answers: None,
+            counts: Vec::new(),
             lacks: None,
             runs: false,
             loses: None,
@@ -489,6 +498,13 @@ impl Host for &mut Disturbed {
             self.is_cut = self.is_cut.filter(|_| lost == Lost::Away);
             return Ok(without_a_word());
         }
+        if args.contains(&"count-objects") && !self.counts.is_empty() {
+            return Ok(if self.counts.len() == 1 {
+                self.counts[0].clone()
+            } else {
+                self.counts.remove(0)
+            });
+        }
         if let Some((word, answer)) = &self.answers
             && args.contains(word)
         {
@@ -572,9 +588,13 @@ impl Host for &mut Disturbed {
         &mut self,
         program: &str,
         args: &[&str],
-        _: &[u8],
-        _: Bounds,
+        stdin: &[u8],
+        bounds: Bounds,
     ) -> Result<Output, HostError> {
+        // A compressed transcript is unpacked by the real program.
+        if program == "zstd" {
+            return self.whole(|host| host.run_within(program, args, stdin, bounds));
+        }
         let forge = self.forge.as_mut();
         let forge = forge.unwrap_or_else(|| panic!("asked a forge with {program}"));
         Ok(forge(args.last().unwrap()))
@@ -602,7 +622,13 @@ impl Host for &mut Disturbed {
     }
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
-        assert!(!self.drains, "waited for the disk with {path}");
+        // The second sync can run a drain of its own. Its remote state is still durable.
+        let state = self.auto_log && path.contains("/state/remotes/");
+        // A drain that upgrades an old store replaces the config under the lock (D76).
+        assert!(
+            !self.drains || state || path.ends_with("/store.git/config"),
+            "waited for the disk with {path}"
+        );
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
@@ -617,7 +643,59 @@ impl Host for &mut Disturbed {
         self.whole(|host| host.write_file_atomic(path, bytes))
     }
 
+    fn create_directory(&mut self, path: &str) -> Result<bool, HostError> {
+        assert!(
+            (self.without_locks || self.without_locks_from.is_some_and(|n| self.locked >= n))
+                && path.contains("/state/drains/"),
+            "created {path}"
+        );
+        self.begin_write(path);
+        self.changes.push(self.calls + 1);
+        let created = self.whole(|host| host.create_directory(path));
+        if created == Ok(true) {
+            let modified = std::time::UNIX_EPOCH + Duration::from_nanos(self.now);
+            if let Ok(dir) = std::fs::File::open(path) {
+                dir.set_modified(modified).unwrap();
+            }
+        }
+        if let Some(announced) = &mut self.announced {
+            announced();
+        }
+        created
+    }
+
+    fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        assert!(
+            (self.without_locks || self.without_locks_from.is_some_and(|n| self.locked >= n))
+                && directory.contains("/state/drains/"),
+            "wrote {path}"
+        );
+        if self.unwritten.is_some_and(|part| path.contains(part)) {
+            return failed("write", path);
+        }
+        self.begin_write(path);
+        self.changes.push(self.calls + 1);
+        let wrote = self.whole(|host| host.write_from(directory, path, bytes));
+        if wrote.is_ok()
+            && let Ok(dir) = std::fs::File::open(directory)
+        {
+            dir.set_modified(std::time::UNIX_EPOCH + Duration::from_nanos(self.now))
+                .unwrap();
+        }
+        wrote
+    }
+
+    fn remove_temporaries(&mut self, directory: &str, age: u64) -> Result<u64, HostError> {
+        self.whole(|host| host.remove_temporaries(directory, age))
+    }
+
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
+        if self.without_locks && path.ends_with("/refs/register/ledger.lock") {
+            self.begin_write(path);
+            self.changes.push(self.calls + 1);
+            self.counts_write();
+            return self.whole(|host| host.create_unsynced(path, bytes));
+        }
         let is_announced = self.without_locks && path.contains("/state/drains/");
         assert!(is_announced && self.drains, "created {path} as a hook does");
         self.begin_write(path);
@@ -657,7 +735,19 @@ impl Host for &mut Disturbed {
         new: &[u8],
         mode: u32,
     ) -> Result<bool, HostError> {
-        assert!(self.installs, "exchanged {path}");
+        use register_core::event::{self, Body, EventName};
+        let is_since = path.ends_with("/register/state/since");
+        let marker = path
+            .rsplit_once("/events/")
+            .and_then(|(_, name)| EventName::parse(name))
+            .is_some();
+        assert!(self.installs || is_since || marker, "exchanged {path}");
+        if marker {
+            assert!(old.is_none() && mode == 0o600);
+            assert!(
+                matches!(event::parse(new), Ok(event::Parsed::Known(event)) if matches!(event.body(), Body::Pushed(_)))
+            );
+        }
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
@@ -668,6 +758,16 @@ impl Host for &mut Disturbed {
                 kind: std::io::ErrorKind::StorageFull,
                 code: Some(28),
             });
+        }
+        self.begin_write(path);
+        if marker {
+            self.counts_write();
+            if self
+                .ends_after_writing
+                .is_some_and(|part| path.contains(part))
+            {
+                self.fault = Some((self.calls + 1, Fault::EndsAfter));
+            }
         }
         let mode = self.mode_of(mode);
         self.whole(|host| host.exchange(path, old, new, mode))
@@ -683,7 +783,10 @@ impl Host for &mut Disturbed {
         // A file that is made to see whether a directory takes one, and removed at once, needs no sync. In the store it is empty.
         let is_empty = line.is_empty() || path.contains("/register/signing/");
         let is_probe = path.ends_with("/tmp_gitregister") && is_empty;
-        assert!(self.drains || is_probe, "wrote to {path}");
+        let auto = self.auto_log
+            && path.ends_with("/log")
+            && line.split(|b| *b == b' ').nth(1) == Some(b"auto-sync");
+        assert!(self.drains || is_probe || auto, "wrote to {path}");
         self.changes.push(self.calls + 1);
         self.whole(|host| host.append(path, line))
     }
@@ -696,7 +799,19 @@ impl Host for &mut Disturbed {
             return refusal;
         }
         self.changes.push(self.calls + 1);
+        if let Some(before) = &mut self.before_rename {
+            before(from);
+        }
         self.whole(|host| host.rename(from, to))
+    }
+
+    fn remove_if_present(&mut self, path: &str) -> Result<bool, HostError> {
+        if let Some(refusal) = self.refusal(path) {
+            return refusal;
+        }
+        self.changes.push(self.calls + 1);
+        self.counts_write();
+        self.whole(|host| host.remove_if_present(path))
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
@@ -714,6 +829,12 @@ impl Host for &mut Disturbed {
     }
 
     fn remove_dir(&mut self, path: &str) -> Result<(), HostError> {
+        if let Some(failed) = self.refusal(path) {
+            return failed;
+        }
+        if path.contains("/state/drains/") {
+            self.changes.push(self.calls + 1);
+        }
         self.whole(|host| host.remove_dir(path))
     }
 

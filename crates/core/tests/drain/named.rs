@@ -1,9 +1,14 @@
 //! A commit whose marker names a session (DECISIONS D42): when it waits for that session, and when it does not.
 
-use register_core::drain::{Kind, Operation};
-use register_core::event::{Body, Phase};
+use std::collections::BTreeSet;
 
-use crate::events::{DAY, ONE, TWO, commit, commit_id, key, name, session, transcript_of};
+use register_core::drain::{Carried, Fault, Kind, Operation, Standing};
+use register_core::event::{self, Body, Pairs, Phase, Rewrite};
+use register_core::record;
+
+use crate::events::{
+    DAY, HERE, ONE, TWO, commit, commit_id, key, name, path, session, time, transcript_of,
+};
 use crate::format::{edit, header, moment};
 use crate::round::{id, kinds, stopped};
 use crate::world::World;
@@ -111,6 +116,434 @@ fn a_commit_waits_for_a_named_session_for_a_day() {
     }
 }
 
+/// Two commits by `ONE` that one round takes: nobody is named by the first one (5), and the marker of the second one (6) names the
+/// session. Nothing else tells of it.
+fn two_of_one() -> World {
+    let mut world = World::new(200);
+    for (n, digit, markers) in [(5, 'a', &[][..]), (6, 'b', &[ONE])] {
+        world.made(&commit_id(digit, 1), 101, &["src/a.rs"]);
+        world.add(n, Body::Commit(commit(101, &commit_id(digit, 1), markers)));
+    }
+    world.write(ONE, &transcript());
+    world
+}
+
+/// Which of the two are linked to `ONE`.
+fn linked(world: &World) -> [bool; 2] {
+    ['a', 'b'].map(|digit| {
+        let pair = world.ledger.pair(&commit_id(digit, 1), &key(ONE));
+        !pair.links().is_empty()
+    })
+}
+
+const ELSEWHERE: &str = "/work/other";
+
+/// A round has room for one transcript, and that of a session that has ended takes it. The session has nothing to do with the commits.
+fn takes_the_room(world: &mut World) {
+    world.room = Some(1);
+    world.write(TWO, &(header(TWO, None) + &moment(150)));
+    let ended = event::Session {
+        cwd: path("/work/third"),
+        ..session(160, TWO, Phase::End)
+    };
+    world.worktrees.push("/work/third".to_string());
+    world.add(1, Body::Session(ended));
+}
+
+/// A commit in another worktree.
+fn commits_elsewhere(world: &mut World, n: u64, digit: char, markers: &[&str]) {
+    if !world.worktrees.contains(&ELSEWHERE.to_string()) {
+        world.worktrees.push(ELSEWHERE.to_string());
+    }
+    let id = commit_id(digit, 1);
+    world.made(&id, 101, &[]);
+    let made = event::Commit {
+        worktree: path(ELSEWHERE),
+        ..commit(101, &id, markers)
+    };
+    world.add(n, Body::Commit(made));
+}
+
+/// What the search of a round gives for `ONE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gives {
+    /// A file that reaches past both commits.
+    AFile,
+    /// One that stops before them.
+    AnEarlyFile,
+    /// One for which the round has no room.
+    NoRoom,
+    /// One that nobody reads now, because capture is paused.
+    APause,
+    /// None that can be read, and a capture that reaches past the commits, or not so far.
+    ACapture,
+    AnEarlyCapture,
+    /// None that can be read.
+    AnUnreadableFile,
+    /// The file is gone, and the store has it.
+    TheStore,
+    /// The same, and it was captured in another clone, so nobody knows where the session worked.
+    TheStoreOfAnother,
+    Nothing,
+    AFileThatIsOnlyBegun,
+    AFileOfAnotherSession,
+    AFileOutside,
+}
+
+/// The two commits, and the search is to give that.
+fn that_gives(gives: Gives) -> World {
+    let mut world = two_of_one();
+    if matches!(
+        gives,
+        Gives::ACapture | Gives::AnEarlyCapture | Gives::TheStore | Gives::TheStoreOfAnother
+    ) {
+        // What `import` leaves, as above.
+        let mut other = World::new(160);
+        let text = match gives {
+            Gives::AnEarlyCapture => before(),
+            _ => transcript(),
+        };
+        other.write(ONE, &text);
+        other.add(1, stopped(160, ONE));
+        other.drain();
+        (world.ledger, world.trees, world.states) = (other.ledger, other.trees, other.states);
+        let mut states = std::mem::take(&mut world.states);
+        states.retain(|(directory, _), _| {
+            directory.as_str() != "sessions" && gives != Gives::TheStoreOfAnother
+        });
+        world.states = states;
+    }
+    match gives {
+        Gives::AFile => {}
+        Gives::AnEarlyFile => world.write(ONE, &before()),
+        Gives::NoRoom => {
+            // A session has it, and what the first commit needs is something else.
+            takes_the_room(&mut world);
+            commits_elsewhere(&mut world, 4, 'c', &[]);
+        }
+        Gives::APause => world.is_paused = true,
+        Gives::ACapture | Gives::AnEarlyCapture | Gives::AnUnreadableFile => {
+            world.unreadable.insert(transcript_of(ONE));
+        }
+        Gives::TheStore | Gives::TheStoreOfAnother | Gives::Nothing => world.transcripts.clear(),
+        Gives::AFileThatIsOnlyBegun => world.write(ONE, ""),
+        Gives::AFileOfAnotherSession => world.write(ONE, &header(TWO, None)),
+        Gives::AFileOutside => {
+            world.outside.insert(transcript_of(ONE));
+        }
+    }
+    world
+}
+
+// REQ-LINK-008, REQ-CAPTURE-008 (ARCHITECTURE section 5.3, DECISIONS D42, D104): what the search of a round finds counts for every
+// commit of the round, as if an event had named the session, and not only for the one whose marker names it. So it is also when
+// the file cannot be read: then both wait. What is not the file of the session counts for nobody, and only the commit that
+// names it waits. No try is counted in any case.
+// model: Drain.NoLinkIsOverlooked, Drain.NoEventIsLost, Drain.OnlyFailuresCount (NamedAtOnce, NamedByAnother, NamedNoRoom, NamedPaused)
+#[test]
+fn what_a_marker_finds_counts_for_every_commit_of_the_round() {
+    const BOTH: [bool; 2] = [true, true];
+    const NONE: [bool; 2] = [false, false];
+    const NAMED: [bool; 2] = [false, true];
+    // Which of the two the first round leaves, and which it links.
+    for (gives, left, now) in [
+        (Gives::AFile, NONE, BOTH),
+        (Gives::AnEarlyFile, BOTH, BOTH),
+        (Gives::NoRoom, BOTH, NONE),
+        (Gives::APause, BOTH, NONE),
+        (Gives::ACapture, NONE, BOTH),
+        (Gives::AnEarlyCapture, BOTH, BOTH),
+        (Gives::AnUnreadableFile, BOTH, NAMED),
+        (Gives::TheStore, NONE, BOTH),
+        (Gives::TheStoreOfAnother, NONE, NAMED),
+        (Gives::Nothing, NAMED, NONE),
+        (Gives::AFileThatIsOnlyBegun, NAMED, NONE),
+        (Gives::AFileOfAnotherSession, NAMED, NONE),
+        (Gives::AFileOutside, NAMED, NONE),
+    ] {
+        let mut world = that_gives(gives);
+        let round = world.round(Carried::default());
+        assert_eq!([5, 6].map(|n| world.has_event(n)), left, "{gives:?}");
+        assert_eq!(linked(&world), now, "{gives:?}");
+        assert_eq!(round.more, gives == Gives::NoRoom, "{gives:?}");
+        assert!(world.set_aside.is_empty());
+        for n in [5, 6] {
+            assert_eq!(world.tries(&name(n)), 0, "{gives:?}");
+        }
+        if left != BOTH {
+            continue;
+        }
+        // Then all is well, and the session says so.
+        world.is_paused = false;
+        world.unreadable.clear();
+        world.write(ONE, &transcript());
+        world.round(round.carried);
+        if world.queue.len() > 1 {
+            world.add(7, stopped(170, ONE));
+            world.drain();
+        }
+        assert!(world.queue.is_empty(), "{gives:?}");
+        assert_eq!(linked(&world), BOTH, "{gives:?}");
+    }
+}
+
+// REQ-LINK-008, REQ-CAPTURE-009 (ARCHITECTURE sections 5.1 and 5.3, DECISIONS D104): in each round one commit has its transcripts read
+// whatever the room is, the first that no round has judged. A session that the marker of any commit in its worktree finds can have made
+// it, so that transcript is one of them.
+// model: Drain.NoEventIsHeldUp (NamedTwice)
+#[test]
+fn the_first_commit_has_a_found_transcript_read_too() {
+    let nameless = |world: &mut World| {
+        world.made(&commit_id('a', 1), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &commit_id('a', 1), &[])));
+    };
+    let named = |world: &mut World, n| {
+        world.made(&commit_id('b', 1), 101, &["src/a.rs"]);
+        world.add(n, Body::Commit(commit(101, &commit_id('b', 1), &[ONE])));
+    };
+    let a_world = || {
+        let mut world = World::new(200);
+        world.write(ONE, &transcript());
+        takes_the_room(&mut world);
+        world
+    };
+
+    // The marker is that of a commit in the same worktree.
+    let mut world = a_world();
+    nameless(&mut world);
+    named(&mut world, 6);
+    world.round(Carried::default());
+    assert!(world.reads.contains(&key(ONE)) && world.queue.is_empty());
+    assert_eq!(linked(&world), [true, true]);
+
+    // It is that of a commit in another one.
+    let mut world = a_world();
+    nameless(&mut world);
+    commits_elsewhere(&mut world, 6, 'c', &[ONE]);
+    let round = world.round(Carried::default());
+    assert!(!world.reads.contains(&key(ONE)));
+    assert_eq!((round.kept, round.more), (vec![name(6)], true));
+
+    // There is one in either worktree, that in the other one before.
+    let mut world = a_world();
+    nameless(&mut world);
+    commits_elsewhere(&mut world, 6, 'c', &[ONE]);
+    named(&mut world, 7);
+    world.round(Carried::default());
+    assert!(world.reads.contains(&key(ONE)) && world.queue.is_empty());
+    assert_eq!(linked(&world), [true, true]);
+
+    // A round has judged the first commit, which waits for a session. That one has news and the room when the others come.
+    let three = "claude-code:three";
+    let mut world = World::new(200);
+    world.write(ONE, &transcript());
+    world.room = Some(1);
+    commits_elsewhere(&mut world, 4, 'c', &[]);
+    world.write(three, &(header(three, None) + &moment(80)));
+    let told = |at, phase| {
+        Body::Session(event::Session {
+            cwd: path(ELSEWHERE),
+            ..session(at, three, phase)
+        })
+    };
+    world.add(2, told(80, Phase::Start));
+    let carried = world.round(Carried::default()).carried;
+    assert!(world.tried().is_decided(&name(4)));
+    world.write(three, &(header(three, None) + &moment(80) + &moment(90)));
+    world.add(3, told(90, Phase::Stop));
+    nameless(&mut world);
+    named(&mut world, 6);
+    world.reads.clear();
+    world.round(carried);
+    assert_eq!(world.reads, [three, ONE].map(key));
+    assert_eq!(linked(&world), [true, true]);
+    assert!(world.has_event(4) && world.queue.len() == 1);
+}
+
+/// How `a_commit_stays_while_its_session_has_no_state_file` lets a round know of the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Knows {
+    /// It searches for the file.
+    ByItsSearch,
+    /// An earlier round of the turn did, and had no room for the commit.
+    FromAnEarlierRound,
+    /// An event tells of the session as well.
+    ByAnEvent,
+}
+
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D104): the state file of the session that the marker names
+// cannot be written, and there was none before. Perhaps nothing else tells of the session, so the commit stays, although it has
+// its link. No try is counted, `tried` does not name it among the decided, and a reader says that something waits. The next turn
+// looks for the file again, and so the next commit of the session has its link too.
+// model: Drain.NoEventLeavesUnfolded, Drain.QuietQueueIsDecided (NamedByAnother, NamedEver, Recreated)
+#[test]
+fn a_commit_stays_while_its_session_has_no_state_file() {
+    for knows in [
+        Knows::ByItsSearch,
+        Knows::FromAnEarlierRound,
+        Knows::ByAnEvent,
+    ] {
+        for ever in [false, true] {
+            let what = format!("{knows:?}, {ever}");
+            let mut world = World::new(200);
+            world.write(ONE, &transcript());
+            world.made(&id(), 101, &["src/a.rs"]);
+            world.add(6, Body::Commit(commit(101, &id(), &[ONE])));
+            world.fail_states(&[ONE], true);
+            let mut carried = Carried::default();
+            match knows {
+                Knows::ByItsSearch => {}
+                Knows::FromAnEarlierRound => {
+                    takes_the_room(&mut world);
+                    commits_elsewhere(&mut world, 5, 'c', &[]);
+                    let round = world.round(carried);
+                    assert!(round.more && world.links().is_empty(), "{what}");
+                    carried = round.carried;
+                    world.room = None;
+                }
+                Knows::ByAnEvent => world.add(1, Body::Session(session(100, ONE, Phase::Start))),
+            }
+            let round = world.round(carried);
+            assert!(world.has_event(6), "{what}");
+            assert!(round.kept.contains(&name(6)) && round.is_unread, "{what}");
+            assert!(round.carried.is_done(&name(6)), "{what}");
+            assert_eq!(world.tries(&name(6)), 0, "{what}");
+            assert!(!world.tried.is_empty() || !round.carried.is_waiting(&name(6)));
+            assert!(
+                world.tried.is_empty() || !world.tried().is_decided(&name(6)),
+                "{what}"
+            );
+            // What can be done is done, and the log has one line for the session in a drain.
+            assert_eq!(world.links(), [LINK], "{what}");
+            let state = (Operation::Write, Kind::State, 0, 0);
+            assert_eq!(kinds(&world), [state], "{what}");
+            // A later round of the turn has nothing to do with it, and the next turn finds the session again.
+            if !ever {
+                world.fail_states(&[ONE], false);
+            }
+            let next = round.carried.for_next_turn(|_| true);
+            let ended = world.round(next);
+            assert_eq!(world.has_event(6), ever, "{what}");
+            assert_eq!(world.state(&key(ONE)).is_none(), ever, "{what}");
+            assert_eq!(ended.is_unread, ever, "{what}");
+            // One more commit of the session, whose marker names nobody.
+            world.made(&commit_id('b', 1), 120, &["src/a.rs"]);
+            world.add(8, Body::Commit(commit(120, &commit_id('b', 1), &[])));
+            world.drain();
+            assert_eq!(linked(&world), [true, true], "{what}");
+            assert!(!world.has_event(8), "{what}");
+            world.fail_states(&[ONE], false);
+            assert!(!world.drain().last().unwrap().is_unread, "{what}");
+            assert!(world.queue.is_empty(), "{what}");
+        }
+    }
+}
+
+// REQ-CAPTURE-008, REQ-LINK-008 (DECISIONS D104): two more commits name such a session. The one that nothing reaches any more is
+// dropped all the same. The one that is decided while capture is paused, because the store has all of the session, stays, and the log
+// says why.
+#[test]
+fn a_commit_stays_for_a_state_file_only_when_it_is_decided() {
+    let mut world = two_of_one();
+    world.made(&commit_id('c', 1), 101, &[]);
+    world.commits.get_mut(&commit_id('c', 1)).unwrap().standing = Standing::Unreached;
+    world.add(7, Body::Commit(commit(101, &commit_id('c', 1), &[ONE])));
+    world.fail_states(&[ONE], true);
+    // The first drain notes it, and one that comes a minute later drops it.
+    world.drain();
+    assert!(world.has_event(7));
+    world.now += 61;
+    world.drain();
+    let left = [5, 6, 7].map(|n| world.has_event(n));
+    assert_eq!(left, [false, true, false]);
+
+    let mut world = that_gives(Gives::TheStore);
+    world.is_paused = true;
+    world.fail_states(&[ONE], true);
+    assert!(world.drain().last().unwrap().is_unread);
+    assert_eq!(linked(&world), [true, true]);
+    assert_eq!([5, 6].map(|n| world.has_event(n)), [false, true]);
+    assert_eq!(kinds(&world), [(Operation::Write, Kind::State, 0, 0)]);
+}
+
+// REQ-CAPTURE-008, REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D104): somebody amends such a commit while it stays. Its
+// `rewrite` event, and the one that leads on from there, wait with it. Without them nothing reaches the old commit, and it would
+// be dropped after its minute, and with it the only one that knows the session.
+// model: Drain.NoEventIsLost (NamedAmend)
+#[test]
+fn a_rewrite_waits_with_a_commit_that_stays() {
+    let amended = |at, old, new| {
+        Body::Rewrite(Rewrite {
+            at: time(at),
+            worktree: path(HERE),
+            how: record::Rewrite::Amend,
+            pairs: Pairs::new(vec![(commit_id('a', old), commit_id('a', new))]).unwrap(),
+        })
+    };
+    // Whether the pairs are there when a drain first sees the commit.
+    for at_once in [true, false] {
+        let mut world = World::new(102);
+        world.write(ONE, &transcript());
+        for n in 0..3 {
+            world.made(&commit_id('a', n), 101, &["src/a.rs"]);
+        }
+        world.add(6, Body::Commit(commit(101, &commit_id('a', 0), &[ONE])));
+        world.fail_states(&[ONE], true);
+        if !at_once {
+            world.drain();
+        }
+        for n in 0..2 {
+            let old = world.commits.get_mut(&commit_id('a', n)).unwrap();
+            old.standing = Standing::Unreached;
+            world.add(7 + n as u64, amended(103, n, n + 1));
+        }
+        for _ in 0..3 {
+            world.now += 120;
+            let ended = world.drain().pop().unwrap();
+            let kept: BTreeSet<_> = ended.kept.into_iter().collect();
+            assert_eq!(kept, BTreeSet::from([6, 7, 8].map(name)), "{at_once}");
+            assert!(ended.is_unread, "{at_once}");
+            assert!([6, 7, 8].iter().all(|n| world.tries(&name(*n)) == 0));
+        }
+        world.fail_states(&[ONE], false);
+        world.drain();
+        assert!(world.queue.is_empty(), "{at_once}");
+        assert!(world.state(&key(ONE)).is_some());
+        let last = world.ledger.pair(&commit_id('a', 2), &key(ONE));
+        assert!(!last.links().is_empty(), "{at_once}");
+    }
+}
+
+// REQ-CAPTURE-008 (DECISIONS D104): a `rewrite` event that fails is counted and set aside like any other, also when it leads on from
+// such a commit.
+#[test]
+fn a_rewrite_that_fails_does_not_wait_with_the_commit() {
+    let mut world = World::new(200);
+    world.write(ONE, &transcript());
+    for n in 0..2 {
+        world.made(&commit_id('a', n), 101, &["src/a.rs"]);
+    }
+    let new = world.commits.get_mut(&commit_id('a', 1)).unwrap();
+    new.standing = Standing::Failed(Fault::Unreadable);
+    world.fail_states(&[ONE], true);
+    world.add(6, Body::Commit(commit(101, &commit_id('a', 0), &[ONE])));
+    let rewrite = Rewrite {
+        at: time(103),
+        worktree: path(HERE),
+        how: record::Rewrite::Amend,
+        pairs: Pairs::new(vec![(commit_id('a', 0), commit_id('a', 1))]).unwrap(),
+    };
+    world.add(7, Body::Rewrite(rewrite));
+    for tries in 1..=3 {
+        world.drain();
+        assert!(world.has_event(6), "{tries}");
+        assert_eq!(world.has_event(7), tries < 3, "{tries}");
+        let counted = world.tries(&name(7));
+        assert_eq!(counted, if tries < 3 { tries } else { 0 });
+    }
+    assert!(world.set_aside.contains(&name(7).to_string()));
+}
+
 const NAMED: &str = "claude-code:one agent env:claude-code";
 
 /// The transcript of an agent that has no hooks: it edited a file and is about to commit.
@@ -205,21 +638,26 @@ fn an_excluded_session_gets_no_link() {
     }
 }
 
-// REQ-PRIV-004: a file that the marker leads to is not read while capture is paused, so the commit waits for the end of that.
+// REQ-PRIV-004: a file that the marker leads to is not read while capture is paused, so the commit waits for the end of that. While it
+// does nobody hears that the state of the session cannot be written.
 #[test]
 fn a_named_session_waits_for_the_end_of_a_pause() {
-    let mut world = World::new(200);
-    world.write(ONE, &transcript());
-    world.made(&id(), 101, &["src/a.rs"]);
-    world.add(5, Body::Commit(commit(101, &id(), &[ONE])));
-    world.is_paused = true;
-    world.drain();
-    assert!(world.has_event(5) && world.reads.is_empty() && world.links().is_empty());
-    world.is_paused = false;
-    world.drain();
-    assert_eq!(world.links(), [LINK]);
-    let expected: [(Operation, Kind, u64, u64); 0] = [];
-    assert_eq!(kinds(&world), expected);
+    for fails in [false, true] {
+        let mut world = World::new(200);
+        world.write(ONE, &transcript());
+        world.made(&id(), 101, &["src/a.rs"]);
+        world.add(5, Body::Commit(commit(101, &id(), &[ONE])));
+        world.is_paused = true;
+        world.fail_states(&[ONE], fails);
+        assert!(!world.drain().last().unwrap().is_unread, "{fails}");
+        assert!(world.has_event(5) && world.reads.is_empty() && world.links().is_empty());
+        assert_eq!(kinds(&world), [], "{fails}");
+        world.is_paused = false;
+        world.fail_states(&[ONE], false);
+        world.drain();
+        assert_eq!(world.links(), [LINK]);
+        assert_eq!(kinds(&world), [], "{fails}");
+    }
 }
 
 // REQ-CAPTURE-009: what the rounds say of an event for the next look at the queue. A commit that waits is looked at in every

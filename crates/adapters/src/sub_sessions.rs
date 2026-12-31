@@ -20,7 +20,8 @@ pub fn sub_sessions(format: Format, transcript: &str, today: Moment) -> Vec<Cand
     match format {
         Format::ClaudeCodeJsonl => beside(transcript),
         Format::CodexJsonl => since(transcript, today),
-        Format::GenericJsonl | Format::AntigravityJsonl => Vec::new(),
+        // A Pi fork can copy history from another session. It is not a sub-agent.
+        Format::GenericJsonl | Format::AntigravityJsonl | Format::PiJsonl => Vec::new(),
     }
 }
 

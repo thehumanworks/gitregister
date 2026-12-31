@@ -200,6 +200,10 @@ pub fn touched_sessions(
     ledger: &Ledger,
     commits: Option<&BTreeSet<CommitId>>,
 ) -> BTreeSet<SessionKey> {
+    // No pair can be affected when the index of unknown record keys is empty.
+    if !ledger.has_unknown_keys() {
+        return BTreeSet::new();
+    }
     let pairs = ledger.pairs().into_iter().filter(|pair| {
         commits.is_none_or(|commits| commits.contains(pair.commit()))
             && ledger.has_unknown_format_of_commit(pair.commit())

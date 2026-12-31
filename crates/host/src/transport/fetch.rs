@@ -140,6 +140,7 @@ impl<H: Host> Transport<'_, H> {
         // By the name Git brings what the ref has by then. A commit that was here before does not show that it still is this one.
         let was_here =
             !is_by_id && Store::new(self.host, self.layout, limits).has_commit(wanted.commit)?;
+        Store::new(self.host, self.layout, limits).before_fetch(lock)?;
         let output = self.run(&place, fetching(offer))?;
         if output.status != 0 {
             self.check_store()?;
@@ -163,6 +164,7 @@ impl<H: Host> Transport<'_, H> {
         }
         // The code repository has a part of it, and Git took that for all of it. Now everything comes from the remote. The
         // status says nothing here; what the store has does.
+        Store::new(self.host, self.layout, limits).before_fetch(lock)?;
         let output = self.run(&place, fetching(Offer::Alone))?;
         if self.is_whole(wanted.name, wanted.commit, None)? {
             return self.whole(&place, wanted, is_by_id);

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use crate::repo::FIRST_COMMIT;
 use crate::{Format, Repo, Run, Started};
@@ -31,9 +32,39 @@ pub fn ceiling() -> (&'static str, PathBuf) {
 #[derive(Clone, Debug)]
 pub struct Env {
     root: PathBuf,
+    transport: Arc<OnceLock<LocalTransport>>,
+}
+
+/// Only transport fixtures that install their own server may use these protocols.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LocalTransport {
+    Ssh,
+    Login,
 }
 
 impl Env {
+    /// The scene may already have cloned this environment into several repositories.
+    pub(crate) fn installed(&self, transport: LocalTransport) {
+        assert_eq!(*self.transport.get_or_init(|| transport), transport);
+    }
+
+    fn protocols(&self) -> &'static str {
+        let (helper, protocols) = match self.transport.get() {
+            Some(LocalTransport::Ssh) => ("ssh", "file:ssh"),
+            Some(LocalTransport::Login) => ("git-remote-login", "file:login"),
+            None => return "file",
+        };
+        // Never fall through to the caller's program if the fixture is missing.
+        #[cfg(unix)]
+        if let Ok(file) = self.bin().join(helper).symlink_metadata() {
+            use std::os::unix::fs::PermissionsExt;
+            if file.is_file() && file.permissions().mode() & 0o100 != 0 {
+                return protocols;
+            }
+        }
+        "file"
+    }
+
     /// `program` in `dir` with an environment that holds only what is set here.
     pub fn command(&self, program: impl AsRef<std::ffi::OsStr>, dir: &Path) -> Command {
         let mut command = Command::new(program);
@@ -47,11 +78,10 @@ impl Env {
             .env("HOME", self.root.join("home"))
             .env("TMPDIR", self.root.join("tmp"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            // Remotes of the tests have the names of real hosts. Git refuses every other way to a remote before it looks for
-            // the host, whatever a command or the configuration of a repository says.
-            .env("GIT_ALLOW_PROTOCOL", "file");
+            .env("GIT_CONFIG_GLOBAL", self.root.join("global.config"))
+            .env("GIT_CONFIG_SYSTEM", self.root.join("system.config"))
+            // Ordinary tests, including ones with real forge names, can use only local files.
+            .env("GIT_ALLOW_PROTOCOL", self.protocols());
         command
     }
 
@@ -127,7 +157,12 @@ pub struct Sandbox {
 impl Sandbox {
     #[allow(clippy::new_without_default)] // allow: a new sandbox writes to the disk, which `default()` would hide
     pub fn new() -> Sandbox {
-        let sandbox = Sandbox::empty();
+        Sandbox::with_git(None)
+    }
+
+    /// [`Sandbox::new`] in which everything runs the given `git`, gitregister and the other end of a transport included.
+    pub fn with_git(git: Option<&Path>) -> Sandbox {
+        let sandbox = Sandbox::plain(git);
         #[cfg(unix)]
         std::os::unix::fs::symlink(crate::binary(), sandbox.env.bin().join("git-register"))
             .expect("a link");
@@ -163,7 +198,17 @@ impl Sandbox {
         for dir in ["home", "tmp", "bin"] {
             std::fs::create_dir_all(root.join(dir)).expect("the sandbox can be made");
         }
-        Sandbox { env: Env { root } }
+        // A git config --global write replaces its target by rename. Never use a shared
+        // file there, even an empty device such as /dev/null (M7-5 item 140).
+        for file in ["global.config", "system.config"] {
+            std::fs::File::create_new(root.join(file)).expect("a private Git configuration");
+        }
+        Sandbox {
+            env: Env {
+                root,
+                transport: Arc::default(),
+            },
+        }
     }
 
     /// A path in the sandbox.

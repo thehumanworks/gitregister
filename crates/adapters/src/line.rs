@@ -32,7 +32,7 @@ impl<'a> Iterator for Lines<'a> {
     type Item = Line<'a>;
 
     fn next(&mut self) -> Option<Line<'a>> {
-        let bytes = self.rest.split_inclusive(|byte| *byte == b'\n').next()?;
+        let bytes = json::lines(self.rest).next()?;
         self.rest = self.rest.get(bytes.len()..).unwrap_or_default();
         self.number = self.number.saturating_add(1);
         Some(Line {

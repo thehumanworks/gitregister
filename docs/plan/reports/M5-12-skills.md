@@ -46,3 +46,8 @@ It assumes stable ancestors and private staging files. A killed writer
 can leave a hidden temporary. The check gives no power-loss guarantee.
 The trials used real Git and synthetic sessions. No macOS run or live
 agent account was used.
+
+The local fast gate passed all 37 small TLC configurations. At the owner's
+request, the local gate and Nix package check stopped during the Rust suite.
+The results above precede the merge of the newer main branch, including Pi
+capture. No local CI was run on that merge.

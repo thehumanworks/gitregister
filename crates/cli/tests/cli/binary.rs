@@ -187,8 +187,7 @@ fn it_works_under_both_names_and_through_git() {
     assert_eq!(run(&elsewhere), run("git-register status"));
 }
 
-// REQ-INST-005: how it is today. Git does not start us for `git register --help`: it looks for the manual page
-// `git-register`, which there is none of. When a page is installed, this test is the one to change.
+// REQ-INST-005: Git looks for the manual itself. A failing viewer does not cause it to call the executable.
 #[test]
 fn git_answers_its_own_help_option_without_us() {
     let fixture = Fixture::with_store("sha1");

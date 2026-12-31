@@ -12,7 +12,7 @@ pub(super) struct Told {
     /// What the remotes answered from which it did not come, a sentence each.
     pub said: Vec<String>,
     /// What Git or a remote said, line by line. It comes from outside: it is for standard error alone.
-    pub git: Vec<String>,
+    git: Vec<(RemoteName, Vec<String>)>,
     /// What a person should know, a sentence each.
     pub notes: Vec<String>,
     /// Why something that was fetched and is not kept may still be in the store. A removal is of the whole store, so the last one
@@ -24,9 +24,28 @@ pub(super) struct Told {
 
 impl Told {
     /// Passes on what Git said, and gives the words of gitregister.
-    pub(super) fn failed(&mut self, failure: Failure) -> String {
-        self.git.extend(failure.git);
+    pub(super) fn failed(&mut self, remote: &RemoteName, failure: Failure) -> String {
+        self.git.push((remote.clone(), failure.git));
         failure.words
+    }
+
+    /// Each remote is tried once. Attribute every line if more than one failed, even
+    /// when another remote's words cannot be shown.
+    pub(super) fn git_lines(&mut self) -> Vec<String> {
+        let several = self.git.len() > 1;
+        let mut lines = Vec::new();
+        for (remote, words) in self.git.drain(..) {
+            if several {
+                lines.extend(
+                    words
+                        .iter()
+                        .map(|word| format!("{}: {word}", remote.as_str())),
+                );
+            } else {
+                lines.extend(words);
+            }
+        }
+        lines
     }
 
     /// Takes over what a person should know of a merge with a remote. What came with it is not said: nobody asked for that.

@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::candidates::Matched;
-use super::{About, Fate, Round, Unlisted};
+use super::{About, Fate, LookAt, Round, Unlisted};
 use crate::drain::chains::is_over_for_pair;
 use crate::drain::{
-    Before, Candidates, Family, Fault, Kind, Operation, Queued, Reflog, SessionState, Standing,
-    candidates, is_due,
+    Before, Candidates, Fault, Kind, Looked, Operation, Queued, Reflog, SessionState, Standing,
+    is_due,
 };
 use crate::event::{self, AbsolutePath, EventName, Phase};
 use crate::ids::{CommitId, SessionKey};
@@ -26,12 +26,24 @@ impl Case {
         let about = About::Commit(self.event.commit.clone());
         (Operation::Link, kind, Some(about))
     }
+
+    /// Whether its markers name no session. Then each that works in its worktree can have made it.
+    pub fn is_nameless(&self) -> bool {
+        self.event.markers.sessions().is_empty()
+    }
+
+    /// Whether there is a session that can have made the commit, as far as anybody knows.
+    pub fn has_candidates(&self) -> bool {
+        !self.candidates.sessions.is_empty() || !self.candidates.search.is_empty()
+    }
 }
 
 /// A round that has looked at the sessions to capture.
 #[derive(Debug, Clone)]
 pub struct Captured {
     pub(super) round: Round,
+    /// The answer to [`Captured::silent`].
+    pub(super) above: BTreeMap<SessionKey, Vec<SessionKey>>,
 }
 
 impl Captured {
@@ -43,45 +55,61 @@ impl Captured {
         commits.chain(self.round.replaced()).collect()
     }
 
+    /// The open sessions of which the shell says which sessions are above them, as in [`Family::above`]. A commit waits also for one
+    /// that only a marker named, when a session of its worktree started it, and nothing here says who that was. It is asked when
+    /// a commit is to wait and no session is known for which it does. Without an answer the commit is decided once more.
+    pub fn silent(&self) -> Vec<LookAt<'_>> {
+        let round = &self.round;
+        if round.is_paused {
+            return Vec::new();
+        }
+        let nothing = BTreeMap::new();
+        let fresh = round.fresh().into_iter().cloned().collect();
+        let mut commits = round.batch.commits.iter();
+        let is_unsure = |queued: &Queued<event::Commit>| {
+            let candidates = round.candidates(&queued.event);
+            let before = round.before(queued.name, &candidates, &fresh, &nothing);
+            before.is_decided && !before.is_awaited && !before.has_news
+        };
+        if !commits.any(is_unsure) {
+            return Vec::new();
+        }
+        let states = round.states.iter();
+        let silent = states.filter(|(_, state)| state.is_silent());
+        silent
+            .filter_map(|(session, _)| round.look_at(session, false))
+            .collect()
+    }
+
+    /// Takes the sessions above each of [`Captured::silent`].
+    pub fn with_above(self, above: BTreeMap<SessionKey, Vec<SessionKey>>) -> Captured {
+        Captured { above, ..self }
+    }
+
     /// Takes the ledger, or as much of it as was asked for.
     pub fn answer(self, ledger: &Ledger) -> Sorted<'_> {
         let mut round = self.round;
         round.hold_commits();
-        // The next round captures what had no room in this one, and a decision needs all of it.
-        let has_no_room = round.families.values().any(Family::has_no_room);
-        let ended = round.batch.sessions.iter();
-        let ended = ended.filter(|queued| queued.event.phase == Phase::End);
-        let ended: BTreeSet<SessionKey> =
-            ended.map(|queued| queued.event.session.clone()).collect();
+        // The next round captures what had no room in this one, and a decision needs all of it. That is so until each transcript had
+        // room in a round of this drain. An agent that writes on would hold up the others for as long as it writes.
+        let had_room = round.carried.settled.looked();
+        let has_no_room = round.families.iter().any(|(main, family)| {
+            let mut members = family.members(main);
+            members
+                .any(|(session, looked)| *looked == Looked::NoRoom && !had_room.contains(session))
+        });
+        let fresh: BTreeSet<SessionKey> = round.fresh().into_iter().cloned().collect();
+        // A pause suppresses the ancestry question in silent(). An unanswered question
+        // cannot establish that the last session a commit was waiting for has ended.
+        let deferred = round.is_paused && round.states.values().any(SessionState::is_silent);
         let mut cases = Vec::new();
         let commits = std::mem::take(&mut round.batch.commits);
         for Queued { name, event } in &commits {
             let candidates = round.candidates(event);
-            // What an agent writes while the drain runs reaches such a commit in the next one.
-            let has_waited = round.carried.waited.contains(name);
-            let has_news = |session: &SessionKey| {
-                let family = round.families.get(session);
-                ended.contains(session)
-                    || family.is_some_and(Family::is_new)
-                    || (!has_waited && round.news.contains(session))
-            };
-            let is_open = |session: &SessionKey| {
-                let state = round.states.get(session);
-                state.is_some_and(SessionState::is_open)
-            };
-            let is_decided = round.carried.is_handled(name, round.tried.as_ref());
-            // Another drain took it from those that wait, when it is not decided any more.
-            let is_waiting = is_decided && round.carried.has_waited(name);
-            let before = Before {
-                is_decided,
-                has_news: candidates.sessions.iter().any(has_news)
-                    || candidates.search.iter().any(has_news),
-                // Also when the states that say so could not be written: without news a drain decides once.
-                is_awaited: is_waiting
-                    || candidates.sessions.iter().any(is_open)
-                    || !candidates.search.is_empty(),
-            };
-            if !is_due(event.at, round.now, before) {
+            let before = round.before(*name, &candidates, &fresh, &self.above);
+            if deferred && before.is_decided && !before.is_awaited && !before.has_news {
+                round.fates.insert(*name, Fate::Kept);
+            } else if !is_due(event.at, round.now, before) {
                 round.fates.insert(*name, Fate::Waiting);
                 round.idle.insert(*name);
             } else if has_no_room {
@@ -105,9 +133,67 @@ impl Captured {
 }
 
 impl Round {
+    /// The sessions of which the events of this round bring news, and all above them: those that ended, and those with a new snapshot.
+    fn fresh(&self) -> BTreeSet<&SessionKey> {
+        let mut fresh = BTreeSet::new();
+        for queued in &self.batch.sessions {
+            if matches!(queued.event.phase, Phase::End | Phase::ChildEnd) {
+                fresh.insert(&queued.event.session);
+            }
+        }
+        for (main, family) in &self.families {
+            if fresh.contains(main) {
+                fresh.extend(family.line(main, main));
+            }
+            let new = family.members(main).filter(|(_, looked)| looked.is_new());
+            fresh.extend(new.flat_map(|(session, _)| family.line(main, session)));
+        }
+        fresh
+    }
+
+    /// What is known of the last decision of a commit. `fresh` are the sessions with news, and `above` has those above the sessions that
+    /// markers named.
+    fn before(
+        &self,
+        name: EventName,
+        candidates: &Candidates,
+        fresh: &BTreeSet<SessionKey>,
+        above: &BTreeMap<SessionKey, Vec<SessionKey>>,
+    ) -> Before {
+        // What an agent writes while the drain runs reaches such a commit in the next one.
+        let has_waited = self.carried.waited.contains(&name);
+        let has_news = |session: &SessionKey| {
+            fresh.contains(session) || (!has_waited && self.news.contains(session))
+        };
+        let is_open = |session: &SessionKey| {
+            let state = self.states.get(session);
+            state.is_some_and(SessionState::is_open)
+        };
+        let is_above = |session: &SessionKey| candidates.sessions.contains(session);
+        let is_decided = self.carried.is_handled(&name, self.tried.as_ref());
+        // Another drain took it from those that wait, when it is not decided any more.
+        let is_waiting = is_decided && self.carried.has_waited(&name);
+        Before {
+            is_decided,
+            has_news: (!has_waited && self.changed_files.contains(&name))
+                || candidates.sessions.iter().any(has_news)
+                || candidates.search.iter().any(has_news),
+            // Also when the states that say so could not be written: without news a drain decides once.
+            is_awaited: is_waiting
+                || candidates.sessions.iter().any(is_open)
+                || !candidates.search.is_empty()
+                || above.values().any(|above| above.iter().any(is_above)),
+        }
+    }
+
     /// The sessions that can have to do with a commit, as far as the states say that are known by now.
     pub(super) fn candidates(&self, commit: &event::Commit) -> Candidates {
-        let mut candidates = candidates(commit, &self.states, &self.worktrees);
+        let mut candidates = crate::drain::commits::candidates_with(
+            commit,
+            &self.states,
+            &self.worktrees,
+            &self.inferred,
+        );
         // The state file of such a session says something that this version cannot read.
         candidates
             .search
@@ -131,15 +217,12 @@ impl Round {
     /// Keeps every commit when not all sessions are known that can have made it: decided without them it would lose its
     /// links for good. Nothing is wrong with the events, so no try is counted.
     fn hold_commits(&mut self) {
-        let kind = self.unlisted.map(|why| match why {
-            Unlisted::Failed => Kind::State,
-            Unlisted::TooMany => Kind::Limit,
-        });
-        if let Some(kind) = kind {
-            self.lines.note(Operation::Link, kind, None);
-        } else if !self.holds_commits {
-            return;
-        }
+        let kind = match self.unlisted {
+            Some(Unlisted::Failed) => Kind::State,
+            Some(Unlisted::TooMany) => Kind::Limit,
+            None => return,
+        };
+        self.lines.note(Operation::Link, kind, None);
         for commit in std::mem::take(&mut self.batch.commits) {
             self.fates.insert(commit.name, Fate::Kept);
         }

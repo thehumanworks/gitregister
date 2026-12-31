@@ -5,7 +5,7 @@
 use std::fmt;
 
 use super::{Hook, Program};
-use crate::install::Change;
+use crate::install::{Change, Removal};
 
 const BEGIN: &str = "# >>> gitregister >>>";
 const END: &str = "# <<< gitregister <<<";
@@ -52,17 +52,6 @@ impl fmt::Display for Reason {
 }
 
 impl std::error::Error for Reason {}
-
-/// What becomes of a hook file that the lines are removed from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Removal {
-    /// The file has no lines of `init`.
-    Unchanged,
-    /// The file gets these bytes.
-    Write(Vec<u8>),
-    /// The file has nothing but what `init` wrote.
-    Delete,
-}
 
 /// What is at the place of a hook file, as far as it matters to the choice of a way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,13 +126,19 @@ pub fn remove(file: &[u8]) -> Result<Removal, Reason> {
     })
 }
 
-/// The program that the lines of `init` in a hook file look for, if they are there and are those that this version writes.
+/// The program that the lines of `init` in a hook file look for, if they are lines that `init` writes or wrote.
 pub fn program(file: &[u8], hook: Hook) -> Option<Program> {
     let marked = Marked::find(file).ok()??;
     let between = std::str::from_utf8(marked.between).ok()?;
-    let (_, statements) = between.split_once('\n')?;
+    let (note, statements) = between.split_once('\n')?;
     let program = Program::read(statements)?;
-    (add(Some(file), hook, &program) == Ok(Change::Unchanged)).then_some(program)
+    // Before D110 pre-push discarded its input. Recognize the exact old block for upgrades.
+    let previous = hook == Hook::PrePush
+        && matches!(note, OWN | ADDED)
+        && statements
+            .strip_suffix('\n')
+            .is_some_and(|body| body == program.run(&hook.arguments(), "</dev/null ").join("\n"));
+    (previous || add(Some(file), hook, &program) == Ok(Change::Unchanged)).then_some(program)
 }
 
 /// A file in five parts: the marker lines, and what is before, between and after them.

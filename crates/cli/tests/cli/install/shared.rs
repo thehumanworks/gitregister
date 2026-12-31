@@ -189,8 +189,8 @@ fn init_says_when_the_shared_lines_do_not_work() {
             let failed = lines(&ran.out, "not possible");
             assert_eq!(failed.len(), broken, "{}", ran.out);
             let left = lines(&ran.out, "left").into_iter();
-            // There is no Antigravity in this home, which a run that asks for agents says too.
-            let left = left.filter(|line| !line.contains("/.gemini/"));
+            // Neither Antigravity nor Pi is in this home, which a run that asks for agents says too.
+            let left = left.filter(|line| !line.contains("/.gemini/") && !line.contains("/.pi/"));
             assert_eq!(left.count(), 4 - broken);
             for line in failed {
                 assert!(line.contains(&format!("'{again}'")), "{line}");
@@ -300,7 +300,10 @@ fn a_hook_that_the_shared_directory_lacks_goes_into_the_configuration() {
     let ([_first, second], shared) = two("--global");
     fs::remove_file(format!("{shared}/post-commit")).unwrap();
     let hooks = crate::everything(&shared);
-    let (found, fix) = ("post-commit is not installed", "gitregister init");
+    let (found, fix) = (
+        "post-commit is not installed",
+        "gitregister init --no-agents",
+    );
     let ran = second.run(&["doctor"]);
     expect(&ran, "git hooks", "fail", found, Some(fix));
     let out = second.ok(&["init", "--no-agents"]);

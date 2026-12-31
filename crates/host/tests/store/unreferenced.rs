@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use register_core::ids::CommitId;
 use register_core::plan::{StorePlan, Word};
-use register_host::{Leftover, Limits, Locked, RealHost, Store, StoreError};
+use register_host::{Host, Leftover, Limits, Locked, RealHost, Store, StoreError};
 use register_kernel::names::{remote_session_ref, session_ref};
 
 use crate::make::{adding, at, link, manifest, redacted, session, snapshot};
@@ -278,8 +278,36 @@ fn what_could_not_be_done_is_an_error() {
     assert!(fixture.store().unreached().unwrap().is_some());
 }
 
-// REQ-PRIV-002, REQ-STORE-003, DECISIONS D89: without locks a crash report goes at any age, because nobody reads one. Every pack
-// stays, and the file that keeps one, whoever wrote it: Git is not asked to delete anything.
+/// The store steps of repair on the person's word, for fixtures where the session ref is already gone (D94).
+/// The CLI test what_ends_a_removal_left_nothing_of_the_session covers the announcement and deletion note.
+fn recover(store: &mut Store<'_, impl Host>) -> Result<(), StoreError> {
+    store.probe_gc()?;
+    let tidied = store.tidy_undisturbed()?;
+    if let Some(error) = tidied.problem {
+        return Err(error);
+    }
+    assert!(tidied.without_index.is_empty());
+    store.unkeep()
+}
+
+/// Even when the prune or the check fails, release the ledger's lock file.
+fn prune(host: &mut RealHost, fixture: &Fixture) -> Result<(), StoreError> {
+    let mut store = Store::new(host, &fixture.layout, Limits::default());
+    let lock = format!("{}/refs/register/ledger.lock", fixture.layout.store());
+    store.start_removal()?;
+    assert!(fs::exists(&lock).unwrap());
+    let checked = store
+        .remove_no_objects()
+        .and_then(|_| store.prune_now())
+        .and_then(|()| store.unreached());
+    store.end_removal()?;
+    assert!(!fs::exists(&lock).unwrap());
+    assert_eq!(checked?, None);
+    Ok(())
+}
+
+// REQ-PRIV-002, REQ-STORE-003, DECISIONS D94: without locks the pack, its keep file and a crash report all wait
+// for repair on the person's word.
 #[test]
 fn without_locks_every_object_and_every_kept_pack_stays() {
     let mut fixture = Fixture::new("sha1");
@@ -289,6 +317,7 @@ fn without_locks_every_object_and_every_kept_pack_stays() {
     let gone = commit_with(&store, 2, MARKER);
     git_with(&store, &["repack", "-q", "-a", "-d"], b"");
     let pack = packs(&store, ".pack").remove(0);
+    let bytes = fs::read(&pack).unwrap();
     let keep = pack.replace(".pack", ".keep");
     let crash = format!("{store}/fast_import_crash_77");
     plant::object(&store, "blob", b"of a writer that no ref names yet");
@@ -301,17 +330,24 @@ fn without_locks_every_object_and_every_kept_pack_stays() {
         let mut watched = Watched::new(host(&fixture.code));
         let mut own = Store::new(&mut watched, &fixture.layout, Limits::default());
         assert_eq!(own.remove_unreferenced(Locked::Unsupported), Ok(()));
-        assert!(!watched.log.iter().any(|call| call.contains(" gc ")));
+        assert!(watched.git.is_empty());
+        assert!(watched.log.is_empty());
+        assert_eq!(fs::read(&pack).unwrap(), bytes);
         assert_eq!(fs::read_to_string(&keep).unwrap(), reason);
-        assert!(!fs::exists(&crash).unwrap(), "{reason}");
+        assert_eq!(fs::read_to_string(&crash).unwrap(), MARKER);
     }
     fs::remove_file(&graph).unwrap();
     assert!(everything(&store) == before);
     assert_eq!(fixture.store().still_here(&set([&gone])), Ok(set([&gone])));
+    recover(&mut fixture.store()).unwrap();
+    assert!(!fs::exists(&crash).unwrap());
+    assert!(!fs::exists(&keep).unwrap());
+    prune(&mut host(&fixture.code), &fixture).unwrap();
+    assert!(is_clean(&mut host(&fixture.code), &fixture, &kept));
 }
 
-// REQ-PRIV-002, REQ-STORE-007: a pack without its index can hold what is to go, and no Git reads it. It gets the index, so what
-// nothing leads to goes in the same run, or is seen where nobody has the lock. The ref can lead into that pack too.
+// REQ-PRIV-002, REQ-STORE-007: a pack without its index can hold what is to go and what a ref needs.
+// With locks the removal gives it the index and prunes it. Without locks repair does both (D94).
 #[test]
 fn what_is_in_a_pack_without_its_index_goes() {
     for git in gits() {
@@ -327,19 +363,32 @@ fn what_is_in_a_pack_without_its_index_goes() {
             for index in packs(&store, ".idx") {
                 fs::remove_file(index).unwrap();
             }
-            let mut own = site.host();
+            let pack = packs(&store, ".pack").remove(0);
+            let bytes = fs::read(&pack).unwrap();
+            let mut own = Watched::new(site.host());
             let mut of_store = Store::new(&mut own, &site.fixture.layout, Limits::default());
             assert_eq!(of_store.remove_unreferenced(lock), Ok(()));
-            assert_eq!(of_store.has_commit(&gone), Ok(lock != Locked::Held));
-            let is_clean = is_clean(&mut own, &site.fixture, &kept);
-            assert_eq!(is_clean, lock == Locked::Held);
+            if lock == Locked::Unsupported {
+                assert!(own.git.is_empty());
+                assert!(own.log.is_empty());
+                assert_eq!(fs::read(&pack).unwrap(), bytes);
+                assert!(packs(&store, ".idx").is_empty());
+                let mut of_store = Store::new(&mut own, &site.fixture.layout, Limits::default());
+                recover(&mut of_store).unwrap();
+                assert_eq!(of_store.has_commit(&gone), Ok(true));
+                assert!(!is_clean(&mut own.inner, &site.fixture, &kept));
+                prune(&mut own.inner, &site.fixture).unwrap();
+            }
+            let mut of_store = Store::new(&mut own, &site.fixture.layout, Limits::default());
+            assert_eq!(of_store.has_commit(&gone), Ok(false));
+            assert!(is_clean(&mut own.inner, &site.fixture, &kept));
             assert_eq!(packs(&store, ".idx").len(), packs(&store, ".pack").len());
         }
     }
 }
 
-// REQ-PRIV-002: a crash report holds a part of what was written. Without locks a young one is no leftover of a write, and a
-// removal takes it all the same, or says that it could not.
+// REQ-PRIV-002, D94: a young crash report can hold part of a transcript. Without locks repair on the person's
+// word takes it away or says why it could not. The check of the store names one that stays.
 #[test]
 fn a_young_crash_report_that_stays_is_told() {
     let fixture = Fixture::new("sha1");
@@ -350,19 +399,32 @@ fn a_young_crash_report_that_stays_is_told() {
     let run = |fault| {
         fs::write(&crash, MARKER).unwrap();
         let mut watched = Watched::new(host(&fixture.code));
-        watched.time = Some(register_host::Host::now(&host(&fixture.code)));
+        watched.time = Some(host(&fixture.code).now());
         watched.fault = fault;
         let mut own = Store::new(&mut watched, &fixture.layout, Limits::default());
-        let done = own.remove_unreferenced(Locked::Unsupported);
+        assert_eq!(own.remove_unreferenced(Locked::Unsupported), Ok(()));
+        assert_eq!(fs::read_to_string(&crash).unwrap(), MARKER);
+        let done = recover(&mut own);
         let call = format!("remove {crash}");
         let at = watched.log.iter().position(|one| *one == call);
         (done, at.unwrap() + 1)
     };
     let (done, at) = run(None);
     assert_eq!(done, Ok(()));
+    assert!(!fs::exists(&crash).unwrap());
     let (done, _) = run(Some((at, Fault::Fails)));
     assert!(matches!(done, Err(StoreError::Host(_))), "{done:?}");
-    assert!(fs::exists(&crash).unwrap());
+    assert_eq!(fs::read_to_string(&crash).unwrap(), MARKER);
+    let mut own = host(&fixture.code);
+    let mut of_store = Store::new(&mut own, &fixture.layout, Limits::default());
+    assert!(
+        of_store
+            .unreached()
+            .unwrap()
+            .unwrap()
+            .files
+            .contains(&crash)
+    );
 }
 
 // REQ-PRIV-002, REQ-STORE-007: nothing of a session is in the directory of a signature. One that cannot be taken away does not keep
@@ -395,7 +457,8 @@ fn a_directory_of_a_signature_that_stays_keeps_no_removal_open() {
     }
 }
 
-// REQ-PRIV-002: whichever call fails, it is told, or nothing of the session is left all the same.
+// REQ-PRIV-002: inject a failure at each call of the removal with locks, and each call of recovery
+// before the ledger lock file without them. The CLI tests of purge/lockless cover kills during the prune.
 #[test]
 fn a_removal_in_which_one_call_fails_says_so() {
     let fixture = Fixture::new("sha1");
@@ -404,11 +467,8 @@ fn a_removal_in_which_one_call_fails_says_so() {
     point(&store, 1, &kept);
     let odd = ["fast_import_crash_77", "objects/pack/tmp_pack_Ab12"];
     for lock in [Locked::Held, Locked::Unsupported] {
-        let (mut calls, mut failed) = (1, 0);
+        let mut failed = 0;
         for call in 1.. {
-            if call > calls {
-                break;
-            }
             commit_with(&store, 2, MARKER);
             fs::create_dir_all(format!("{store}/objects/pack")).unwrap();
             for name in odd {
@@ -417,26 +477,38 @@ fn a_removal_in_which_one_call_fails_says_so() {
             let mut watched = Watched::new(host(&fixture.code));
             watched.fault = Some((call, Fault::Fails));
             let mut own = Store::new(&mut watched, &fixture.layout, Limits::default());
-            let done = own.remove_unreferenced(lock);
-            calls = watched.calls;
+            let done = if lock == Locked::Unsupported {
+                assert_eq!(own.remove_unreferenced(lock), Ok(()));
+                assert!(watched.git.is_empty());
+                assert!(watched.log.is_empty());
+                for name in odd {
+                    assert_eq!(
+                        fs::read_to_string(format!("{store}/{name}")).unwrap(),
+                        MARKER
+                    );
+                }
+                let mut own = Store::new(&mut watched, &fixture.layout, Limits::default());
+                recover(&mut own).and_then(|()| prune(&mut watched.inner, &fixture))
+            } else {
+                own.remove_unreferenced(lock)
+            };
             if done.is_err() {
+                assert!(watched.calls >= call, "{lock:?} {call}: {done:?}");
                 failed += 1;
                 continue;
             }
-            // Without locks the objects stay, and the caller finds them.
-            let is_clean = is_clean(&mut host(&fixture.code), &fixture, &kept);
-            assert_eq!(is_clean, lock == Locked::Held);
-            // Nothing of a session is in the directories of signatures. When the look at them fails, the rest goes on as if no call
-            // had failed, and without locks that lets a young pack stay.
-            let of_signatures = format!("list {}/signing", fixture.layout.register());
-            let is_of_signatures = watched.log.get(call - 1) == Some(&of_signatures);
+            assert!(is_clean(&mut host(&fixture.code), &fixture, &kept));
             for name in odd {
-                let is_young = is_of_signatures && lock != Locked::Held && name == odd[1];
-                let is_there = fs::exists(format!("{store}/{name}")).unwrap();
-                assert_eq!(is_there, is_young, "{call}: {name}");
+                assert!(
+                    !fs::exists(format!("{store}/{name}")).unwrap(),
+                    "{call}: {name}"
+                );
+            }
+            if watched.calls < call {
+                assert!(failed > 3, "{failed} of {}", watched.calls);
+                break;
             }
         }
-        assert!(failed > 3, "{failed} of {calls}");
     }
 }
 

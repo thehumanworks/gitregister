@@ -1,0 +1,19 @@
+{
+  "session": "pi:demo-1",
+  "parent": null,
+  "provider": {"kind":"pi","agent":"pi","client":null,"model":"garden-1","version":null},
+  "cwd": "/work",
+  "started": 2,
+  "ended": 10,
+  "prompts": 1,
+  "responses": 2,
+  "tools": 3,
+  "tokens": 37,
+  "otherLines": 5,
+  "edits": [{"at":3,"path":"/work/beans"},{"at":3,"path":"/work/peas"}],
+  "calls": [{"start":6,"end":9,"cwd":"/work","command":"git commit -m plant","output":["abcdef1"]}],
+  "directories": ["/work"],
+  "partial": false,
+  "title": "The garden",
+  "prompt": {"start":"Plant\nbeans","bytes":11}
+}

@@ -8,7 +8,7 @@ use register_core::json;
 use register_core::record::{Prompt, Provider};
 
 use crate::entry::len;
-use crate::{AdapterError, Entry, Known, antigravity, claude, codex, generic};
+use crate::{AdapterError, Entry, Known, antigravity, claude, codex, generic, pi};
 
 /// How a file begins that is compressed with zstd (RFC 8878, section 3.1.1).
 const ZSTD: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
@@ -24,13 +24,18 @@ pub enum Format {
     CodexJsonl,
     /// A transcript of Antigravity (FORMATS section 5.5). It does not state its session: see [`Known`].
     AntigravityJsonl,
+    /// A Pi coding agent session file.
+    PiJsonl,
 }
 
 impl Format {
     /// Whether a transcript names its session. The ID of any other is given with the file: see [`Known`].
     pub fn states_session(self) -> bool {
         match self {
-            Format::GenericJsonl | Format::ClaudeCodeJsonl | Format::CodexJsonl => true,
+            Format::GenericJsonl
+            | Format::ClaudeCodeJsonl
+            | Format::CodexJsonl
+            | Format::PiJsonl => true,
             Format::AntigravityJsonl => false,
         }
     }
@@ -42,6 +47,7 @@ impl Format {
             Format::ClaudeCodeJsonl => "claude-code-jsonl",
             Format::CodexJsonl => "codex-jsonl",
             Format::AntigravityJsonl => "antigravity-jsonl",
+            Format::PiJsonl => "pi-jsonl",
         }
     }
 
@@ -52,6 +58,7 @@ impl Format {
             Format::ClaudeCodeJsonl,
             Format::CodexJsonl,
             Format::AntigravityJsonl,
+            Format::PiJsonl,
         ]
         .into_iter()
         .find(|format| format.as_str() == name)
@@ -109,15 +116,22 @@ impl fmt::Debug for Header {
     }
 }
 
-/// The format of a transcript, by its first lines: the header of the generic format; or the start of a Codex thread or a
+/// Whether a file is compressed with zstd, as Codex leaves its older ones. No reader takes it before somebody has unpacked it.
+pub fn is_compressed(bytes: &[u8]) -> bool {
+    bytes.starts_with(&ZSTD)
+}
+
+/// The format of a transcript, by its first lines: the header of the generic format or Pi; or the start of a Codex thread or a
 /// step of Antigravity as the first object, or a message of Claude Code, among the first 1,000 lines. The version of the
 /// format is not looked at: a newer one is recognised here, and refused with that reason when it is read. A compressed file
 /// has none.
 pub fn detect(bytes: &[u8], limits: Limits) -> Option<Format> {
-    if bytes.starts_with(&ZSTD) {
+    if is_compressed(bytes) {
         None
     } else if generic::is_generic(bytes, limits) {
         Some(Format::GenericJsonl)
+    } else if pi::is_pi(bytes, limits) {
+        Some(Format::PiJsonl)
     } else if codex::is_codex(bytes, limits) {
         Some(Format::CodexJsonl)
     } else if antigravity::is_antigravity(bytes, limits) {
@@ -141,12 +155,30 @@ enum Reader<'a> {
     Claude(claude::Reader<'a>),
     Codex(codex::Reader<'a>),
     Antigravity(Box<antigravity::Reader<'a>>),
+    Pi(pi::Reader<'a>),
 }
 
 /// The entries of a transcript in a `format` that states its session. A compressed file is refused in every format, so that
 /// the person is told so also when `detect` finds none.
 pub fn entries(format: Format, bytes: &[u8], limits: Limits) -> Result<Entries<'_>, AdapterError> {
     entries_known(format, bytes, limits, Known::default())
+}
+
+/// The session key that the header of `entries_known` would give.
+pub fn session_known(
+    format: Format,
+    bytes: &[u8],
+    limits: Limits,
+    known: Known<'_>,
+) -> Result<SessionKey, AdapterError> {
+    // For Claude Code the first turn fixes the identity. Indexing the rest of
+    // the file adds only a cleaned model to the header. Keep the usual refusal
+    // of compressed files, even when a later line looks like a conversation.
+    if format == Format::ClaudeCodeJsonl && !is_compressed(bytes) {
+        return Ok(claude::initial_header(bytes, limits)?.session);
+    }
+    let entries = entries_known(format, bytes, limits, known)?;
+    Ok(entries.header().session.clone())
 }
 
 /// The entries of a transcript in any `format`, with what is known of it from outside its bytes. A format that states its
@@ -157,13 +189,14 @@ pub fn entries_known<'a>(
     limits: Limits,
     known: Known<'_>,
 ) -> Result<Entries<'a>, AdapterError> {
-    if bytes.starts_with(&ZSTD) {
+    if is_compressed(bytes) {
         return Err(AdapterError::Compressed);
     }
     let reader = match format {
         Format::GenericJsonl => Reader::Generic(generic::Reader::new(bytes, limits)?),
         Format::ClaudeCodeJsonl => Reader::Claude(claude::Reader::new(bytes, limits)?),
         Format::CodexJsonl => Reader::Codex(codex::Reader::new(bytes, limits)?),
+        Format::PiJsonl => Reader::Pi(pi::Reader::new(bytes, limits)?),
         Format::AntigravityJsonl => {
             Reader::Antigravity(Box::new(antigravity::Reader::new(bytes, limits, known)?))
         }
@@ -175,7 +208,7 @@ pub fn entries_known<'a>(
 /// in. They are for the exclusion of a session (`register.exclude`): a call that failed, or whose result is missing, can
 /// have written the file, and its arguments hold text of the file either way.
 ///
-/// `Entry::files` has only what is evidence. For every format but Antigravity this is the same.
+/// `Entry::files` keeps only link evidence. Here a path counts independently of that decision.
 pub fn tried_files<'a>(
     format: Format,
     bytes: &'a [u8],
@@ -184,19 +217,33 @@ pub fn tried_files<'a>(
 ) -> Result<impl Iterator<Item = (String, Option<Arc<str>>)> + 'a, AdapterError> {
     let entries = entries_known(format, bytes, limits, known)?;
     let cwd = entries.header().cwd.clone();
-    let is_own = format == Format::AntigravityJsonl;
-    let own = is_own.then(|| antigravity::edits(bytes, limits));
-    let own = own
+    let claude = (format == Format::ClaudeCodeJsonl)
+        .then(|| claude::edits(bytes, limits, cwd.clone()))
+        .into_iter()
+        .flatten();
+    let codex = (format == Format::CodexJsonl).then(|| codex::edits(bytes, limits));
+    let antigravity =
+        (format == Format::AntigravityJsonl).then(|| antigravity::edits(bytes, limits));
+    let pi = (format == Format::PiJsonl).then(|| pi::edits(bytes, limits));
+    let own = codex
         .into_iter()
         .flatten()
+        .chain(antigravity.into_iter().flatten())
+        .chain(pi.into_iter().flatten())
         .map(move |path| (path, cwd.clone()));
-    let written = (!is_own).then_some(entries).into_iter().flatten();
+    // A generic file already lists edits. Claude Code also reports observed changes of a shell command.
+    let use_entries = matches!(format, Format::GenericJsonl | Format::ClaudeCodeJsonl);
+    let written = use_entries
+        .then_some(entries)
+        .into_iter()
+        .flatten()
+        .filter(move |entry| format == Format::GenericJsonl || entry.shell);
     let written = written.flat_map(|entry| {
         let cwd = entry.cwd;
         let files = entry.files.into_iter();
         files.map(move |path| (path, cwd.clone()))
     });
-    Ok(own.chain(written))
+    Ok(claude.chain(own).chain(written))
 }
 
 impl Entries<'_> {
@@ -207,6 +254,7 @@ impl Entries<'_> {
             Reader::Claude(reader) => reader.header(),
             Reader::Codex(reader) => reader.header(),
             Reader::Antigravity(reader) => reader.header(),
+            Reader::Pi(reader) => reader.header(),
         }
     }
 
@@ -218,13 +266,15 @@ impl Entries<'_> {
             Reader::Claude(reader) => reader.other_lines(),
             Reader::Codex(reader) => reader.other_lines(),
             Reader::Antigravity(reader) => reader.other_lines(),
+            Reader::Pi(reader) => reader.other_lines(),
         }
     }
 
-    /// The tokens so far that a line stated which is no entry. Only Antigravity has such lines (FORMATS section 5.5).
+    /// Tokens stated so far on lines without an entry.
     pub(crate) fn other_tokens(&self) -> Option<u64> {
         match &self.0 {
             Reader::Antigravity(reader) => reader.other_tokens(),
+            Reader::Pi(reader) => reader.other_tokens(),
             Reader::Generic(_) | Reader::Claude(_) | Reader::Codex(_) => None,
         }
     }
@@ -237,6 +287,7 @@ impl Entries<'_> {
             Reader::Claude(reader) => (reader.title(), reader.prompt()),
             Reader::Codex(reader) => (reader.title(), reader.prompt()),
             Reader::Antigravity(reader) => (reader.title(), reader.prompt()),
+            Reader::Pi(reader) => (reader.title(), reader.prompt()),
         };
         Some((title.map(str::to_string), prompt.cloned()))
     }
@@ -249,7 +300,13 @@ impl Entries<'_> {
             Reader::Generic(_) | Reader::Antigravity(_) => 0,
             Reader::Claude(reader) => reader.unpaired(),
             Reader::Codex(reader) => reader.unpaired(),
+            Reader::Pi(reader) => reader.unpaired(),
         }
+    }
+
+    /// Whether Pi omitted calls or their arguments from its nested tool records.
+    pub(crate) fn incomplete_tools(&self) -> bool {
+        matches!(&self.0, Reader::Pi(reader) if reader.incomplete_tools())
     }
 }
 
@@ -262,6 +319,7 @@ impl Iterator for Entries<'_> {
             Reader::Claude(reader) => reader.next(),
             Reader::Codex(reader) => reader.next(),
             Reader::Antigravity(reader) => reader.next(),
+            Reader::Pi(reader) => reader.next(),
         }
     }
 }

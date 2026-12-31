@@ -1,5 +1,7 @@
 //! The machine itself.
 
+mod paths;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
@@ -15,7 +17,7 @@ use crate::code_commands::{InOwn, OfSignature};
 use crate::discover::{Asked, TIME_TO_LOOK};
 use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
 use crate::forge::{self, Bounds};
-use crate::process::{Ended, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
+use crate::process::{Capture, Ended, Fetch, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
 use crate::reader::{Question, Readers};
 use crate::{
     EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
@@ -27,6 +29,7 @@ use store::Removal;
 #[derive(Debug)]
 pub struct RealHost {
     cwd: PathBuf,
+    paths: paths::Paths,
     environment: Environment,
     self_exe: PathBuf,
     /// Git and the repository, once they were looked for.
@@ -44,6 +47,8 @@ pub struct RealHost {
     patience: Duration,
     /// How long Git may take to find the repositories of a hook.
     time_to_look: Duration,
+    /// An upper bound on each fetch into the store, including a helper that has stalled.
+    time_to_fetch: Duration,
     /// How long the command has waited for others. None when no person typed it.
     waits: Option<Waits>,
 }
@@ -58,6 +63,7 @@ impl RealHost {
     ) -> RealHost {
         RealHost {
             cwd,
+            paths: paths::Paths::default(),
             environment: Environment::new(env, mode),
             self_exe,
             found: None,
@@ -67,6 +73,7 @@ impl RealHost {
             readers: Readers::default(),
             patience: PATIENCE,
             time_to_look: TIME_TO_LOOK,
+            time_to_fetch: Duration::from_secs(10 * 60),
             waits: (mode == Mode::Foreground).then(Waits::default),
         }
     }
@@ -80,6 +87,14 @@ impl RealHost {
     pub fn with_time_to_look(self, time_to_look: Duration) -> RealHost {
         RealHost {
             time_to_look,
+            ..self
+        }
+    }
+
+    /// Gives one fetch a different deadline, for tests with a stalled remote.
+    pub fn with_time_to_fetch(self, time_to_fetch: Duration) -> RealHost {
+        RealHost {
+            time_to_fetch,
             ..self
         }
     }
@@ -192,7 +207,21 @@ impl RealHost {
 
     /// How long the command has waited for others. None when no person typed it, so that nobody is told.
     pub fn waits(&mut self) -> Option<&mut Waits> {
-        self.waits.as_mut()
+        if self.environment.automatic.is_some() {
+            None
+        } else {
+            self.waits.as_mut()
+        }
+    }
+
+    /// Gives the children of an automatic sync no opportunity to prompt. The next remote of a
+    /// command that a person typed can be in the foreground again.
+    pub fn automatic(&mut self, enabled: bool) {
+        self.environment.automatic = enabled.then_some(false);
+        if enabled {
+            let read = self.git(Repo::Code, &["config", "--get", "core.sshCommand"], b"");
+            self.environment.automatic = Some(!read.is_ok_and(|answer| answer.status == 0));
+        }
     }
 
     /// Removes everything that gitregister has in the repository. The caller has the lock of the store. What is not there
@@ -382,7 +411,7 @@ impl RealHost {
         args: &[&str],
         stdin: &[u8],
         late: Option<Late<'_>>,
-        stdout: &mut Vec<u8>,
+        (capture, stdout): (Capture, &mut Vec<u8>),
     ) -> Result<Ended, HostError> {
         code_commands::check(repo, args)?;
         let transport = code_commands::transport(repo, args);
@@ -471,7 +500,14 @@ impl RealHost {
                 }
                 if code_commands::writes(args) {
                     self.end_readers();
-                    if let Some(lock) = self.lock_of_store(&layout)? {
+                    let lock = self.lock_of_store(&layout)?;
+                    if args.contains(&"fast-import") {
+                        let objects = format!("{}/objects", layout.store());
+                        let input = files::import_input(Path::new(&objects), stdin).map_err(
+                            HostError::io("prepare input for git fast-import in", &objects),
+                        )?;
+                        lent = Lent::Import { input, lock };
+                    } else if let Some(lock) = lock {
                         // This one starts no program and reads no input, and why it ended is needed.
                         lent = match args.contains(&"index-pack") && stdin.is_empty() {
                             true => Lent::Input(lock),
@@ -482,7 +518,15 @@ impl RealHost {
             }
         }
         command.args(args);
-        let ended = capture_into(command, "git", stdin, lent, late, stdout)?;
+        let limit =
+            matches!(transport, Some(Operation::Fetch | Operation::FetchAlone)).then(|| Fetch {
+                time: self.time_to_fetch,
+                // Also covers redirected input and output. An automatic round cannot ask a question.
+                foreground: self.waits.is_some()
+                    && self.environment.automatic.is_none()
+                    && File::open("/dev/tty").is_ok(),
+            });
+        let ended = capture_into(command, "git", stdin, lent, late, (capture, stdout), limit)?;
         drop(part);
         if let Some(path) = printed {
             *stdout = files::read(Path::new(&path), &path, MAX_OUTPUT_BYTES)?;
@@ -507,9 +551,32 @@ fn counted<'w>(
 }
 
 impl Host for RealHost {
+    fn blame(&mut self, args: &[&str]) -> Result<Output, HostError> {
+        if !code_commands::is_blame(args) {
+            return self.git(Repo::Code, args, b"");
+        }
+        let mut stdout = Vec::new();
+        let ended = self.git_to(Repo::Code, args, b"", None, (Capture::Blame, &mut stdout))?;
+        Ok(ended.with(stdout))
+    }
+
+    fn reflog_actions(&mut self, head: &str, newest: usize) -> Result<Output, HostError> {
+        let count = format!("--max-count={newest}");
+        let args = crate::host::reflog_actions(head, &count);
+        let mut stdout = Vec::new();
+        let ended = self.git_to(
+            Repo::Code,
+            &args,
+            b"",
+            None,
+            (Capture::Actions, &mut stdout),
+        )?;
+        Ok(ended.with(stdout))
+    }
+
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
         let mut stdout = Vec::new();
-        let ended = self.git_to(repo, args, stdin, None, &mut stdout)?;
+        let ended = self.git_to(repo, args, stdin, None, (Capture::All, &mut stdout))?;
         Ok(ended.with(stdout))
     }
 
@@ -525,7 +592,7 @@ impl Host for RealHost {
             after: self.patience,
             tell: waits,
         };
-        let ended = self.git_to(repo, args, stdin, Some(late), &mut stdout)?;
+        let ended = self.git_to(repo, args, stdin, Some(late), (Capture::All, &mut stdout))?;
         Ok(ended.with(stdout))
     }
 
@@ -536,7 +603,7 @@ impl Host for RealHost {
         stdin: &[u8],
         printed: &mut Vec<u8>,
     ) -> Result<i32, HostError> {
-        let ended = self.git_to(repo, args, stdin, None, printed)?;
+        let ended = self.git_to(repo, args, stdin, None, (Capture::All, printed))?;
         Ok(ended.status)
     }
 
@@ -606,6 +673,38 @@ impl Host for RealHost {
         self.written("write", path, done)
     }
 
+    fn create_directory(&mut self, path: &str) -> Result<bool, HostError> {
+        self.before_write("create", path)?;
+        let made = files::create_directory(&self.at(path));
+        self.written("create", path, made)
+    }
+
+    fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.before_content(directory)?;
+        self.before_content(path)?;
+        let register = self.register_around(path);
+        let written = files::write_from(
+            &self.at(directory),
+            &self.at(path),
+            bytes,
+            register.as_deref(),
+        );
+        self.written("write", path, written)
+    }
+
+    fn remove_temporaries(&mut self, directory: &str, age: u64) -> Result<u64, HostError> {
+        self.before_change(directory)?;
+        let at = self.at(directory);
+        if files::metadata(&at)
+            .map_err(HostError::io("look at", directory))?
+            .kind
+            != EntryKind::Dir
+        {
+            return Ok(0);
+        }
+        files::remove_temporaries(&at, self.now(), age).map_err(HostError::io("remove", directory))
+    }
+
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
         self.before_write("create", path)?;
         let done = files::create_unsynced(&self.at(path), bytes);
@@ -669,6 +768,11 @@ impl Host for RealHost {
         })
     }
 
+    fn remove_if_present(&mut self, path: &str) -> Result<bool, HostError> {
+        self.before_change(path)?;
+        files::remove_if_present(&self.at(path)).map_err(HostError::io("remove", path))
+    }
+
     fn remove_file(&mut self, path: &str) -> Result<(), HostError> {
         self.before_change(path)?;
         files::remove(&self.at(path)).map_err(HostError::io("remove", path))
@@ -712,11 +816,11 @@ impl Host for RealHost {
     }
 
     fn resolve(&mut self, path: &str) -> Result<String, HostError> {
-        files::resolve(&self.at(path), path)
+        self.paths.ask(self.at(path), path, files::resolve)
     }
 
     fn read_link(&mut self, path: &str) -> Result<String, HostError> {
-        files::read_link(&self.at(path), path)
+        self.paths.ask(self.at(path), path, files::read_link)
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {

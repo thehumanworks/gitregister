@@ -4,13 +4,16 @@
 mod add;
 mod layout;
 mod named;
+mod pi;
 mod remove;
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use super::{Change, Program};
+use super::{Change, Program, Removal};
 use crate::json::{JsonError, Limits, Located, Shape, locate};
+
+pub use pi::extension as pi_extension;
 
 /// Where the events are in the file of an agent.
 enum Place {
@@ -18,6 +21,8 @@ enum Place {
     Groups(Option<&'static str>),
     /// Under the name of a hook at the top. An event has the handlers.
     Named,
+    /// Pi discovers a JavaScript file in its extensions directory.
+    Extension,
 }
 
 /// The key at the top of Claude Code's `settings.json` that holds the hooks.
@@ -41,11 +46,17 @@ pub enum Agent {
     ClaudeCode,
     Codex,
     Antigravity,
+    Pi,
 }
 
 impl Agent {
     /// Every agent program whose hooks `init` installs.
-    pub const ALL: [Agent; 3] = [Agent::ClaudeCode, Agent::Codex, Agent::Antigravity];
+    pub const ALL: [Agent; 4] = [
+        Agent::ClaudeCode,
+        Agent::Codex,
+        Agent::Antigravity,
+        Agent::Pi,
+    ];
 
     /// The provider name, which `--agent` and `gitregister hook agent` take.
     pub fn name(self) -> &'static str {
@@ -53,6 +64,7 @@ impl Agent {
             Agent::ClaudeCode => "claude-code",
             Agent::Codex => "codex",
             Agent::Antigravity => "antigravity",
+            Agent::Pi => "pi",
         }
     }
 
@@ -61,13 +73,14 @@ impl Agent {
         match self {
             Agent::ClaudeCode | Agent::Codex => &Event::ALL,
             Agent::Antigravity => &named::EVENTS,
+            Agent::Pi => &pi::EVENTS,
         }
     }
 
     /// The seconds that `init` gives a handler in the file, or none where it leaves that to the agent.
     pub fn timeout(self) -> Option<u64> {
         match self {
-            Agent::ClaudeCode | Agent::Codex => None,
+            Agent::ClaudeCode | Agent::Codex | Agent::Pi => None,
             Agent::Antigravity => Some(named::TIMEOUT),
         }
     }
@@ -87,6 +100,7 @@ impl Agent {
             Agent::ClaudeCode => Place::Groups(CLAUDE_CODE_KEY),
             Agent::Codex => Place::Groups(CODEX_KEY),
             Agent::Antigravity => Place::Named,
+            Agent::Pi => Place::Extension,
         }
     }
 }
@@ -98,37 +112,47 @@ pub fn is_ours(command: &str) -> bool {
     let program = Program::read(command);
     program.is_some_and(|program| {
         let mut agents = Agent::ALL.iter();
-        agents.any(|agent| agent.command(&program) == command)
+        // An extension never installs a shell command in another agent's JSON.
+        agents.any(|agent| {
+            !matches!(agent.place(), Place::Extension) && agent.command(&program) == command
+        })
     })
 }
 
 /// The file of `agent` with a handler for each of its events that calls `program`: a new one if there is none, or the bytes
 /// of `file` with what it lacks. A handler of ours that looks for the program elsewhere gets the new command.
 pub fn add(file: Option<&[u8]>, agent: Agent, program: &Program) -> Result<Change, Reason> {
-    let command = agent.command(program);
     match agent.place() {
-        Place::Groups(key) => add::add_at(file, key, &command),
-        Place::Named => named::add(file, &command),
+        Place::Groups(key) => add::add_at(file, key, &agent.command(program)),
+        Place::Named => named::add(file, &agent.command(program)),
+        Place::Extension => pi::add(file, program),
     }
 }
 
 /// The file of `agent` without the handlers that a version of `init` wrote. A group, an event and the object with the
 /// events go too when nothing else is in them. For a file that `add` changed and nobody else, that is what `add` was
-/// given; for one that `add` made, it is an empty object.
-pub fn remove(file: &[u8], agent: Agent) -> Result<Change, Reason> {
+/// given. A new JSON file becomes an empty object. A new extension is removed as a whole.
+pub fn remove(file: &[u8], agent: Agent) -> Result<Removal, Reason> {
     match agent.place() {
-        Place::Groups(key) => remove::remove_at(file, key),
-        Place::Named => named::remove(file),
+        Place::Groups(key) => remove::remove_at(file, key).map(Removal::from),
+        Place::Named => named::remove(file).map(Removal::from),
+        Place::Extension => pi::program(file).map(|_| Removal::Delete),
     }
 }
 
 /// The program that the handler of `init` calls for each event of `Event::ALL`, or none where there is no such handler.
 pub fn programs(file: &[u8], agent: Agent) -> Result<[Option<Program>; 4], Reason> {
-    let top = read(file)?;
     let key = match agent.place() {
         Place::Groups(key) => key,
-        Place::Named => return named::programs(&top),
+        Place::Named => return named::programs(&read(file)?),
+        Place::Extension => {
+            let program = pi::program(file)?;
+            return Ok(
+                Event::ALL.map(|event| agent.events().contains(&event).then(|| program.clone()))
+            );
+        }
     };
+    let top = read(file)?;
     let hooks = events(&top, key)?;
     Ok(Event::ALL.map(|event| {
         let mut commands = remove::commands(hooks?.get(event.name())?);
@@ -181,6 +205,8 @@ pub enum Reason {
     EventNotAnArray(Event),
     /// The file has a hook of the name that `init` gives its own, and no version of `init` wrote it like that.
     SomebodysHook,
+    /// The extension file differs from what `init` writes.
+    SomebodysExtension,
 }
 
 impl fmt::Display for Reason {
@@ -188,6 +214,9 @@ impl fmt::Display for Reason {
         match self {
             Reason::NotJson(error) => write!(f, "{error}"),
             Reason::NotAnObject => f.write_str("the file does not hold a JSON object"),
+            Reason::SomebodysExtension => {
+                f.write_str("the Pi extension differs from what init writes")
+            }
             Reason::KeyTwice(at) => write!(
                 f,
                 "a JSON object has the same key twice (byte offset {at}); remove one"

@@ -107,6 +107,13 @@ fn a_remote_that_refuses_is_finished_later() {
                 );
             } else {
                 assert_eq!(results(&two.purge(&two.a, 0)), ended("origin", "done"));
+                // D103: a purge has no last look at pushes. Only a sync may lift the refusal.
+                assert_eq!(
+                    (two.session_on_remote(SESSION), two.a.error()),
+                    (None, Some("refused"))
+                );
+                assert!(two.a.names("state/purging").is_empty());
+                two.a.ok(&["sync", "origin"]);
             }
             assert_eq!(
                 (two.session_on_remote(SESSION), two.a.error()),

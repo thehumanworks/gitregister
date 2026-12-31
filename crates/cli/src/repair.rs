@@ -1,5 +1,6 @@
-//! `repair`: puts a store in order that was interrupted or disturbed (REQ-INST-006). It never deletes content.
+//! `repair`: puts a store in order that was interrupted or disturbed (REQ-INST-006). It finishes a purge only when requested.
 
+mod alone;
 mod caches;
 mod captures;
 mod damaged;
@@ -16,11 +17,12 @@ use register_core::ids::Time;
 use register_host::{Damage, Host, HostError, Layout, Locked, Store, StoreError};
 
 use self::damaged::Losses;
-use self::packing::Packing;
 use crate::advice;
+use crate::drain::announce;
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{self, enter_store, take_lock};
+use crate::sync::merges;
 
 /// The file that a `git gc` makes when it begins. No `gc` begins while it is there.
 const GC_LOCK: &str = "gc.pid.lock";
@@ -111,6 +113,8 @@ struct Place<'a> {
     /// Whether the person said that nothing else is at work.
     is_alone: bool,
     lock: Locked,
+    /// Uncommitted scrub replacements are not captures to recover.
+    unfinished: BTreeSet<register_core::ids::SessionId>,
     /// Whether a pack of the store has no index, for whatever reason. Nobody can read what is in it, so what is not found can be
     /// there, and no advice of this command gives a ref up.
     has_unindexed: bool,
@@ -154,75 +158,188 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
         program,
         is_alone,
         lock,
+        unfinished: BTreeSet::new(),
         has_unindexed: false,
         has_looked: false,
     };
-    let mut leftovers = leftovers::step(machine, &mut place);
-    // When the packs have their indexes, and before anything reads the store for a plan or writes into it.
-    let Some(stay) = damaged::step(machine, &place, &mut leftovers) else {
-        let losses = Losses::look(machine, &place, &[], &mut whole);
-        let losses = losses.ask_packs(machine, &place, false);
-        strangers::name(machine, &place, &losses, &mut leftovers);
-        leftovers.remaining.extend(losses.remaining(&place));
-        let _ = machine.unlock(&path);
-        let rest = ["captures", "caches", "sessions", "events", "packing"];
-        let rest = rest.map(|name| Step::new(name, damaged::NOT_LOOKED_AT));
-        return Ok([leftovers].into_iter().chain(rest).collect());
-    };
-    let mut losses = Losses::look(machine, &place, &stay, &mut whole);
-    let mut found = captures::read(machine, &place, at, &losses.ids());
-    let mut caches = caches::step(machine, &place, &found.seen());
-    // Where sessions cannot be read, an event would fail once more for nothing.
-    let has_to_wait = place.has_unindexed && !found.seen().is_whole;
-    let back = (!has_to_wait).then(|| events::put_back(machine, &place));
-    let has_lock = back.as_ref().is_none_or(events::Back::is_empty);
-    if !has_lock {
-        // The drain takes the lock itself.
-        let _ = machine.unlock(&path);
-    }
-    let events = match back {
-        Some(back) => events::settle(machine, &place, back),
-        None => Step::new("events", "not looked at, because a pack has no index"),
-    };
-    let taken = match has_lock {
-        true => Ok(lock),
-        false => take_lock(machine, &layout, program),
-    };
-    let packing = match taken {
-        Ok(lock) => {
-            place.lock = lock;
-            let had_loss = losses.has_object();
-            // The drain wrote, and others can have.
-            if !has_lock {
-                losses = Losses::look(machine, &place, &stay, &mut whole);
-            }
-            let packing = packing::pack(machine, &place, &found, &losses);
-            // A `gc` that ended well read what is whole and took the rest away, so only then it is known what is lost.
-            if !packing.changed_nothing() {
-                losses = Losses::look(machine, &place, &stay, &mut whole);
-            }
-            let is_other = !has_lock || !packing.changed_nothing();
-            if is_other && (had_loss || losses.has_object()) {
-                found = captures::read(machine, &place, at, &losses.ids()).after(found);
-                if !caches.remaining.is_empty() {
-                    caches = caches::step(machine, &place, &found.seen()).after(caches);
-                }
-            }
-            packing
+    let result = locked(machine, &mut place, at, &mut whole);
+    // The system releases it when this program ends, if this fails.
+    let _ = machine.unlock(&path);
+    result
+}
+
+/// The first hold is for the events alone. Nobody can come in between the look for
+/// leftovers after the drain and the answer (D72, D76).
+fn locked(
+    machine: &mut impl Machine,
+    place: &mut Place<'_>,
+    at: Time,
+    whole: &mut BTreeSet<String>,
+) -> Result<Vec<Step>, String> {
+    let (announcement, retired) = match place.lock {
+        Locked::Unsupported => {
+            let own = announce::for_repair(machine, place.layout, place.is_alone)
+                .map_err(|error| advice::of_host(&error, place.program))?;
+            let Some((path, retired)) = own else {
+                return Err(format!(
+                    "another gitregister command is running; try again. When no other gitregister or Git command is at work in this repository, run '{} repair --nothing-running'.",
+                    place.program
+                ));
+            };
+            (Some(path), retired)
         }
-        Err(problem) => Packing::NoLock(problem),
+        _ => (None, 0),
     };
+    let first = match &announcement {
+        Some(path) if place.is_alone => {
+            let early = alone::settle(machine, place, path);
+            // Only the first part can act on the person's word (D94).
+            place.is_alone = false;
+            Some(early)
+        }
+        _ => None,
+    };
+    let stopped = first
+        .as_ref()
+        .is_some_and(|step| !step.as_ref().is_ok_and(|step| step.remaining.is_empty()));
+    let back = (!stopped).then(|| events::put_back(machine, place, announcement.as_deref()));
+    if let Some(path) = announcement {
+        // Our own drain, if there is work, must be able to announce itself in turn.
+        announce::end(machine, &path).map_err(|error| advice::of_host(&error, place.program))?;
+    }
+    let first = first.transpose()?;
+    let Some(back) = back else {
+        return Ok(first.into_iter().collect());
+    };
+    let drain = !back.is_empty();
+    if drain {
+        let _ = machine.unlock(&place.layout.lock());
+    }
+    let mut events = events::settle(machine, place, back);
+    if drain {
+        place.lock = match take_lock(machine, place.layout, place.program) {
+            Ok(lock) => lock,
+            Err(problem) => {
+                // The caller has already moved events, and possibly changed the store. Say what it did.
+                let mut packing = Step::new("packing", "not done");
+                packing.remaining.push(Remaining::new(
+                    format!("the store cannot be packed: {problem}"),
+                    "run this again later",
+                ));
+                return Ok(first.into_iter().chain([events, packing]).collect());
+            }
+        };
+    }
+    if drain && events.remaining.is_empty() {
+        let extra = crate::sync::combine_pushes(machine, place.layout);
+        if extra > 0 {
+            let markers = crate::words::things(extra, "extra push marker");
+            events.done.push_str(&format!(", removed {markers}"));
+        }
+    }
+    let mut leftovers = leftovers::step(machine, place, Some(retired));
+    if let Some(first) = first {
+        leftovers = leftovers.after(first);
+    }
+    if let Err(error) = place.open(machine).protect(place.lock) {
+        leftovers.remaining.push(Remaining::failed(
+            "the store's config cannot be updated",
+            &error,
+            place.program,
+        ));
+    }
+    // When the packs have their indexes, and before anything reads the store for a plan or writes into it.
+    let Some(stay) = damaged::step(machine, place, &mut leftovers) else {
+        let losses = Losses::look(machine, place, &[], whole);
+        let losses = losses.ask_packs(machine, place, false);
+        strangers::name(machine, place, &losses, &mut leftovers);
+        leftovers.remaining.extend(losses.remaining(place));
+        let skipped = |name| Step::new(name, damaged::NOT_LOOKED_AT);
+        return Ok(vec![
+            leftovers,
+            skipped("captures"),
+            skipped("caches"),
+            skipped("sessions"),
+            events,
+            skipped("packing"),
+        ]);
+    };
+    if place.has_looked && !place.has_unindexed {
+        finish_merges(machine, place, &mut leftovers);
+    }
+    let scrubs = crate::sync::scrubbing::repair(machine, place.layout, place.lock, place.program);
+    match scrubs {
+        Ok(left) => {
+            for (id, problem) in left {
+                place.unfinished.insert(id);
+                leftovers
+                    .remaining
+                    .push(Remaining::new("An unfinished scrub", problem));
+            }
+        }
+        Err(problem) => {
+            return Err(problem);
+        }
+    }
+    let mut losses = Losses::look(machine, place, &stay, whole);
+    let mut found = captures::read(machine, place, at, &losses.ids());
+    let mut caches = caches::step(machine, place, &found.seen());
+    let had_loss = losses.has_object();
+    let packing = packing::pack(machine, place, &found, &losses);
+    // A gc that ended well read what is whole and took the rest away, so only then it is known what is lost.
+    if !packing.changed_nothing() {
+        losses = Losses::look(machine, place, &stay, whole);
+        if had_loss || losses.has_object() {
+            found = captures::read(machine, place, at, &losses.ids()).after(found);
+            if !caches.remaining.is_empty() {
+                caches = caches::step(machine, place, &found.seen()).after(caches);
+            }
+        }
+    }
     // Nothing is written any more.
-    let losses = losses.ask_packs(machine, &place, packing.has_failed());
+    let losses = losses.ask_packs(machine, place, packing.has_failed());
     // An older Git takes away a file that it did not have to read, when a pack has the object.
     leftovers
         .remaining
-        .extend(damaged::remaining(machine, &place, stay));
-    let is_told = strangers::name(machine, &place, &losses, &mut leftovers) || found.has_met_loss();
-    let (captures, sessions) = captures::steps(found, machine, &place, &losses);
-    let mut packing = packing::step(machine, &place, packing, &losses, is_told);
-    packing.remaining.extend(losses.remaining(&place));
-    // The system releases it when this program ends, if this fails.
-    let _ = machine.unlock(&path);
+        .extend(damaged::remaining(machine, place, stay));
+    let is_told = strangers::name(machine, place, &losses, &mut leftovers) || found.has_met_loss();
+    let (captures, sessions) = captures::steps(found, machine, place, &losses);
+    let mut packing = packing::step(machine, place, packing, &losses, is_told);
+    packing.remaining.extend(losses.remaining(place));
+    if [&leftovers, &captures, &caches, &sessions, &events, &packing]
+        .iter()
+        .all(|step| step.remaining.is_empty())
+    {
+        leftovers::last(machine, place, &mut leftovers);
+    }
     Ok(vec![leftovers, captures, caches, sessions, events, packing])
+}
+
+/// The copy of a remote's ledger moved first. Finish the merge before looking
+/// for captures that might have been mentioned by what arrived.
+fn finish_merges(machine: &mut impl Machine, place: &Place<'_>, step: &mut Step) {
+    let pending = match merges::pending(machine, place.layout) {
+        Ok(remotes) => remotes,
+        Err(error) => {
+            step.remaining.push(Remaining::failed(
+                "the copies of the ledgers could not be read",
+                &error,
+                place.program,
+            ));
+            return;
+        }
+    };
+    for remote in pending {
+        let name = remote.as_str();
+        match merges::finish(machine, place.layout, &remote, place.lock, place.program) {
+            Ok(true) => step
+                .done
+                .push_str(&format!("; finished the merge from {name}")),
+            Ok(false) => {}
+            Err(problem) => step.remaining.push(Remaining::new(
+                format!("the merge from {name} was cut short: {problem}"),
+                "then run this again",
+            )),
+        }
+    }
 }

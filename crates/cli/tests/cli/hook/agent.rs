@@ -149,3 +149,69 @@ fn a_session_elsewhere_is_nobodys_business() {
     assert_eq!(crate::everything(&other.code), before);
     assert_eq!(fs::read_dir(nowhere).unwrap().count(), 0);
 }
+
+// REQ-CAPTURE-004, REQ-CAPTURE-009: Pi identifies the session even when the hook runs outside the project.
+#[test]
+fn pi_events_only_name_a_persistent_session() {
+    let wired = Wired::new("sha1");
+    let hook = TempDir::new();
+    let cwd = wired.code();
+    let path = "/home/me/.pi/agent/sessions/--code--/2026-01-02T01-02-03-000Z_id.jsonl";
+    for (event, phase) in [
+        ("SessionStart", "start"),
+        ("Stop", "stop"),
+        ("SessionEnd", "end"),
+    ] {
+        let input = format!(
+            r#"{{"hook_event_name":"{event}","session_id":"id","transcript_path":"{path}","cwd":"{cwd}"}}"#
+        );
+        let report = |data: &str| {
+            call(
+                hook.path().to_str().unwrap(),
+                &["agent", "pi"],
+                &[],
+                data.as_bytes(),
+            );
+            timeless(&wired.take())
+        };
+        let expected = format!(
+            r#"{{"cwd":"{cwd}","native":"id","phase":"{phase}","provider":"pi","t":"session","transcript":"{path}","v":1}}"#
+        );
+        assert_eq!(report(&input), [expected]);
+        assert!(report(&input.replace(&format!(r#""{path}""#), "null")).is_empty());
+    }
+    assert!(wired.log().is_empty());
+}
+
+// REQ-CAPTURE-009. SubagentStop remains a Stop for the main session. It can also end a known child.
+#[test]
+fn a_known_child_ends_without_losing_the_parent_event() {
+    use register_core::event::{Body, Phase};
+    use register_core::ids::SessionKey;
+
+    let wired = Wired::new("sha1");
+    let cwd = wired.code();
+    for (provider, native) in [
+        ("claude-code", format!("{SESSION}.a1b2c3")),
+        ("codex", "019b4e6a-0000-7000-8000-000000000000".to_string()),
+    ] {
+        let child = SessionKey::new(&format!("{provider}:{native}")).unwrap();
+        let path = wired.at(&format!("state/sessions/{}", child.id().as_str()));
+        fs::create_dir_all(wired.at("state/sessions")).unwrap();
+        fs::write(&path, b"the hook reads no contents").unwrap();
+        let bytes = input(&format!("{provider}-subagent-stop.json"), cwd);
+        call(cwd, &["agent", provider], &[], &bytes);
+        let events = wired.take();
+        assert_eq!(events.len(), 2);
+        assert_eq!(timeless(&events)[0], session(provider, "stop", cwd));
+        let Body::Session(last) = events[1].body() else {
+            panic!("wrong event")
+        };
+        assert_eq!(last.phase, Phase::ChildEnd);
+        assert_eq!(last.session, child);
+        let text = String::from_utf8(bytes).unwrap();
+        let wrong = text.replace("agent_transcript_path", "irrelevant");
+        call(cwd, &["agent", provider], &[], wrong.as_bytes());
+        assert_eq!(timeless(&wired.take()), [session(provider, "stop", cwd)]);
+    }
+}

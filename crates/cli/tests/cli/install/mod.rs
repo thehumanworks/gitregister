@@ -13,12 +13,13 @@ pub mod machine;
 mod moved;
 mod news;
 mod passed_by;
+mod pi;
 mod rewritten;
 mod sections;
 mod serial;
 mod shared;
 mod somebody;
-mod squashed;
+pub mod squashed;
 mod temporary;
 mod ways;
 

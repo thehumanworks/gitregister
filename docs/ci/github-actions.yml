@@ -1,0 +1,54 @@
+# Copy to .github/workflows/gitregister.yml. Use a fresh, isolated Linux runner
+# labelled gitregister with Git, git-register, curl and the team's signing
+# trust configuration already installed. Keep signing keys and other credentials
+# off the runner. Treat workflow edits as code and review them before use.
+# A push can start this run before its links arrive. After sharing them, choose
+# Re-run jobs on this run in Actions.
+name: Gitregister
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  register:
+    runs-on: [self-hosted, linux, gitregister]
+    # Keep the running writer. A newer pending run may replace an older one.
+    concurrency:
+      group: gitregister-pr-${{ github.event.pull_request.number }}
+    steps:
+      # GitHub supplies this pinned action and the history of the repository.
+      # The built-in token also lets Git fetch the register in this checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Check the request and update its comment
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          base=${BASE_SHA:?}
+          head=${HEAD_SHA:?}
+          # Ask origin for refs and objects. Verification uses local trust.
+          git register fetch origin
+          git register verify
+          # Ask origin for missing shared transcripts. Preserve a policy failure
+          # while still updating the comment. An incomplete check stops the job.
+          status=0
+          git register check --policy linked --policy transcripts --policy signed --fetch "$base..$head" || status=$?
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          # Forks normally get a read-only token. Skip the write in every fork.
+          # The API receives request and commit IDs, link metadata and digests.
+          # No transcript text is sent. Writing requires pull-requests: write.
+          if [ "$SAME_REPO" = true ]; then
+            git register forge comment
+          fi
+          exit "$status"

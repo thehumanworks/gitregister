@@ -78,6 +78,23 @@ pub fn standings<'c>(
     (found, here.map(|(id, _)| id.clone()).collect())
 }
 
+/// Those of the commits that Git has, and whether something reaches each, whatever is under way in the worktrees: a scan asks this
+/// about commits that no event waits for. None in a partial clone with a Git that would fetch what it lacks.
+pub fn reached<'c>(
+    host: &mut impl Host,
+    layout: &Layout,
+    ids: &BTreeSet<&'c CommitId>,
+) -> Result<Option<BTreeMap<&'c CommitId, bool>>, Fault> {
+    if ids.is_empty() {
+        return Ok(Some(BTreeMap::new()));
+    }
+    match can_fetch(host, layout) {
+        Ok(true) => Ok(None),
+        Ok(false) => commits(host, ids).ok_or(Fault::Git).map(Some),
+        Err(_) => Err(Fault::Git),
+    }
+}
+
 /// Those of the commits that Git has, and whether a ref or the `HEAD` of a worktree reaches each. None when Git fails.
 fn commits<'c>(
     host: &mut impl Host,

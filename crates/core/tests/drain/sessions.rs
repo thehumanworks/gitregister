@@ -241,3 +241,58 @@ fn a_session_is_silent_while_it_only_began() {
         assert_eq!(fold(&events).is_silent(), is_silent, "{events:?}");
     }
 }
+
+// model: SessionEvidence.OnlyKnownChildEnds, SessionEvidence.EveryCaseIsDecided
+// REQ-CAPTURE-009. A child-end can neither invent a session nor carry a working directory over from its parent.
+#[test]
+fn only_the_current_child_can_be_ended() {
+    use register_core::event::{Body, Event};
+
+    let mut end = at(11, Phase::ChildEnd, "/t/sub", "/else");
+    end.session = crate::events::key("claude-code:one.sub");
+    assert_eq!(SessionState::fold(None, [&end]), None);
+    let child = |when, file| {
+        let mut entry = at(when, Phase::Start, file, "/w");
+        entry.session = end.session.clone();
+        fold(&[entry])
+    };
+    for before in [
+        child(12, "/t/sub"),
+        child(10, "/t/other"),
+        fold(&[at(10, Phase::Start, "/t/sub", "/w")]),
+    ] {
+        assert_eq!(
+            SessionState::fold(Some(before.clone()), [&end]),
+            Some(before)
+        );
+    }
+    let ended = SessionState::fold(Some(child(10, "/t/sub")), [&end, &end]).unwrap();
+    assert_eq!(ended.phase(), Phase::End);
+    assert_eq!((ended.first(), ended.last()), (time(10), time(11)));
+    assert_eq!(
+        ended.directories().cloned().collect::<Vec<_>>(),
+        [path("/w")]
+    );
+
+    let event = Event::new(Body::Session(end.clone())).unwrap();
+    let text = std::str::from_utf8(event.encode()).unwrap();
+    assert!(text.contains(r#""t":"child-end""#), "{text}");
+    assert_eq!(
+        event::parse(event.encode()).unwrap(),
+        event::Parsed::Known(event.clone())
+    );
+    for wrong in [
+        text.replace(r#""phase":"end""#, r#""phase":"stop""#),
+        text.replace(r#""phase":"end""#, r#""outside":true,"phase":"end""#),
+        text.replace(r#""phase":"end""#, r#""outside":false,"phase":"end""#),
+        text.replace("claude-code", "unknown"),
+        text.replace("one.sub", "one"),
+        text.replace("/t/sub", "relative"),
+    ] {
+        assert!(event::parse(wrong.as_bytes()).is_err(), "{wrong}");
+    }
+    let later = text.replace(r#""v":1"#, r#""v":2"#);
+    assert_eq!(event::parse(later.as_bytes()), Ok(event::Parsed::Newer));
+    end.is_outside = true;
+    assert!(Event::new(Body::Session(end)).is_err());
+}

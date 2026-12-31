@@ -71,6 +71,7 @@ impl Run<'_> {
         machine: &mut M,
         level: Level,
         base: &Base,
+        released: &BTreeSet<SessionId>,
     ) -> Result<There, Ended> {
         let mut found = There::default();
         if base.sessions.is_empty() {
@@ -88,7 +89,9 @@ impl Run<'_> {
         let own = open(machine, self.layout).session_refs();
         let own = own.map_err(|error| Ended::here(self.of_store(error)))?;
         let captured = own.keys().cloned().collect();
-        let wanted = sessions_to_read(&base.merged, &captured, level);
+        let mut wanted = sessions_to_read(&base.merged, &captured, level);
+        // One held only to finish a scrub has just been dropped. This sync does not ask for it once more.
+        wanted.retain(|id| captured.contains(id) || !released.contains(id));
         self.add_sessions(machine, base, &states, &own, &wanted, &mut found)?;
         for id in base.sessions.keys() {
             found.trees.entry(id.clone()).or_insert(Tree::Unread);
@@ -97,7 +100,7 @@ impl Run<'_> {
     }
 
     /// Adds what the refs of these sessions hold. `own` are the refs of what this clone captured.
-    fn add_sessions<M: Machine>(
+    pub(super) fn add_sessions<M: Machine>(
         &self,
         machine: &mut M,
         base: &Base,
@@ -127,7 +130,7 @@ impl Run<'_> {
                 here.push((id, commit));
                 continue;
             }
-            match self.bring(machine, base, &states, &id, &commit)? {
+            match self.bring(machine, base, &states, &id, &commit, true)? {
                 Some(read) => {
                     found.trees.extend(read.trees);
                     found.manifests.extend(read.manifests);
@@ -143,7 +146,7 @@ impl Run<'_> {
         let now = now.filter(|(id, _)| may_keep(&base.merged, &states, &read.trees, id));
         let now = now.map(|(id, commit)| (id.clone(), Some(commit.clone())));
         let known = base.head.as_ref();
-        let kept = self.keep_sessions(machine, known, &now.collect(), &BTreeMap::new());
+        let kept = self.keep_sessions(machine, known, &now.collect(), &BTreeMap::new(), false);
         if kept.map_err(Ended::here)?.was_purged {
             return Err(Ended::Moved);
         }
@@ -152,8 +155,24 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Gets the commit of a session into the store, reads it, and keeps it under a ref, all in one hold of the lock: a purge
-    /// comes before it, and then nothing is fetched, or after it, and then it finds the ref. None when it is not a whole one.
+    /// A last look for a scrub when there is no consent to push. The local copy may
+    /// have gone with the old snapshot. Do the guarded fetch, but keep no ref.
+    /// Settling the note or the cleanup after an unsuccessful try removes the objects.
+    pub(super) fn check_scrubbed(
+        &self,
+        machine: &mut impl Machine,
+        base: &Base,
+        state: &SessionState,
+        commit: &CommitId,
+    ) -> Result<bool, Ended> {
+        let id = state.session().id();
+        let states = BTreeMap::from([(id, state)]);
+        let read = self.bring(machine, base, &states, id, commit, false)?;
+        Ok(read.is_some_and(|read| is_clean(&base.merged, &read.trees, id)))
+    }
+
+    /// Gets the commit of a session into the store, reads it, and if asked keeps it under a ref, in one hold of the lock.
+    /// A purge comes before it, and then nothing is fetched, or after it. None when the commit is not a whole one.
     fn bring<M: Machine>(
         &self,
         machine: &mut M,
@@ -161,9 +180,10 @@ impl Run<'_> {
         states: &BTreeMap<&SessionId, &SessionState>,
         id: &SessionId,
         commit: &CommitId,
+        keep: bool,
     ) -> Result<Option<Read>, Ended> {
         let lock = self.lock(machine).map_err(Ended::here)?;
-        let brought = self.bring_locked(machine, base, states, (id, commit), lock);
+        let brought = self.bring_locked(machine, base, states, (id, commit), lock, keep);
         let _ = machine.unlock(&self.layout.lock());
         brought
     }
@@ -175,6 +195,7 @@ impl Run<'_> {
         states: &BTreeMap<&SessionId, &SessionState>,
         (id, commit): (&SessionId, &CommitId),
         lock: Locked,
+        keep: bool,
     ) -> Result<Option<Read>, Ended> {
         let of_store = |error| Ended::here(self.of_store(error));
         let known = base.head.as_ref();
@@ -184,12 +205,27 @@ impl Run<'_> {
         if !purged.map_err(Ended::here)?.is_empty() {
             return Err(Ended::Moved);
         }
+        if head.as_ref() != known {
+            return Err(Ended::Moved);
+        }
+        if let Some(state) = states.get(id) {
+            super::scrubbing::before_fetch(
+                machine,
+                self.layout,
+                state.session(),
+                &base.merged,
+                self.asked.program,
+            )
+            .map_err(|problem| {
+                Ended::here(Stop::for_now(super::receive::Outcome::Incomplete, problem))
+            })?;
+        }
         if !self.fetch_session(machine, id, commit, lock)? {
             return Ok(None);
         }
         let one = [(id.clone(), commit.clone())];
         let read = read(&mut open(machine, self.layout), &one).map_err(of_store)?;
-        if may_keep(&base.merged, states, &read.trees, id) {
+        if keep && may_keep(&base.merged, states, &read.trees, id) {
             let now = BTreeMap::from([(id.clone(), Some(commit.clone()))]);
             let kept = self.keep_locked(machine, known, &now, &BTreeMap::new(), lock);
             if kept.map_err(Ended::here)?.was_purged {

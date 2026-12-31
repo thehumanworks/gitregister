@@ -1,6 +1,6 @@
 //! The state files of `docs/spec/vectors/local.json`.
 
-use register_core::drain::{Parsed, SessionFacts, SessionState, StateError, Tried};
+use register_core::drain::{Packed, Parsed, SessionFacts, SessionState, StateError, Tried};
 use register_core::event::{self, Body, Event};
 use register_core::json::{self, Json, Limits};
 use register_kernel::hex;
@@ -41,6 +41,7 @@ fn read_again(t: &str, bytes: &[u8]) -> Result<Parsed<Vec<u8>>, StateError> {
     }
     match t {
         "facts" => SessionFacts::parse(bytes).map(|one| again(one, SessionFacts::encode)),
+        "packed" => Packed::parse(bytes).map(|one| again(one, Packed::encode)),
         "tried" => Tried::parse(bytes).map(|one| again(one, Tried::encode)),
         "session-state" => SessionState::parse(bytes).map(|one| again(one, SessionState::encode)),
         other => panic!("no reader for {other}"),
@@ -124,19 +125,30 @@ fn a_newer_state_is_told_from_damage() {
             read_again(&t, text.replace(from, to).as_bytes())
         };
         let typed = format!("\"t\":\"{t}\"");
-        assert_eq!(with("\"v\":1}", "\"v\":2}"), Ok(Parsed::Newer));
+        let version = if text.contains("\"v\":2,") {
+            "\"v\":2"
+        } else {
+            "\"v\":1"
+        };
+        let newer = if t == "tried" { "\"v\":3" } else { "\"v\":2" };
+        assert_eq!(with(version, newer), Ok(Parsed::Newer));
         assert_eq!(with(&typed, "\"t\":\"not-known-yet\""), Ok(Parsed::Newer));
-        assert_eq!(with("\"v\":1}", "\"v\":0}"), Err(StateError::BadField("v")));
+        assert_eq!(with(version, "\"v\":0"), Err(StateError::BadField("v")));
         // A type of version 1 in the place of another one is damage.
         let others = [
-            "captured", "commit", "consent", "pushed", "rewrite", "session", "sharing",
+            "captured", "commit", "consent", "pushed", "rewrite", "session", "sharing", "since",
         ];
         for other in others {
             let other = format!("\"t\":\"{other}\"");
-            assert_eq!(with(&typed, &other), Err(StateError::BadField("t")));
+            let other_type = if version == "\"v\":2" {
+                Ok(Parsed::Newer)
+            } else {
+                Err(StateError::BadField("t"))
+            };
+            assert_eq!(with(&typed, &other), other_type);
         }
         assert_eq!(with(&typed, "\"t\":\"-\""), Err(StateError::BadField("t")));
-        let more = with("\"v\":1}", "\"v\":1,\"w\":1}");
+        let more = with(version, &format!("{version},\"w\":1"));
         assert_eq!(more, Err(StateError::NotExact));
         assert!(matches!(
             read_again(&t, format!("{text} ").as_bytes()),
@@ -164,4 +176,47 @@ fn the_errors_say_what_is_wrong_and_no_content() {
     for text in [field, key, bytes] {
         assert!(!text.contains("sentinel"), "{text}");
     }
+}
+
+// REQ-CAPTURE-008, REQ-NFR-007. FORMATS section 6. All numbers the drain can
+// record have a single representation, including the largest.
+#[test]
+fn the_weight_of_the_store_has_one_encoding() {
+    for (kib, text) in [
+        (0, r#"{"kib":0,"t":"packed","v":1}"#),
+        (102401, r#"{"kib":102401,"t":"packed","v":1}"#),
+        (
+            9_007_199_254_740_991,
+            r#"{"kib":9007199254740991,"t":"packed","v":1}"#,
+        ),
+    ] {
+        let packed = Packed::weigh(kib, 0, 0, 0);
+        assert_eq!(packed.encode().unwrap(), text.as_bytes());
+        assert_eq!(Packed::parse(text.as_bytes()), Ok(Parsed::Known(packed)));
+        assert_eq!(
+            read_again("packed", text.as_bytes()),
+            Ok(Parsed::Known(text.as_bytes().to_vec()))
+        );
+        assert_eq!(
+            Tried::parse(text.as_bytes()),
+            Err(StateError::BadField("t"))
+        );
+    }
+    for bad in [
+        "",
+        r#"{"t":"packed","v":1}"#,
+        r#"{"kib":-1,"t":"packed","v":1}"#,
+        r#"{"kib":"1","t":"packed","v":1}"#,
+        r#"{"kib":9007199254740992,"t":"packed","v":1}"#,
+        r#"{"kib":1,"t":"tried","v":1}"#,
+        r#"{"kib":1,"t":"packed","v":1,"w":0}"#,
+        r#"{"t":"packed","v":1,"kib":1}"#,
+        r#"{"kib":1,"t":"packed","v":0}"#,
+    ] {
+        assert!(Packed::parse(bad.as_bytes()).is_err(), "{bad}");
+    }
+    assert_eq!(
+        Packed::parse(br#"{"kib":"new","t":"packed","v":2}"#),
+        Ok(Parsed::Newer)
+    );
 }

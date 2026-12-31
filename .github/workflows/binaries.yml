@@ -1,0 +1,85 @@
+name: GitRegister binaries
+
+on:
+  push:
+    tags: ['v*-preview.*']
+  workflow_dispatch:
+
+# Publication is a separate, explicit operation after verification.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
+      - name: Build and test the installed commands and manuals
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci/build-archive.sh dist
+          version=$(cargo metadata --locked --offline --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "gitregister") | .version')
+          bash scripts/qa/check-archive.sh dist/*.tar.gz "gitregister $version ($GITHUB_SHA)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  sign:
+    needs: build
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+      - name: Require all four native archives
+        run: |
+          for platform in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+            test -s "dist/gitregister-$GITHUB_REF_NAME-$platform.tar.gz"
+          done
+      - name: Attest the binaries and sign the Packslip manifest
+        id: packslip
+        uses: jdx/packslip@a7e9e3f5f813570fac1f36705974c97199b21c0e # v1.13.0
+        with:
+          artifacts: dist/*.tar.gz
+          bin: gitregister/bin/gitregister gitregister/bin/git-register
+          require: bin:git@2.34
+          resources: man/git-register=archive:gitregister/share/man/man1/git-register.1
+          upload: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packslip
+          path: ${{ steps.packslip.outputs.bundle }}
+          if-no-files-found: error

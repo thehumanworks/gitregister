@@ -7,8 +7,8 @@
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, Command, Stdio};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread::{Builder, sleep};
 use std::time::{Duration, Instant};
@@ -601,18 +601,30 @@ pub(crate) fn capture_within(
         _ => Stdio::piped(),
     };
     let mut child = command
+        .process_group(0)
         .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(HostError::io("start", program))?;
-    let output = converse(&mut child, program, stdin, bounds.bytes, end);
-    if output.is_err() {
-        // It may have ended already; then there is nothing to do.
-        let _ = child.kill();
-        let _ = child.wait();
+    let (status, stdout) = match converse(&mut child, program, stdin, bounds.bytes, end) {
+        Ok(answer) => answer,
+        Err(error) => {
+            crate::process::end_group(child);
+            return Err(error);
+        }
+    };
+    match status.signal() {
+        Some(signal) => Err(HostError::Killed {
+            program: program.to_string(),
+            signal,
+        }),
+        None => Ok(Output {
+            status: status.code().unwrap_or(-1),
+            stdout,
+            stderr: Vec::new(),
+        }),
     }
-    output
 }
 
 /// Writes the input and reads the output at the same time. Nobody waits for the threads: a program that the child started
@@ -623,7 +635,7 @@ fn converse(
     stdin: &[u8],
     most: u64,
     end: Instant,
-) -> Result<Output, HostError> {
+) -> Result<(ExitStatus, Vec<u8>), HostError> {
     let failed = |operation| HostError::io(operation, program);
     if let Some(mut pipe) = child.stdin.take() {
         let input = stdin.to_vec();
@@ -667,15 +679,5 @@ fn converse(
             None => sleep(PAUSE),
         }
     };
-    match status.signal() {
-        Some(signal) => Err(HostError::Killed {
-            program: program.to_string(),
-            signal,
-        }),
-        None => Ok(Output {
-            status: status.code().unwrap_or(-1),
-            stdout,
-            stderr: Vec::new(),
-        }),
-    }
+    Ok((status, stdout))
 }

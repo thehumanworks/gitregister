@@ -17,11 +17,14 @@ fn the_configuration_has_a_function_for_the_arguments_that_git_appends() {
             "gitregister_hook() {{ {FIND}; if command -v \"$gitregister_bin\" >/dev/null 2>&1; then command \"$gitregister_bin\" hook {rest}>/dev/null 2>&1 || :; fi; }}; gitregister_hook"
         )
     };
+    let previous = call("pre-push \"$@\" </dev/null ");
+    assert_eq!(Hook::PrePush.configured(&previous), Some(program()));
+    assert_eq!(Hook::PrePush.configured(&(previous + " ")), None);
     let expected = [
         ("prepare-commit-msg", "\"$@\" </dev/null "),
         ("post-commit", "\"$@\" </dev/null "),
         ("post-rewrite", "\"$@\" "),
-        ("pre-push", "\"$@\" </dev/null "),
+        ("pre-push", "\"$@\" "),
     ];
     for (hook, (name, rest)) in Hook::ALL.into_iter().zip(expected) {
         assert_eq!(hook.name(), name);
@@ -70,6 +73,10 @@ fn the_line_to_add_by_hand_is_one_line_of_the_same_text() {
     );
     let line = Hook::PostRewrite.by_hand(&program());
     assert_eq!(
+        Hook::PrePush.by_hand(&program()),
+        line.replace("post-rewrite", "pre-push")
+    );
+    assert_eq!(
         line,
         format!(
             "{FIND}; gitregister_input=$(command -v \"$gitregister_bin\" >/dev/null 2>&1 && command -v tee >/dev/null 2>&1 && command mktemp \"${{TMPDIR:-/tmp}}/gitregister.XXXXXX\" 2>/dev/null) || gitregister_input=; if [ -n \"$gitregister_input\" ]; then if {{ gitregister_copy=$(if command tee \"$gitregister_input\"; then echo x; else echo x; exit 1; fi); }} 2>/dev/null; then command \"$gitregister_bin\" hook post-rewrite \"$@\" <\"$gitregister_input\" >/dev/null 2>&1 || :; exec <\"$gitregister_input\" || :; elif {{ command rm -f \"$gitregister_input\" && command mkfifo -m 600 \"$gitregister_input\"; }} 2>/dev/null; then exec 9<>\"$gitregister_input\" || :; exec 8>|\"$gitregister_input\" || :; exec <\"$gitregister_input\" || :; exec 9>&- || :; (printf '%s' \"${{gitregister_copy%x}}\" >&8 </dev/null &) >/dev/null 2>&1; exec 8>&- || :; fi; command rm -f \"$gitregister_input\" >/dev/null 2>&1 || :; gitregister_copy=; fi"
@@ -91,14 +98,14 @@ fn a_command_of_ours_is_known_by_its_whole_text() {
     ];
     let mut programs: Vec<Program> = paths.map(|path| Program::at(path).unwrap()).into();
     programs.push(Program::on_path());
-    let names = ["claude-code", "codex", "antigravity"];
+    let names = ["claude-code", "codex", "antigravity", "pi"];
     assert_eq!(Agent::ALL.map(Agent::name), names);
     for (agent, name) in Agent::ALL.into_iter().zip(names) {
         let command = agent.command(&program());
         // Antigravity expects an object, whatever became of the program.
         let end = match agent {
             Agent::Antigravity => "; echo '{}' 2>/dev/null || :",
-            Agent::ClaudeCode | Agent::Codex => "",
+            Agent::ClaudeCode | Agent::Codex | Agent::Pi => "",
         };
         let run = format!(
             "{FIND}; if command -v \"$gitregister_bin\" >/dev/null 2>&1; then command \"$gitregister_bin\" hook agent {name} >/dev/null 2>&1 || :; fi{end}"
@@ -106,7 +113,8 @@ fn a_command_of_ours_is_known_by_its_whole_text() {
         assert_eq!(command, run);
         for program in &programs {
             let command = agent.command(program);
-            assert!(is_ours(&command), "{command}");
+            // Pi installs a JavaScript extension and never puts a shell command in a settings file.
+            assert_eq!(is_ours(&command), agent != Agent::Pi, "{command}");
             for other in [
                 format!("{command} "),
                 format!(" {command}"),

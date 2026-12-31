@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::commits::Case;
 use super::decision::{Asked, Draft};
 use super::{Fate, Round};
-use crate::drain::chains::{Around, Ways, is_recent, news, resting};
+use crate::drain::chains::{Around, Ways, is_recent, news, olds, resting};
 use crate::drain::queue::Failed;
 use crate::drain::{
     Fault, Kind, Operation, Queued, Replaced, Replacements, Sessions, Standing,
@@ -17,7 +17,7 @@ use crate::drain::{
 };
 use crate::event::{self, EventName};
 use crate::ids::{CommitId, Time};
-use crate::record::{Body, Link};
+use crate::record::{Body, Link, Rewrite as How};
 
 /// What the rewrites of a drain say about commits, beyond the round that has them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -127,8 +127,22 @@ impl Round {
             due: due.collect(),
         };
         let resting = resting(&self.batch.rewrites, &around, self.now);
+        // A mixed rebase can itself fail three times, or a neighbor can take
+        // the chain aside. Wait before asking Git, so both sides can be tried
+        // together. A waiter gives up its place in the next round. The shell
+        // remembers past overflow, so ignore it once all the files fit.
+        let split = if self.batch.more && !self.batch.rewrites.is_empty() {
+            self.batch.elsewhere.across_cut(&self.batch.rewrites)
+        } else {
+            BTreeSet::new()
+        };
         for queued in std::mem::take(&mut self.batch.rewrites) {
-            if resting.contains(&queued.name) {
+            let needs_pair = split.contains(&queued.name);
+            if needs_pair {
+                // An unhandled pair can still need a temporary commit's links.
+                self.batch.elsewhere.add(&queued.event);
+            }
+            if needs_pair || resting.contains(&queued.name) {
                 self.fates.insert(queued.name, Fate::Waiting);
                 self.idle.insert(queued.name);
                 self.resting.push(queued);
@@ -275,6 +289,50 @@ impl Round {
             }
         }
         early
+    }
+
+    /// Keep the evidence for a real input of an amend through a restart (D105).
+    /// Do this after the write and any late holds. In particular T → T copies no
+    /// links and can succeed even when recording the amend T → N failed.
+    pub(super) fn keep_sources(&mut self) {
+        let mut waiting = BTreeSet::new();
+        let mut passing = BTreeSet::new();
+        let past = self
+            .carried
+            .chains
+            .past
+            .values()
+            .filter(|queued| !self.carried.chains.aside.contains(&queued.name));
+        let amendments = self.batch.rewrites.iter().chain(&self.resting).chain(past);
+        for queued in amendments.filter(|one| one.event.how == How::Amend) {
+            match self.fates.get(&queued.name) {
+                Some(Fate::Settled) => {}
+                Some(Fate::Passed) => passing.extend(olds(&queued.event)),
+                None if self.carried.chains.has(&queued.name) => {
+                    passing.extend(olds(&queued.event))
+                }
+                _ => waiting.extend(olds(&queued.event)),
+            }
+        }
+        if waiting.is_empty() && passing.is_empty() {
+            return;
+        }
+        for queued in &self.batch.rewrites {
+            if queued.event.how != How::Rebase
+                || self.fates.get(&queued.name) != Some(&Fate::Settled)
+            {
+                continue;
+            }
+            let pairs = queued.event.pairs.as_slice();
+            if pairs.iter().any(|(old, _)| waiting.contains(old)) {
+                self.fates.insert(queued.name, Fate::Waiting);
+            } else if pairs.iter().any(|(old, _)| passing.contains(old)) {
+                // Which of these amends must stay is known only at the end of
+                // the drain. Chains::left follows the evidence as well as links.
+                self.fates.insert(queued.name, Fate::Passed);
+                self.carried.chains.passing.entry(queued.name).or_default();
+            }
+        }
     }
 
     /// Notes for the later rounds what this one leaves open.

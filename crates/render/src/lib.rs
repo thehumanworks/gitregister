@@ -15,6 +15,7 @@
 
 pub mod comment;
 pub mod html;
+pub mod man;
 pub mod markdown;
 mod session;
 pub mod shown;

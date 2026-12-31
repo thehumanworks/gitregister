@@ -11,6 +11,7 @@ mod support;
 
 mod installed;
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -53,6 +54,23 @@ fn percentile(times: &[Duration], percent: usize) -> Duration {
 
 fn milliseconds(time: Duration) -> f64 {
     time.as_secs_f64() * 1000.0
+}
+
+/// On a count mismatch, distinguish a whole missing call from a partly written group.
+/// All the events of one call have the same time and process ID (FORMATS section 6).
+fn queue_groups(code: &str) -> std::io::Result<BTreeMap<usize, usize>> {
+    let mut groups = BTreeMap::new();
+    for file in fs::read_dir(format!("{code}/.git/register/events"))? {
+        let name = file?.file_name();
+        if let Some((group, _)) = name.to_string_lossy().rsplit_once('-') {
+            *groups.entry(group.to_owned()).or_insert(0) += 1;
+        }
+    }
+    let mut sizes = BTreeMap::new();
+    for size in groups.into_values() {
+        *sizes.entry(size).or_insert(0) += 1;
+    }
+    Ok(sizes)
 }
 
 fn command(code: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
@@ -116,7 +134,14 @@ fn each_hook_returns_quickly() {
             time
         };
         let times: Vec<Duration> = (0..TIMES).map(one).collect();
-        assert_eq!(events() - before, TIMES * leaves, "{name}");
+        assert_eq!(
+            events() - before,
+            TIMES * leaves,
+            "{name}, longest call {:?}, {before} earlier events, whole queue (group size: calls) {:?}, log exists {:?}",
+            times.iter().max().unwrap(),
+            queue_groups(code),
+            fs::exists(format!("{code}/.git/register/log")),
+        );
         let of = |percent| percentile(&times, percent);
         let ms = |percent| milliseconds(of(percent));
         println!(

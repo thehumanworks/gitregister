@@ -232,10 +232,11 @@ fn antigravity_is_left_out_when_it_is_not_there() {
     // The folder that Gemini CLI had is no sign.
     fs::create_dir_all(world.dir.at("home/.gemini/config")).unwrap();
     let out = world.ok(&["init"]);
-    let [left] = lines(&out, "left")[..] else {
+    let [left, pi] = lines(&out, "left")[..] else {
         panic!("{out}");
     };
     assert!(left.starts_with(&world.antigravity_file()), "{left}");
+    assert!(pi.contains("init --agent pi"), "{pi}");
     let advice = "init --agent antigravity' creates it";
     assert!(left.ends_with(advice), "{left}");
     for program in PROGRAMS {

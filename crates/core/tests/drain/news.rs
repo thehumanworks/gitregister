@@ -44,6 +44,30 @@ fn is_linked(world: &World, number: u64, session: &str) -> bool {
     !pair.links().is_empty()
 }
 
+// REQ-LINK-008 (ARCHITECTURE section 5.1, DECISIONS D104): a commit waits for one session, and then another one tells that it
+// began before, whose state file cannot be written. What a round captures of it for the next commit is news for the first one all
+// the same.
+// model: Drain.EveryEventIsDecided (UnwrittenTold)
+#[test]
+fn a_commit_hears_of_a_session_whose_state_cannot_be_written() {
+    for fails in [false, true] {
+        let mut world = World::new(100);
+        world.write(TWO, &(header(TWO, None) + &moment(80)));
+        world.add(1, Body::Session(session(80, TWO, Phase::Start)));
+        commits(&mut world, 2, 100, &[]);
+        world.drain();
+        assert_eq!(left(&world), [2]);
+        let wrote = edit(90, "src/a.rs") + &edit(103, "src/a.rs") + &moment(110);
+        world.write(ONE, &(header(ONE, None) + &wrote));
+        world.add(3, Body::Session(session(85, ONE, Phase::Start)));
+        commits(&mut world, 4, 105, &[]);
+        world.fail_states(&[ONE], fails);
+        world.drain();
+        assert!(is_linked(&world, 4, ONE), "{fails}");
+        assert!(is_linked(&world, 2, ONE), "{fails}");
+    }
+}
+
 /// The commits from which the links of a commit to `ONE` were copied.
 fn origins(world: &World, number: u64) -> Vec<CommitId> {
     let pair = world.ledger.pair(&made(number), &key(ONE));
@@ -484,4 +508,69 @@ fn nothing_would_change_if_every_commit_were_decided_again() {
         other.drain();
         world.links() == other.links() && world.queue == other.queue
     });
+}
+
+// REQ-CAPTURE-009, REQ-NFR-004, REQ-LINK-008: S made a commit, but only Z is known to work here.
+// The first event of S, or the marker of another commit, puts the earlier capture to use once.
+// model: Drain.NoLinkIsLate, Drain.QuietQueueIsDecided (FirstStart, FirstStop, FirstNamed)
+#[test]
+fn the_first_event_of_an_imported_session_is_news_once() {
+    use register_core::drain::round::Directory;
+
+    for (first, imported, has_facts) in [
+        (Some(Phase::Start), true, true),
+        (Some(Phase::Stop), true, true),
+        (None, true, true),
+        (None, true, false),
+        (Some(Phase::Start), false, false),
+    ] {
+        let mut world = World::new(151);
+        world.write(ONE, &transcript(150));
+        if imported {
+            // Keep the capture without a session event, as after an import or a scan.
+            world.add(1, stopped(150, ONE));
+            world.drain();
+            let id = key(ONE).id().clone();
+            assert!(
+                world
+                    .states
+                    .remove(&(Directory::Sessions, id.clone()))
+                    .is_some()
+            );
+            assert!(
+                world
+                    .states
+                    .contains_key(&(Directory::Captured, id.clone()))
+            );
+            // A plain import has no facts cache. The same snapshot can also be known from a scan.
+            if !has_facts {
+                world.states.remove(&(Directory::Facts, id));
+            }
+        }
+        world.write(TWO, &(header(TWO, None) + &moment(80)));
+        world.add(2, Body::Session(session(80, TWO, Phase::Start)));
+        commits(&mut world, 3, 100, &[]);
+        world.now = 152;
+        world.drain();
+        assert_eq!(left(&world), [3]);
+        assert!(world.tried().is_decided(&name(3)));
+        assert!(!is_linked(&world, 3, ONE));
+        world.git = 0;
+        match first {
+            Some(phase) => world.add(4, Body::Session(session(90, ONE, phase))),
+            None => commits(&mut world, 4, 105, &[ONE]),
+        }
+        world.now = 153;
+        world.drain();
+        assert_eq!(is_linked(&world, 3, ONE), imported, "{first:?}");
+        if !imported {
+            assert_eq!(world.git, 0);
+        }
+        assert!(world.has_event(3));
+        world.reads.clear();
+        world.git = 0;
+        world.drain();
+        assert!(world.reads.is_empty(), "{first:?} {imported}");
+        assert_eq!(world.git, 0, "{first:?} {imported}");
+    }
 }

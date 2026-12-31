@@ -29,8 +29,10 @@ pub struct Published {
 /// How the commits without a signature lie in a ledger, without those that are left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsigned {
-    /// They end with this commit, and neither it nor any commit before it has a signature.
+    /// They end with this commit, and every signed commit descends from it.
     Beginning(CommitId),
+    /// A signed commit is on a separate line from this one.
+    BesideSigned(CommitId),
     /// A commit before this one has a signature.
     AfterSigned(CommitId),
     /// The user names a commit up to which this ledger needs no signature. This one is neither that commit nor before it, and no
@@ -142,9 +144,17 @@ impl Unsigned {
             !children.any(|child| all.contains(child))
         };
         let mut last = unsigned.iter().filter(is_last);
-        match (last.next(), last.next()) {
-            (Some(last), None) => Some(Unsigned::Beginning((*last).clone())),
-            _ => None,
+        let (Some(last), None) = (last.next(), last.next()) else {
+            return None;
+        };
+        // A signed join can introduce a new unsigned line beside a signed one. Only propose a cutoff
+        // common to every signed commit, regardless of the order or dates that Git reports.
+        let later = reached(&children, vec![*last]);
+        let mut signed = commits.iter().filter(|one| one.is_signed);
+        if signed.all(|one| later.contains(&one.commit)) {
+            Some(Unsigned::Beginning((*last).clone()))
+        } else {
+            Some(Unsigned::BesideSigned((*last).clone()))
         }
     }
 }

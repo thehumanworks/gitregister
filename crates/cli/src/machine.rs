@@ -37,6 +37,8 @@ pub trait Machine: Host + Sized {
     }
     /// Where the program is that this process runs, unless the path is not UTF-8.
     fn own_path(&self) -> Option<String>;
+    /// Whether this round has nobody there to answer a question.
+    fn automatic(&mut self, _enabled: bool) {}
     /// Does nothing for a while.
     fn pause(&mut self, time: Duration) {
         std::thread::sleep(time);
@@ -60,6 +62,10 @@ pub trait Machine: Host + Sized {
 }
 
 impl Machine for RealHost {
+    fn automatic(&mut self, enabled: bool) {
+        RealHost::automatic(self, enabled);
+    }
+
     fn discover(&mut self) -> Result<Layout, HostError> {
         RealHost::discover(self)
     }

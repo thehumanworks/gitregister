@@ -397,3 +397,74 @@ fn what_cannot_be_removed_is_said() {
     assert!(ran.err.contains("may still be in the store"), "{}", ran.err);
     assert!(refs_of(&two.b, SESSION).is_empty());
 }
+
+// REQ-PRIV-002, REQ-SYNC-007. D94. No purge file. The only residue can be in a cruft pack.
+// model: Store.WhatIsRefusedIsGone
+// model: OnDemand.WhatStaysIsNamed
+#[test]
+fn what_a_fetch_refused_goes_when_nothing_is_running() {
+    for program in gits() {
+        let two = shared(program);
+        let (manifest, text) = captured(&two.a, SESSION);
+        let text = String::from_utf8(text)
+            .unwrap()
+            .replacen("is what ", FALSE, 1);
+        let ended = manifest.body().ended().seconds();
+        put(
+            &two.remote,
+            SESSION,
+            ended,
+            &session_files(&manifest, text.as_bytes()),
+        );
+        let mut machine = two.machine(&two.b);
+        machine.without_locks = true;
+        let ran = run_on(&FETCH, &mut machine);
+        assert_eq!(ran.status, 2, "{ran:?}");
+        assert!(
+            ran.err.contains("repair --nothing-running") && ran.err.contains("wrong transcript"),
+            "{ran:?}"
+        );
+        assert!(!ran.err.contains(FALSE));
+        assert!(refs_of(&two.b, SESSION).is_empty());
+        assert!(holds(&two.b, FALSE));
+        assert!(!machine.git.iter().any(|s| s.contains(" gc ")));
+        let store = two.b.store();
+        let packed = run_on(&["repair"], &mut machine);
+        assert_eq!(packed.status, 0, "{packed:?}");
+        assert!(holds(&two.b, FALSE));
+        let refused = run_on(&FETCH, &mut machine);
+        assert_eq!(refused.status, 2, "{refused:?}");
+        assert!(
+            refused.err.contains("repair --nothing-running"),
+            "{refused:?}"
+        );
+        // Git 2.34 leaves some objects loose. Make a pack containing them also on that Git.
+        git(
+            &store,
+            &[
+                "-c",
+                "gc.cruftPacks=true",
+                "gc",
+                "--quiet",
+                "--prune=2.weeks.ago",
+            ],
+        );
+        let packs = format!("{store}/objects/pack");
+        let keeps: Vec<_> = std::fs::read_dir(&packs)
+            .unwrap()
+            .filter_map(|file| {
+                let file = file.unwrap().path();
+                (file.extension()?.to_str()? == "pack").then(|| file.with_extension("keep"))
+            })
+            .collect();
+        assert!(!keeps.is_empty());
+        for keep in &keeps {
+            std::fs::write(keep, b"fetch killed").unwrap();
+        }
+        assert!(holds(&two.b, FALSE));
+        let ran = run_on(&["repair", "--nothing-running"], &mut machine);
+        assert_eq!(ran.status, 0, "{ran:?}");
+        assert!(keeps.iter().all(|keep| !keep.exists()));
+        assert!(!holds(&two.b, FALSE));
+    }
+}

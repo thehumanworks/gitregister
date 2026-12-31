@@ -12,12 +12,14 @@ mod commits;
 mod facts;
 mod log;
 mod look;
+mod packed;
 mod progress;
 mod queue;
 mod reflog;
 mod rewrites;
 pub mod round;
 mod sessions;
+mod since;
 mod state;
 mod tried;
 
@@ -29,10 +31,12 @@ pub use commits::{
 pub use facts::{Reader, SessionFacts, Stated, StatedCall, StatedEdit};
 pub use log::{About, Kind, LogLine, Operation};
 pub use look::{Family, Fault, Looked, Refused, Remembered, SubSessions};
+pub use packed::Packed;
 pub use queue::{Batch, Carried, Content, FAILED, File, MAX_EVENTS, MAX_PAIRS, Queued, batch};
 pub use reflog::Reflog;
 pub use rewrites::{Copied, Replaced, Sessions, copy_links};
 pub use sessions::SessionState;
+pub use since::Since;
 pub(crate) use state::envelope;
 pub use state::{Parsed, StateError};
-pub use tried::Tried;
+pub use tried::{FileStamp, Tried};

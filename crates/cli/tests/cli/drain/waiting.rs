@@ -22,7 +22,7 @@ pub fn at(fixture: &Fixture, seconds: u64) -> Disturbed {
 }
 
 /// The transcript of Codex until its commit, which it does not have yet.
-fn until_the_commit(text: &str) -> &str {
+pub fn until_the_commit(text: &str) -> &str {
     let call = text.find("\"id\":\"exec-1\"").unwrap();
     &text[..text[..call].rfind('\n').unwrap() + 1]
 }
@@ -561,4 +561,206 @@ fn a_commit_waits_while_capture_is_paused() {
         let expected = link(session, "assisted", &["files:1"]);
         assert_eq!(fixture.links(&commit), [expected]);
     }
+}
+
+// REQ-CAPTURE-009, REQ-PRIV-004. A decision can see that its files grew. It cannot authorize
+// capture after a pause or in the absence of the state it had when those files were considered.
+// model: Watching.NoPrivateEvidence, Watching.UnknownStays
+#[test]
+fn a_watch_cannot_open_a_session_or_override_a_pause() {
+    let (fixture, commit, transcript, text) = behind();
+    let session = codex(CODEX_ID);
+    fixture.drain_with(&mut at(&fixture, 12));
+    let tried = fixture.tried();
+    assert!(tried.contains(session.id().as_str()), "{tried}");
+    let paused = format!("{}/state/paused", fixture.register());
+    let state = format!(
+        "{}/state/sessions/{}",
+        fixture.register(),
+        session.id().as_str()
+    );
+    let before = fs::read(&state).unwrap();
+    let quiet = |seconds| {
+        let mut machine = at(&fixture, seconds);
+        fixture.drain_with(&mut machine);
+        assert!(!machine.opened.contains(&transcript));
+        assert_eq!(
+            (
+                machine.reads_of(&transcript),
+                machine.locked,
+                machine.git.len()
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(fixture.queued(), [name(2)]);
+        assert_eq!(fixture.tried(), tried);
+    };
+    crate::write(&paused, b"");
+    fixture.place("c/s.jsonl", &text);
+    quiet(15);
+    fs::remove_file(&paused).unwrap();
+    fs::remove_file(&state).unwrap();
+    quiet(16);
+    let other = String::from_utf8(before.clone())
+        .unwrap()
+        .replace("s.jsonl", "other.jsonl");
+    fixture.place("c/other.jsonl", &text);
+    fs::write(&state, other).unwrap();
+    quiet(17);
+    fs::write(&state, before).unwrap();
+    fixture.drain_with(&mut at(&fixture, 18));
+    assert!(fixture.queued().is_empty());
+    assert!(
+        fixture
+            .links(&commit)
+            .iter()
+            .any(|(linked, _, _)| *linked == session)
+    );
+}
+
+// REQ-PRIV-004, REQ-LINK-008. A waiting commit from before watches still has its marker.
+// Even the start of the file, normally read for the parent, must wait.
+// model: Watching.NoPrivateEvidence, Watching.NoLostMarker
+#[test]
+fn a_paused_marker_without_a_watch_waits_for_resume() {
+    let fixture = Fixture::with_store("sha1");
+    let session = codex(CODEX_ID);
+    let commit = fixture.commit(11, &["x"]);
+    let text = fixture.told(CODEX, &commit);
+    let place = super::scenarios::of_codex(CODEX_ID);
+    let transcript = fixture.place(&place, until_the_commit(&text));
+    fixture.queue(
+        1,
+        made(&fixture.code, 11, &commit, &[("codex", Some(CODEX_ID))]),
+    );
+    fixture.drain_with(&mut at(&fixture, 12));
+    assert_eq!(fixture.queued(), [name(1)]);
+    let tried = format!(
+        r#"{{"decided":["{}"],"events":{{}},"t":"tried","v":1}}"#,
+        name(1)
+    );
+    fs::write(format!("{}/state/tried", fixture.register()), &tried).unwrap();
+    assert_eq!(fixture.run(&["pause"]).status, 0);
+    fixture.place(&place, &text);
+    let mut paused = at(&fixture, 13);
+    fixture.drain_with(&mut paused);
+    assert!(!paused.opened.contains(&transcript));
+    assert_eq!((paused.locked, paused.git.len()), (0, 0));
+    assert_eq!(fixture.tried(), tried);
+    assert_eq!(fixture.queued(), [name(1)]);
+    resume(&fixture, 60);
+    assert!(fixture.queued().is_empty());
+    assert_eq!(fixture.stored(&session), [text]);
+}
+
+/// Run the drain that resume starts, at the clock of the fixture.
+pub fn resume(fixture: &Fixture, seconds: u64) {
+    let mut machine = at(fixture, seconds);
+    machine.starts = true;
+    assert_eq!(run_on(&["resume"], &mut machine).status, 0);
+    fixture.drain_with(&mut at(fixture, seconds));
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-009. Another session makes a round necessary. The commit has no
+// marker and the earlier watch is its only way to hear about the silent session on resume.
+// model: Watching.GrowthIsHeard, Watching.NoPrivateEvidence
+#[test]
+fn a_paused_round_remembers_an_idle_watch() {
+    let (fixture, commit, transcript, text) = behind();
+    fixture.drain_with(&mut at(&fixture, 12));
+    let tried = fixture.tried();
+    assert!(tried.contains("\"watch\""));
+    let other = fixture.place("p/other.jsonl", CLAUDE);
+    fixture.queue(
+        3,
+        spoke(
+            "/elsewhere",
+            BEGIN + 13,
+            Phase::Start,
+            &claude(CLAUDE_ID),
+            &other,
+        ),
+    );
+    assert_eq!(fixture.run(&["pause"]).status, 0);
+    fixture.place("c/s.jsonl", &text);
+    let mut paused = at(&fixture, 14);
+    fixture.drain_with(&mut paused);
+    assert!(paused.locked > 0);
+    assert!(!paused.opened.contains(&transcript));
+    assert_eq!(fixture.queued(), [name(2), name(3)]);
+    assert_eq!(fixture.tried(), tried);
+    resume(&fixture, 60);
+    assert!(fixture.queued().is_empty());
+    assert_eq!(
+        fixture.links(&commit),
+        [link(codex(CODEX_ID), "agent", &["tool-commit"])]
+    );
+}
+
+// REQ-PRIV-004, REQ-LINK-008. A waiting commit's candidate state is temporarily missing.
+// The round would normally open every silent session to find out whose child it is.
+#[test]
+fn a_paused_round_defers_silent_ancestry() {
+    let (fixture, commit, _, text) = behind();
+    fixture.drain_with(&mut at(&fixture, 12));
+    let session = codex(CODEX_ID);
+    let state = format!(
+        "{}/state/sessions/{}",
+        fixture.register(),
+        session.id().as_str()
+    );
+    let before = fs::read(&state).unwrap();
+    fs::remove_file(&state).unwrap();
+    let other = fixture.place("p/other.jsonl", CLAUDE);
+    fixture.queue(
+        3,
+        spoke(
+            "/elsewhere",
+            BEGIN + 13,
+            Phase::Start,
+            &claude(CLAUDE_ID),
+            &other,
+        ),
+    );
+    assert_eq!(fixture.run(&["pause"]).status, 0);
+    let mut paused = at(&fixture, 14);
+    fixture.drain_with(&mut paused);
+    assert!(!paused.opened.contains(&other));
+    assert_eq!(fixture.queued(), [name(2), name(3)]);
+    fs::write(&state, before).unwrap();
+    fixture.place("c/s.jsonl", &text);
+    resume(&fixture, 60);
+    assert!(fixture.queued().is_empty());
+    assert_eq!(
+        fixture.links(&commit),
+        [link(session, "agent", &["tool-commit"])]
+    );
+}
+
+// REQ-PRIV-004, REQ-CAPTURE-008. The lock protects this replacement of the shared state just as it protects an import.
+// model: Watching.NoPrivateEvidence, Watching.RetryCountStays
+#[test]
+fn a_purge_removes_the_observations_of_its_session() {
+    let (fixture, _, _, _) = behind();
+    let session = codex(CODEX_ID);
+    fixture.drain_with(&mut at(&fixture, 12));
+    let tried = fixture.tried();
+    assert!(tried.contains(session.id().as_str()));
+    // Keep the real observation and put another waiting decision and an unrelated failure beside it.
+    let (watched, waiting, failed) = (name(2), name(3), name(4));
+    let together = tried.replace(
+        &format!(r#""decided":["{watched}"],"events":{{}}"#),
+        &format!(r#""decided":["{watched}","{waiting}"],"events":{{"{failed}":2}}"#),
+    );
+    assert_ne!(together, tried);
+    fs::write(format!("{}/state/tried", fixture.register()), together).unwrap();
+    let purged = run_on(&["purge", session.as_str()], &mut at(&fixture, 13));
+    assert_eq!((purged.status, purged.err.as_str()), (0, ""));
+    let after = fixture.tried();
+    assert!(!after.contains(session.id().as_str()));
+    // The last watch is gone, so this is version 1 again. Only its decision goes with it.
+    assert_eq!(
+        after,
+        format!(r#"{{"decided":["{waiting}"],"events":{{"{failed}":2}},"t":"tried","v":1}}"#)
+    );
 }

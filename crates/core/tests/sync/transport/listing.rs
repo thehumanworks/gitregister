@@ -164,3 +164,148 @@ fn a_branch_that_is_called_like_a_ref_is_told() {
         assert!(!seen(&other, &everything()).has_branch_like(&ledger));
     }
 }
+
+// REQ-SYNC-008. The hook and worker agree on the raw destination, object and endpoint.
+// model: PushWitness.OnlyAWitnessStartsAuto
+#[test]
+fn only_a_witness_starts_auto() {
+    use register_core::event::RemoteName;
+    use register_core::sync::transport::{advertises_update, proposed_updates};
+
+    let code = RemoteName::new("origin").unwrap();
+    let endpoint = b"../code.git";
+    let main = "1f".repeat(20);
+    let tag = "ab".repeat(20);
+    let proposals =
+        format!("HEAD {main} refs/heads/main {HEAD}\nrefs/tags/v1 {tag} refs/tags/v1 {TAG}\n");
+    let updates = proposed_updates(&code, endpoint, proposals.as_bytes()).unwrap();
+    assert_eq!(
+        updates.as_slice(),
+        [
+            "21496fe868687a7a4bb404167853b92e25cefd7e42369681074f99d188f7a067",
+            "8f0201439a916a166fccf8e3e5acb3eb668e2fb2c09a6fa76f4edbca5997cfbd"
+        ]
+    );
+    let digests = updates.as_slice().iter().cloned().collect();
+    for name in ["origin", "other"] {
+        let remote = RemoteName::new(name).unwrap();
+        for url in ["../code.git", "../other.git"] {
+            for branch in [HEAD, &main] {
+                for release in [TAG, &tag] {
+                    let listing = format!(
+                        "{branch}\trefs/heads/main\n{release}\trefs/tags/v1\n{tag}\trefs/tags/v1^{{}}\n{main}\trefs/heads/unrelated\n"
+                    );
+                    let changed = branch == main || release == tag;
+                    let matches = name == "origin" && url.as_bytes() == endpoint && changed;
+                    assert_eq!(
+                        advertises_update(&remote, url, listing.as_bytes(), &digests),
+                        matches
+                    );
+                }
+            }
+        }
+    }
+    for invalid in [
+        format!("{main}\trefs/heads/main"),
+        format!("{main}\trefs/heads/main\n{HEAD}\trefs/heads/main\n"),
+        format!("{main}\trefs/heads/main\ninvalid\n"),
+        format!("{tag}\trefs/tags/v1^{{}}\n"),
+    ] {
+        assert!(!advertises_update(
+            &code,
+            "../code.git",
+            invalid.as_bytes(),
+            &digests
+        ));
+    }
+}
+
+// REQ-SYNC-008, D110. A match counts only when the entire advertisement is valid.
+#[test]
+fn a_matching_ref_cannot_authorize_a_malformed_advertisement() {
+    use register_core::event::RemoteName;
+    use register_core::sync::transport::{advertises_update, proposed_updates};
+
+    let remote = RemoteName::new("origin").unwrap();
+    let proposal = format!("HEAD {HEAD} refs/heads/main {TAG}\n");
+    let updates = proposed_updates(&remote, b"url", proposal.as_bytes()).unwrap();
+    let digests = updates.as_slice().iter().cloned().collect();
+    let accepts = |listing: &str| advertises_update(&remote, "url", listing.as_bytes(), &digests);
+    let matching = format!("{HEAD}\trefs/heads/main\n");
+    let other = format!("{TAG}\trefs/heads/other\n");
+    assert!(accepts(&format!("{matching}{other}")));
+    for invalid in [
+        format!("{}\trefs/heads/other\n", "a".repeat(64)),
+        format!("{}\trefs/heads/other\n", "g".repeat(40)),
+        format!("{TAG}\trefs/heads/../bad\n"),
+        format!("{other}{other}"),
+    ] {
+        assert!(!accepts(&format!("{matching}{invalid}")), "{invalid:?}");
+        assert!(!accepts(&format!("{invalid}{matching}")), "{invalid:?}");
+    }
+}
+
+// REQ-SYNC-008, REQ-CAPTURE-008. A valid first line never authorizes an ambiguous stream.
+#[test]
+fn a_proposal_set_is_complete_or_absent() {
+    use register_core::event::RemoteName;
+    use register_core::sync::transport::{MAX_PUSH_BYTES, advertises_update, proposed_updates};
+    let remote = RemoteName::new("origin").unwrap();
+    let read = |s: &str| proposed_updates(&remote, b"url", s.as_bytes());
+    let zero = "0".repeat(40);
+    let one = format!("HEAD {HEAD} refs/heads/new {zero}\n");
+    let deleted = format!("(delete) {zero} refs/heads/old {HEAD}\n");
+    let unchanged = format!("HEAD {HEAD} refs/heads/unchanged {HEAD}\n");
+    let other = format!("HEAD {HEAD} refs/notes/notes {zero}\n");
+    let excluded = format!("{deleted}{unchanged}{other}");
+    assert!(read("").is_none() && read(&excluded).is_none());
+    assert_eq!(read(&one), read(&format!("{excluded}{one}")));
+    for extra in [
+        one.clone(),
+        "\n".into(),
+        "bad\n".into(),
+        format!("HEAD {TAG} refs/heads/another {HEAD}"),
+        format!(" {TAG} refs/heads/another {HEAD}\n"),
+        format!("HEAD  {TAG} refs/heads/another {HEAD}\n"),
+        format!("HEAD {TAG} refs/heads/another {HEAD} x\n"),
+        format!("HEAD {TAG} refs/heads/another {}\n", "A".repeat(40)),
+        format!("HEAD {TAG} refs/heads/another {}\n", "0".repeat(64)),
+        format!(
+            "HEAD {} refs/heads/another {}\n",
+            "f".repeat(64),
+            "0".repeat(64)
+        ),
+        format!("HEAD {TAG} refs/heads/../bad {HEAD}\n"),
+        format!("HEAD {TAG} refs/heads/bad\0name {HEAD}\n"),
+        format!("HEAD {TAG} refs/heads/ {HEAD}\n"),
+        format!("(delete) {HEAD} refs/heads/bad {TAG}\n"),
+    ] {
+        assert!(read(&format!("{one}{extra}")).is_none(), "{extra:?}");
+    }
+    let proposals = |n| {
+        (0..n)
+            .map(|i| format!("HEAD {HEAD} refs/heads/r{i} {zero}\n"))
+            .collect::<String>()
+    };
+    assert_eq!(read(&proposals(256)).unwrap().as_slice().len(), 256);
+    assert_eq!(read(&proposals(257)), None);
+    let padded = |len: usize| one.replace("HEAD", &"x".repeat(len - one.len() + 4));
+    assert_eq!(read(&padded(MAX_PUSH_BYTES)), read(&one));
+    assert_eq!(read(&padded(MAX_PUSH_BYTES + 1)), None);
+    let oid = "a".repeat(64);
+    let input = [
+        format!("HEAD {oid} refs/heads/").as_bytes(),
+        b"\xff ",
+        "0".repeat(64).as_bytes(),
+        b"\n",
+    ]
+    .concat();
+    let ids = proposed_updates(&remote, b"url", &input).unwrap();
+    let listed = [oid.as_bytes(), b"\trefs/heads/\xff\n"].concat();
+    assert!(advertises_update(
+        &remote,
+        "url",
+        &listed,
+        &ids.as_slice().iter().cloned().collect()
+    ));
+}

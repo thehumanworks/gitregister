@@ -1255,8 +1255,8 @@ Whether the step is right without locks beside a writer is the model's to say (r
 3. *What goes:* an empty file; one whose object the store has whole in a pack (read to its end, without the alternate); one whose object no ref of the store and not its `HEAD` needs (`git rev-list --objects --all`; when that ends with an error, only the first two go). *Any other stays and is named:* it is all that is left of an object that a ref needs, and to take it away is a person's decision, as with a pack (D90). A file at which Git stops with 128 instead of saying `missing` (its first bytes name no kind of object) stays and is named too: a stop is no proof, as in point 4. When Git cannot be asked at all, the command ends there with status 2: nothing goes, and nothing is written over such a file.
 4. *An object that cannot be read does not keep `repair` from its `gc`.* It leaves the `gc` out only where that cannot help: a ref is damaged, or the object has no loose file that Git takes for it. `repair` reads everything that the refs of the store need, in every run, and calls a session valid only when its transcript was read to its end. It reads before it takes `lock`, so that nobody waits, and remembers only which transcripts it read whole; with the lock it looks once more, reads what is not among them, and only this look decides. After a `gc` that changed the store it looks again, and takes the step for captures and sessions once more when an object could not be read before or after it.
 5. *When its `gc` ends with an error, `repair` removes what that left under a temporary name* before it answers, where it has the lock: where the object that has no whole copy is a blob, that is an unfinished pack, nearly as large as the store, one for each try.
-6. *The `gc` has one form.* One with `--prune=never` gets through beside such a file and takes nothing away. A removal that waits for its `gc` would wait for ever, and if that one counted, the purge would say "finished" with the whole session in the store.
-7. *Without locks* only `repair --nothing-running` removes such files, under its own lock file, because they have fixed names. The `gc` of a plain `repair` prunes nothing there and gets through beside them, so what the refs need is put right there as well.
+6. *The `gc` has one form.* One with `--prune=never` can get through beside such a file but leaves unreachable objects in the store. A removal that waits for its `gc` would wait for ever, and if that one counted, the purge would say "finished" with the whole session in the store.
+7. *Without locks* only `repair --nothing-running` lets gitregister itself remove such files, under its own lock file, because they have fixed names. A plain `repair` runs `git gc --prune=never`. Git can still discard a loose file whose object name appears in a pack index (`Store.GcDropsIndexes`). The test with a damaged loose copy and a whole packed transcript checks the bytes of the transcript after the gc. A second file whose name is in no pack stays.
 8. *What `repair` advises.* While an object that it cannot read has a loose file, it names that file, to be moved out of the store before the next `repair`. It names the ref to delete and the import only when there is no such file and no pack that Git refused (point 8): with the damaged file in place an import writes nothing (the program on `dev`, 42 cases: after today's advice none can be read, and all can when the file was moved away first).
 
 *Costs.* One question to Git in each `repair` and each removal: 34 ms with 100 loose files, 115 ms with 1,000, 318 ms with 6,700. One walk by name when there is such a file and no pack has its object.
@@ -1366,6 +1366,255 @@ With it: the markers are read before the drain, and a run whose drain did not en
 **Alternatives.** *Everything that the store has, or all its loose objects, above a limit:* due again right after each packing with Git 2.34 (94 packings in 100 captures), and with any Git when each `gc` stops at some damage. *The time of a file in place of the note* (the first pass: that of the store's `config`; what is later has come): needs a rule for times that are later than now, and with each such rule some clock keeps the store from being packed, or has it packed at every drain. Also others write that file. *A note after success only:* holds as long as nothing goes wrong, and packs at every drain beside damage. *Three numbers in the note, each with a limit of its own* (the second pass): holds too, but it is three comparisons where one does the same. *No second note:* what comes between a packing and the next drain does not count. *A second note only when the store is lighter:* a `gc` of Git 2.34 takes out of the packs what no ref reaches, and the store is heavier after it. A store that Git 2.56 and 2.34 pack in turn was packed 15 times in place of 9. *Nothing is packed beside a note of a newer version:* point 5. *A command waits longer while a `git gc` is at work* (the second pass: up to a minute, as long as the store has a `gc.pid`): no requirement asks for it, and the sign is not true. Git leaves that file when its `gc` is killed, until the next one, and by the note the next one comes only when as much has come again. Until then every busy lock would look like a packing. It would need a sign of its own, a lock of the operating system as `lock.wait` is one, and a round of the model. *A tenth in place of the quarter:* one packing is shorter, but there are more of them. Above 1 GiB of packs that costs 7 to 8 s for each 100 MiB that come in place of 4 to 5, and above 1.8 GiB commands even meet the lock for longer than with the quarter (both computed from measured times). *A drain that ends its own `gc` when a command waits:* loses nothing. But the work is lost each time, `std` cannot end the children of `git gc`, which have the lock, and a busy store would never be packed. *A `gc` of the drain without the lock, like that of a person:* loses nothing, but may drop nothing that is old, and every writer beside it makes it fail. *A drain that packs only what is loose, by name, and then deletes just those files:* loses nothing, takes about 3 s for 110 MiB whatever the store has, and makes the long packings about seven times rarer. It is the way to go if stores of more than a GiB are common. But it is a second form, gitregister would delete whole objects itself, and everything has to be packed at times all the same. *`git gc --auto` as long as `git count-objects -v` says `prune-packable: 0`:* loses nothing. It packs only what a ref reaches, so ten captures of 30 MiB left 200 of 223 MiB loose, and it would be a second form to keep right. *`git repack --geometric`:* goes by names (D96, point 9). *Only the KiB:* each `sync` that fetches leaves a small pack, and Git looks in all of them for an object that is not there (5,120 such objects: 51 ms with 1 pack, 4,045 ms with 800).
 
 **Not closed.** Commands that a person types and that go by names whatever `config` says (§5.1). One packing too early after a `gc` that made the store heavier and that no drain saw to its end (one of Git 2.34 that somebody else ran, or one that was killed when its new pack was there), and one after the note was lost or a power cut brought an older one back. A register where only commands write, or a `state/` in which nobody can: no drain packs then, and `repair` does. A file system that says of no file how many blocks it has: there the size of loose objects does not count, and their number does.
+
+## D104. Keep the evidence of a session until its state is safe (2026-12-29)
+
+Refines D33, D42, D73, D82 and D88. This is the decision called D102 on the
+drain branch, before the packing decision took that number. The cases and
+counterexamples are in [rounds 6 and 6b](../plan/reports/MODEL-drain.md)
+and [M3-21](../plan/reports/M3-21-drain-order-and-news.md).
+
+1. Fold the session events that are still waiting each round. A turn can
+   carry the folded state until it gives up its lock. It must retry the write
+   and discard that memory when another writer can take over. Keeping it across
+   turns can undo a purge or another writer's change.
+2. When a session's state file cannot be written, its event stays in the
+   queue without spending a try, even if capture also failed. Counting three
+   failures would throw away the only record of the session. A reader says
+   that work remains. Log one failure per session per drain.
+3. Only the first such wait of each event counts as progress. Other events
+   can finish while the write remains impossible.
+4. A missing sub-session file affects a commit if the sub-session's own
+   event still needs it. The parent's event alone does not fail for it.
+5. An event can ask for capture again for as long as it stays in the queue,
+   including after a pause ends within one turn.
+6. A search for one marker can find the session of a second commit. Use
+   every discovery for every commit of the round in the same worktree.
+   Wait for an unreadable file as for an open session, at most one day.
+   Keep enough room for a search in the first commit's worktree.
+7. Without a previous state file the naming commit may be the only way to
+   find the session again. Keep it out of the decided list while its state
+   cannot be written.
+8. A rewrite waiting for that commit must stay as well. Otherwise an amend
+   can remove the last route to that evidence.
+9. When the search locations cannot be inspected, retry the naming commit
+   and unnamed commits of that worktree in this round. Deciding the latter
+   in ignorance permanently loses links. Three failed attempts can set these
+   events aside, where `repair` can recover them.
+
+A failed state write and an unreadable existing state are different failures.
+For the second the rule in §5.2 can still delay unrelated commits. A discovery
+cannot change a decision that already left the queue, for example if the file
+appears later or the only marker is held by a rebase. The model report records
+the bounds of these guarantees and the rejected alternatives.
+
+## D105. Keep the real origins of a squash through a restart (2026-12-29)
+
+A hook records the final rebase pairs before Git removes its rebase
+directory. A drain can see the earlier temporary commit and amend, then
+find the worktree free. Writing that partial answer would give the
+temporary commit a permanent place among the origins. A later union
+cannot take it out.
+
+Use the second look and the settlement order in §5.4. The second look
+alone failed in the model when a clock change put the rebase file first
+and the drain stopped just after deleting it. Sorting the whole queue by
+event time gives the same failure. Waiting for an unchanged queue across
+all worktrees would let unrelated activity delay the answer indefinitely.
+
+The cost is one more directory listing for a batch with rewrites. The
+model in `verification/models/drain/Squash.tla` checks that no temporary
+origin is recorded. Its progress claim assumes Git eventually finishes,
+drains recur and file removal eventually works.
+
+## D106. Evidence for a child ending and work in another worktree (2026-12-29)
+
+A sub-agent can finish while the parent continues. Turning the parent's
+Stop into the child's unconditional End could recreate state after a purge
+or give the child the parent's directory. Keep the Stop and make the extra
+notice conditional (§5.1). A new event type lets an older drain leave the
+notice alone. The later of a child's activity and its known parent's End
+settles whether it is still active.
+
+A session in one worktree can edit files in another. Use only the direct
+paths in its redacted facts to add candidates for the ordinary link
+decision (§5.2). Guessing from a common repository would admit every
+session to every worktree. Recording those extra paths as hook directories
+would change the scope of capture. The bounds on extra work can cost a
+link when many sessions are active. See `SessionEvidence.tla` and
+`docs/plan/reports/M7-5-106-107.md`.
+
+## D107. Publish all of a repository's workspaces together (2026-12-29)
+
+One Antigravity hook can name several directories in one repository. A
+drain running between two event writes could read and store a transcript
+before it learned of the directory that excludes it. Writing files under
+consecutive names still has that window. An age limit on a partially seen
+group could expose exactly the same data after a crash.
+
+Use one bounded event per common Git directory. The first workspace is
+`cwd` and the remaining ones are `also` (FORMATS §6). Sort them to
+give a group one encoding. The single-directory spelling stays v1.
+An older drain leaves a v2 event for a version that understands it.
+
+At most eight items get a lookup. A further distinct absolute path might
+belong to a repository already seen, so do not record this call at all.
+An oversized group cannot be split. Other repositories with complete
+groups can still record theirs. The guarantee concerns one hook call.
+It cannot undo an earlier independent capture. See `Workspaces.tla`.
+
+## D108. Revisit a waiting commit when a silent transcript changes (2026-12-29)
+
+A session can have only a start, with no later event. Even the marker
+of its commit can name only the agent. Another drain cannot discover
+growth from the queue alone. An unchanged transcript, however, should
+not make each query repeat Git work until the day ends.
+
+With the lock, remember up to 64 observations in `state/tried`. One
+connects a waiting decision to the state and file metadata of a silent
+candidate it actually considered. A changed observation makes this
+decision due again. The next decision still has to establish the link
+from the usual evidence. Reading candidate transcripts for every query
+would defeat the idle-drain bound. Watching every known session would
+also open paths unrelated to the waiting commit.
+
+An observation adds no raw path, native session key or transcript
+content to `tried`. A state change makes the old observation useless.
+A missing or unsupported observation leaves the marker and time rules
+in place. A locked removal drops affected observations and decisions.
+Without locks there is no safe extra rewrite of other events' counts.
+An older digest can remain until the next ordinary rewrite and cannot
+establish evidence or revive a session. Size and modification time can
+both remain equal after an edit. This is a retry hint, with the normal
+event and time fallbacks. See `Watching.tla` and FORMATS §6.
+
+## D109. An unchanged rebase pair can name a real source (2026-12-29)
+
+In the M7-5 drain trial, seed 45264, Git reported B1 → B1 in one event
+and B1 → A0 in an amend. B1 itself was gone. The first event proved
+that B1 was a real rebase source. A continuous drain remembered it. A
+new turn after deleting the first event instead followed a path through
+the cycle to A2. The same sessions reached the destination with different
+origins.
+
+Keep the event that proves the source while the amend needs it. An
+identity pair supplies no link to copy. Treating it as a new edge would
+also make the commit depend on itself. Saving another copy in memory
+would still lose the evidence on process death. The existing queue
+already has the proof and D105 gives the order in which to retire it.
+Apply that order to a move to `events/failed/` as well. A failed file
+operation can leave more work to do, so the next drain must be able
+to make the same decision again.
+
+The companion to `Squash`, `RealSource`, checks the live queue through
+an interrupted retirement and a complete replay. It makes no claim of
+atomicity for moving or restoring several failed files.
+
+A second trial filled the 10,000-pair round after two failed writes.
+The rebase also contained a pair that needed a write. Its last try
+could move the proof to `failed/` before the amend had a place.
+`SourceBatches` checks both orders. Defer the connected work before
+spending a try. A waiting event frees its place on the next look. It
+does not force an unrelated event to wait for the whole queue to fit.
+
+## D110. An automatic sync needs evidence of a code update (2026-12-30)
+
+REQ-SYNC-008 covers records that were ready to send before a push.
+Suppose a developer pushes code with `--no-verify` and leaves a link
+and a transcript in the local store. The next push is a dry run. Git
+exits and the remote still advertises the first commit. Waiting for
+Git and asking only which commits are reachable would publish both
+records. A refusal by the server has the same effect.
+
+Keep the D103 reminders and add evidence of the proposed changes.
+The hook sees Git's old and proposed object IDs. It records digests
+of changed branches and tags, with the identity of the code remote,
+the endpoint, the full destination ref and the new object ID. The
+background worker looks for one of those exact updates after the wait.
+An unrelated ref at the right commit, an unchanged ref and another
+endpoint cannot start the sync. The hook does no network work.
+
+An initial run needs a match from this invocation. A further round
+under D103 needs a match from the newly ended pushes, even when the
+first round was a manual sync. An older matching marker cannot turn a
+failed attempt into permission to send. An ordinary foreground sync
+still follows the user's instruction. The other rules on consent,
+signing, reachability and what is private remain in force.
+
+Git supplies neither a post-push hook nor an exit status to this
+worker. A simultaneous push of exactly the same change to the same
+endpoint is indistinguishable and counts as an actual update. If a
+ref moves again before the worker looks, it can miss a real push.
+With no positive evidence the worker leaves a reminder for a later
+sync. This can happen with old hooks, divergent fetch and push URLs,
+a deletion-only push, an oversized proposal or a network failure.
+Parsing process command lines would expose private arguments and
+would still miss refusals by the server.
+
+The `PushWitness` model covers admission. `AutoSync` continues to
+cover marker handling, retries and signing when a run is admitted.
+
+## D111. Keep the compressed pack of a large import (31 December 2026)
+
+An import of a growing 30 MiB transcript spent almost a second of
+CPU time in Git alone. Even a large transcript can arrive with only
+a few other objects. Git then compressed the stream into a temporary
+pack, took that pack apart and compressed the objects again. The
+[measurements](../plan/reports/M7-7-capture-speed.md) cover both Git
+versions, code, generated prose and a poorly compressible input.
+
+Use the complete stream length available before starting Git. At
+16 MiB and above, set `fastimport.unpackLimit=0` and use pack
+compression level 4 for this invocation only. Below that size keep
+the existing command. The threshold limits the extra packs to large
+writes. A retained pack already has a 2 MiB charge in D102, in
+addition to its actual bytes. Level 1 retained too much space after
+`gc`. Level 4 cost up to 6.2% on the measured inputs and saved CPU
+time on both Gits.
+
+The [write sequence](ARCHITECTURE.md) and D102 stay the same. A
+large plan can already leave a pack, regardless of the number of
+bytes in its largest object. The change selects that existing Git
+representation for a second class of input. There is no new
+transaction, state file, ref, cleanup step or retry rule. A capture
+still goes through redaction before any object is written.
+
+## D112. Remember a session when cleaning up an abandoned draft (31 December 2026)
+
+A writer can stop after creating its temporary session ref and before
+the first ref transaction. That draft can be the clone’s only evidence
+of the session. D102 point 6 removes leftovers before a fetch. D70
+then sees an empty clone and accepts a tombstone without requesting
+object removal. In a local trial on both Git versions, two fetches and
+a sync all succeeded. The session was shown as purged. Its bytes were
+still in the object store. An unrelated write before the fetch could
+cause the same loss of evidence.
+
+**Decision.** Keep both the cleanup and the empty-clone rule. Before
+discarding an abandoned session draft, put an empty file at
+`state/drafts/<session id>`. Use the synced atomic write even in a
+drain. If the write fails, leave the draft ref for the next attempt.
+This also applies when giving up a failed local write. A successful
+ref transaction already has the session ref or ledger evidence.
+A temporary ledger ref and a ref that belongs to somebody else give
+no session ID. The rules for which refs may be removed are unchanged.
+
+A receiving clone lists refs before checking the marker. With no
+lock, another writer may create the marker and remove the ref between
+those reads. In that order at least one will be seen. Either is reason
+to record the removal locally before the first ledger moves. Only
+after checking the objects, and before clearing `here`, remove the
+marker for that session. D94 still requires `repair --nothing-running`
+to finish without locks.
+
+**Cost and alternatives.** There can be one empty file per session
+with an abandoned draft, even after ordinary Git collection. Regular
+captures do not write it. It can cause one conservative cleanup if a
+tombstone arrives. Holding the ID in memory would lose it on a crash.
+Deferring cleanup just during fetch would still lose it on an earlier
+write. Checking for any unreachable object would also count a ledger
+just fetched and still without a ref. Neither a transcript nor a
+sharing decision can be recovered from the marker.
 
 ## D113. Ship the agent's guide with the command that it describes
 
