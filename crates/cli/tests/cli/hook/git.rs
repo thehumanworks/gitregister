@@ -6,6 +6,7 @@ use register_core::event::{Body, Event, RemoteName};
 use register_core::ids::CommitId;
 use register_core::sync::transport::{Change, RemoteRef};
 use register_host::transport::{End, Transport, TransportError};
+use register_kernel::sha256::hex_digest;
 
 use super::{AGENT, SESSION, Twins, Wired, call, counting_git, git_in, id, input, timeless};
 use crate::{TempDir, git, real};
@@ -31,14 +32,20 @@ fn pushed(remote: &str) -> String {
     format!("{{\"remote\":\"{remote}\",\"t\":\"pushed\",\"v\":1}}")
 }
 
-// REQ-SYNC-008. A real push gives the hook a Git to name.
-fn by_git(events: &[Event]) {
+// REQ-SYNC-008. Only a usable proposal adds evidence to the reminder (FORMATS §6).
+fn by_git(events: &[Event], update: Option<(&str, &str, &str)>) {
     let [one] = events else { panic!("{events:?}") };
     let Body::Pushed(push) = one.body() else {
         panic!("{one:?}")
     };
     let id = push.pusher.unwrap();
-    let expected = pushed("origin").replacen('{', &format!("{{\"pusher\":{id},"), 1);
+    let expected = if let Some((endpoint, destination, tip)) = update {
+        let input = ["gitregister push", "origin", endpoint, destination, tip].join("\0");
+        let digest = hex_digest(input.as_bytes());
+        format!(r#"{{"pusher":{id},"remote":"origin","t":"pushed","updates":["{digest}"],"v":2}}"#)
+    } else {
+        pushed("origin").replacen('{', &format!("{{\"pusher\":{id},"), 1)
+    };
     assert_eq!(timeless(events), [expected]);
 }
 
@@ -143,16 +150,18 @@ fn every_command_of_git_leaves_its_events_and_nothing_else() {
         git("/", &["init", "-q", "--bare", bare]);
         git(place, &["remote", "add", "origin", "../bare"]);
     }
+    let main = "refs/heads/main";
+    let tip = id(code, main);
     twins.git(&["push", "-q", "origin", "main"], &AGENT);
-    by_git(&wired.take());
+    by_git(&wired.take(), Some(("../bare", main, &tip)));
     twins.git(&["push", "-q", "origin", "main"], &[]);
-    by_git(&wired.take());
+    by_git(&wired.take(), None);
     twins.git(&["push", "-q", "../bare", "side"], &[]);
     assert_eq!(wired.take(), []);
     assert_eq!(wired.log(), [""; 0]);
 }
 
-// REQ-CAPTURE-008: Git writes the list of what is pushed to a hook that does not read it.
+// REQ-CAPTURE-008: an oversized list still lets Git push and leaves only a reminder.
 #[test]
 fn a_push_of_many_refs_succeeds() {
     let wired = Wired::new("sha1");
@@ -173,7 +182,7 @@ fn a_push_of_many_refs_succeeds() {
     )
     .unwrap();
     wired.git(&["push", "-q", "--tags", "origin"], &[]);
-    by_git(&wired.take());
+    by_git(&wired.take(), None);
     let there = git(wired.fixture.dir.at("bare"), &["for-each-ref"]);
     assert!(there.lines().count() >= 3000);
 }
@@ -404,7 +413,10 @@ fn a_push_of_gitregister_leaves_no_event() {
     assert_eq!(wired.events(), []);
     let of_user = wired.git(&["push", "-q", "origin", &branch("two")], &[]);
     assert!(of_user.status.success());
-    by_git(&wired.events());
+    by_git(
+        &wired.events(),
+        Some((&bare, "refs/heads/two", head.trim_end())),
+    );
     assert_eq!(wired.log(), [""; 0]);
 }
 
