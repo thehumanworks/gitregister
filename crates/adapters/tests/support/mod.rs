@@ -204,6 +204,7 @@ pub fn facts_json(facts: &Facts) -> Json {
         directories,
         // Shown by `partial`.
         unpaired: _,
+        incomplete_tools: _,
         title,
         prompt,
     } = facts;

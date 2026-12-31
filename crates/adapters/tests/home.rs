@@ -11,6 +11,22 @@ fn an_agent_has_a_directory_of_its_own() {
     let (claude, codex) = (Format::ClaudeCodeJsonl, Format::CodexJsonl);
     let (config, home) = ("CLAUDE_CONFIG_DIR", "CODEX_HOME");
     let cases: &[(Format, Variables, Option<&str>)] = &[
+        (Format::PiJsonl, &[("HOME", "/me")], Some("/me/.pi/agent")),
+        (
+            Format::PiJsonl,
+            &[("PI_CODING_AGENT_DIR", "/pi")],
+            Some("/pi"),
+        ),
+        (
+            Format::PiJsonl,
+            &[("HOME", "/me"), ("PI_CODING_AGENT_DIR", "~/pi")],
+            Some("/me/pi"),
+        ),
+        (
+            Format::PiJsonl,
+            &[("PI_CODING_AGENT_DIR", "relative")],
+            None,
+        ),
         (claude, &[("HOME", "/me")], Some("/me/.claude")),
         (codex, &[("HOME", "/me")], Some("/me/.codex")),
         (claude, &[("HOME", "/me/")], Some("/me/.claude")),
@@ -90,6 +106,7 @@ fn an_agent_can_have_two_directories() {
         });
         assert_eq!(found, *expected, "{format:?} {variables:?}");
     }
+    assert_eq!(transcript_folders(Format::PiJsonl), ["sessions"]);
     assert_eq!(transcript_folders(claude), ["projects"]);
     let codex = transcript_folders(codex);
     assert_eq!(codex, ["sessions", "archived_sessions"]);

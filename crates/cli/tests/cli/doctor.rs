@@ -17,7 +17,7 @@ use crate::processes::{Counted, gits};
 use crate::support::put_program;
 use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, take, write};
 
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 15] = [
     "git",
     "repository",
     "store",
@@ -32,6 +32,7 @@ const NAMES: [&str; 14] = [
     "claude-code",
     "codex",
     "antigravity",
+    "pi",
 ];
 
 /// The lines of a check: its result, what was found, and the fix.

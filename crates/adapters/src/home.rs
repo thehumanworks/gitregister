@@ -11,14 +11,32 @@ pub fn own_directory(format: Format, variable: impl Fn(&str) -> Option<String>) 
     let (moved, usual) = match format {
         Format::ClaudeCodeJsonl => ("CLAUDE_CONFIG_DIR", ".claude"),
         Format::CodexJsonl => ("CODEX_HOME", ".codex"),
+        Format::PiJsonl => ("PI_CODING_AGENT_DIR", ".pi/agent"),
         Format::GenericJsonl | Format::AntigravityJsonl => return None,
     };
-    let variable = |name| variable(name).filter(|value| !value.is_empty());
+    let variable = |name: &str| variable(name).filter(|value| !value.is_empty());
     let directory = match variable(moved) {
+        Some(directory) if format == Format::PiJsonl => pi_path(directory, variable)?,
         Some(directory) => directory,
         None => below_home(variable("HOME")?, usual),
     };
     directory.starts_with('/').then_some(directory)
+}
+
+/// Pi expands a leading tilde in tool arguments and directory settings.
+pub fn pi_path(path: String, variable: impl Fn(&str) -> Option<String>) -> Option<String> {
+    match path.strip_prefix("~/") {
+        Some(name) => Some(below_home(variable("HOME")?, name)),
+        None if path == "~" => variable("HOME"),
+        None => Some(path),
+    }
+}
+
+/// Pi can keep session files directly in a separate directory, outside the agent home.
+pub fn pi_session_directory(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let variable = |name: &str| variable(name).filter(|value| !value.is_empty());
+    let path = pi_path(variable("PI_CODING_AGENT_SESSION_DIR")?, variable)?;
+    path.starts_with('/').then_some(path)
 }
 
 fn below_home(home: String, name: &str) -> String {
@@ -42,6 +60,7 @@ pub fn transcript_folders(format: Format) -> &'static [&'static str] {
     match format {
         Format::ClaudeCodeJsonl => &["projects"],
         Format::CodexJsonl => &["sessions", "archived_sessions"],
+        Format::PiJsonl => &["sessions"],
         Format::GenericJsonl | Format::AntigravityJsonl => &[],
     }
 }

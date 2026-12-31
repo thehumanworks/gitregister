@@ -35,7 +35,7 @@ pub struct Check {
 }
 
 /// The names of the checks, in the order in which they are printed.
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
     "git",
     "repository",
     "store",
@@ -50,6 +50,7 @@ pub const NAMES: [&str; 14] = [
     "claude-code",
     "codex",
     "antigravity",
+    "pi",
 ];
 
 /// The name of the line that is there only for a person who has that program.

@@ -9,11 +9,31 @@ mod shell;
 
 pub use shell::{BadPath, Program};
 
-/// What becomes of a file that something is added to, or that agents' hooks are removed from.
+/// What becomes of a file that something is added to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     /// The file has the right bytes already.
     Unchanged,
     /// The file gets these bytes.
     Write(Vec<u8>),
+}
+
+/// What becomes of a hook file that the lines are removed from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Removal {
+    /// The file has no lines of `init`.
+    Unchanged,
+    /// The file gets these bytes.
+    Write(Vec<u8>),
+    /// The file has nothing but what `init` wrote.
+    Delete,
+}
+
+impl From<Change> for Removal {
+    fn from(change: Change) -> Self {
+        match change {
+            Change::Unchanged => Self::Unchanged,
+            Change::Write(new) => Self::Write(new),
+        }
+    }
 }

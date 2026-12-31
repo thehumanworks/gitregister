@@ -21,6 +21,7 @@ pub fn is_only_begun(bytes: &[u8], session: &SessionKey, error: &AdapterError) -
         }
         // The first line of the other formats states the session, or what stands there is none of them.
         AdapterError::NoThread
+        | AdapterError::NoPiSession
         | AdapterError::NoStep
         | AdapterError::Empty
         | AdapterError::HeaderNotJson(_) => !bytes.contains(&b'\n') && can_be_object(bytes),

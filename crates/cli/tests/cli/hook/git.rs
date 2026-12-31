@@ -38,6 +38,10 @@ fn a_commit_is_recorded_with_its_markers() {
     let named = format!("{{\"provider\":\"claude-code\",\"session\":\"{SESSION}\"}}");
     let both = format!("{named},{{\"provider\":\"codex\",\"session\":\"{codex}\"}}");
     let nameless = "{\"provider\":\"claude-code\"}";
+    let pi = [
+        ("PI_SESSION_ID", "pi-1"),
+        ("PI_SESSION_FILE", "/PLANTED/session.jsonl"),
+    ];
     for format in ["sha1", "sha256"] {
         let wired = Wired::new(format);
         for (env, markers) in [
@@ -51,6 +55,10 @@ fn a_commit_is_recorded_with_its_markers() {
             ),
             ([&AGENT[..], &[("CODEX_THREAD_ID", codex)]].concat(), &both),
             (vec![("CODEX_THREAD_ID", ""), ("CLAUDECODE", "")], ""),
+            (vec![pi[0], ("PI_CODING_AGENT", "true")], ""),
+            (vec![pi[0], ("PI_SESSION_FILE", "PLANTED")], ""),
+            (vec![pi[1], ("PI_SESSION_ID", "bad/id")], ""),
+            (vec![pi[1], AGENT[0]], nameless),
         ] {
             let args = ["commit", "-q", "--allow-empty", "-m", "PLANTED words"];
             let output = wired.git(&args, &env);
@@ -72,6 +80,33 @@ fn a_commit_is_recorded_with_its_markers() {
         }
         assert_eq!(wired.log(), [""; 0]);
     }
+}
+
+// REQ-CAPTURE-009, REQ-LINK-008: the exact Pi transcript is named only in a start event, queued with the commit.
+#[test]
+fn pi_records_the_persistent_session_and_the_commit_together() {
+    let wired = Wired::new("sha1");
+    let cwd = wired.code();
+    let file = "/me/.pi/agent/sessions/--another--/custom name.jsonl";
+    let env = [
+        ("PI_SESSION_FILE", file),
+        ("PI_SESSION_ID", "daily"),
+        ("PI_MODEL", "PLANTED"),
+        ("CODEX_THREAD_ID", "nested"),
+    ];
+    let args = ["commit", "-q", "--allow-empty", "-m", "one"];
+    let output = git_in(&format!("{cwd}/sub"), &args, &env);
+    assert_eq!((output.stdout, output.stderr), (vec![], vec![]));
+    let start = format!(
+        r#"{{"cwd":"{cwd}","native":"daily","phase":"start","provider":"pi","t":"session","transcript":"{file}","v":1}}"#
+    );
+    let markers = r#"{"provider":"codex","session":"nested"},{"provider":"pi","session":"daily"}"#;
+    let events = wired.take();
+    assert_eq!(
+        timeless(&events),
+        [start, commit(cwd, &id(cwd, "HEAD"), markers)]
+    );
+    assert_eq!(wired.log(), [""; 0]);
 }
 
 // REQ-CAPTURE-009, REQ-CAPTURE-008, REQ-STORE-004: Git does and prints the same with the hooks as without them, and each

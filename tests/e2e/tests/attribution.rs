@@ -20,7 +20,14 @@ fn registered(sandbox: &Sandbox) -> Repo {
 fn init(repo: &Repo) {
     let done = repo.register(&["init", "--json"]).ok().json();
     assert_eq!(done.at("gitHooks.way").text(), "files");
-    assert_eq!(done.at("agentHooks").items().len(), 3);
+    let mut agents: Vec<_> = done
+        .at("agentHooks")
+        .items()
+        .iter()
+        .map(|hook| hook.at("agent").text())
+        .collect();
+    agents.sort_unstable();
+    assert_eq!(agents, ["antigravity", "claude-code", "codex", "pi"]);
 }
 
 /// A session that began: its start hook ran and its file has the first prompt. It begins in a second of its own, because

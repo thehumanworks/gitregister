@@ -29,6 +29,7 @@ pub fn format_of(session: &SessionKey) -> Format {
     match session.provider() {
         "claude-code" => Format::ClaudeCodeJsonl,
         "codex" => Format::CodexJsonl,
+        "pi" => Format::PiJsonl,
         "antigravity" => Format::AntigravityJsonl,
         _ => Format::GenericJsonl,
     }

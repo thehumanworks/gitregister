@@ -23,8 +23,8 @@ pub fn find(
     most: usize,
 ) -> Result<Option<String>, HostError> {
     let format = format_of(session);
-    if format == Format::AntigravityJsonl {
-        // Nothing in a file of its says where the session worked, so none is looked for (DECISIONS D60).
+    if matches!(format, Format::AntigravityJsonl | Format::PiJsonl) {
+        // Antigravity files lack the worktree (D60). Pi IDs can recur across projects, so the hook gives the path.
         return Ok(None);
     }
     let folders = places.folders.of(host, format).to_vec();
@@ -216,6 +216,17 @@ mod tests {
 
     fn found(host: &mut FakeHost, session: &str, most: usize) -> Option<String> {
         find(&mut Places::default(), host, &key(session), "/w", most).unwrap()
+    }
+
+    // REQ-LINK-008: Pi lets different projects use the same custom ID. Only a session event can identify the file.
+    #[test]
+    fn pi_never_guesses_a_file_from_the_session_id() {
+        let path = "/me/.pi/agent/sessions/--other--/2026-05-01T00-00-00-000Z_daily.jsonl";
+        let header = r#"{"type":"session","version":3,"id":"daily","timestamp":"2026-05-01T00:00:00.000Z","cwd":"/other"}"#;
+        let mut host = host(&[(path, format!("{header}\n"))]);
+        let before = host.calls;
+        assert_eq!(found(&mut host, "pi:daily", 99), None);
+        assert_eq!(host.calls, before);
     }
 
     // REQ-LINK-008 (DECISIONS D42): in the directory of any project, in either folder, and by what the file says.

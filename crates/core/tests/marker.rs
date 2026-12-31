@@ -10,6 +10,8 @@ use support::{Rng, check};
 const CLAUDE: &str = "CLAUDECODE";
 const CLAUDE_ID: &str = "CLAUDE_CODE_SESSION_ID";
 const CODEX: &str = "CODEX_THREAD_ID";
+const PI_FILE: &str = "PI_SESSION_FILE";
+const PI_ID: &str = "PI_SESSION_ID";
 
 /// The variables that are set, and the expected markers.
 type Case<'a> = (Vec<(&'a str, &'a str)>, Vec<(&'a str, Option<&'a str>)>);
@@ -31,6 +33,7 @@ fn each_variable_marks_or_names_as_the_table_says() {
     let too_long = "a".repeat(129);
     let id = "5f0c2a9e-7b1d-4c3a-9e2f-0a1b2c3d4e5f";
     let (claude, codex) = ("claude-code", "codex");
+    let pi_file = (PI_FILE, "/home/user/sessions/renamed.jsonl");
     #[rustfmt::skip]
     let cases: Vec<Case> = vec![
         (vec![], vec![]),
@@ -53,6 +56,19 @@ fn each_variable_marks_or_names_as_the_table_says() {
         (vec![(CODEX, "t1"), (CLAUDE, "1"), (CLAUDE_ID, "s1")],
             vec![(claude, Some("s1")), (codex, Some("t1"))]),
         (vec![(CODEX, "t1"), (CLAUDE, "1")], vec![(claude, None), (codex, Some("t1"))]),
+        // Only Pi's shell tools with a persistent session. Process markers alone also reach user commands.
+        (vec![("AI_AGENT", "pi"), ("PI_CODING_AGENT", "true")], vec![]),
+        (vec![(PI_ID, id)], vec![]),
+        (vec![(PI_ID, id), (PI_FILE, "")], vec![]),
+        (vec![(PI_ID, id), (PI_FILE, "relative.jsonl")], vec![]),
+        (vec![(PI_ID, id), (PI_FILE, "/bad\0path")], vec![]),
+        (vec![pi_file], vec![]),
+        (vec![pi_file, (PI_ID, "")], vec![]),
+        (vec![pi_file, (PI_ID, "bad/id")], vec![]),
+        (vec![pi_file, (PI_ID, &too_long)], vec![]),
+        (vec![pi_file, (PI_ID, id)], vec![("pi", Some(id))]),
+        (vec![pi_file, (PI_ID, "custom.id_1"), (CODEX, "t1")],
+            vec![(codex, Some("t1")), ("pi", Some("custom.id_1"))]),
         // The names of the variables are exact.
         (vec![("claudecode", "1"), ("CLAUDE_CODE", "1"), ("CODEX", "1")], vec![]),
     ];
@@ -120,7 +136,14 @@ fn markers_are_sorted_unique_and_valid_for_any_environment() {
             let text: String = text.collect();
             (rng.below(4) > 0).then_some(text)
         };
-        [(CLAUDE, value()), (CLAUDE_ID, value()), (CODEX, value())]
+        let file = value().map(|part| format!("/sessions/{part}.jsonl"));
+        [
+            (CLAUDE, value()),
+            (CLAUDE_ID, value()),
+            (CODEX, value()),
+            (PI_FILE, file),
+            (PI_ID, value()),
+        ]
     };
     check(5000, 140, generate, |variables| {
         let set: Vec<(&str, &str)> = variables
@@ -132,7 +155,11 @@ fn markers_are_sorted_unique_and_valid_for_any_environment() {
             set.iter()
                 .any(|(set, value)| *set == name && !value.is_empty())
         };
-        let expected = usize::from(is_set(CLAUDE)) + usize::from(is_set(CODEX));
+        let pi = is_set(PI_FILE)
+            && set
+                .iter()
+                .any(|(name, value)| *name == PI_ID && register_kernel::names::is_native_id(value));
+        let expected = usize::from(is_set(CLAUDE)) + usize::from(is_set(CODEX)) + usize::from(pi);
         markers.len() == expected
             && markers.windows(2).all(|pair| pair[0].0 < pair[1].0)
             && Markers::new(markers.iter().cloned().collect()).is_some()
