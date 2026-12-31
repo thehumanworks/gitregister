@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use register_adapters::{
-    AdapterError, Entry, Facts, Format, Kind, Limits, Status, detect, entries, facts, write_view,
+    AdapterError, Entry, Facts, Format, Kind, Known, Limits, Status, detect, entries,
+    entries_known, facts, session_known, write_view,
 };
 use register_core::detect::Custom;
 use register_core::json::{Json, write};
@@ -474,6 +475,50 @@ fn first_line(members: &str) -> Vec<u8> {
     format!(r#"{{"type":"user",{members}}}"#).into_bytes()
 }
 
+// REQ-NFR-004, REQ-CAPTURE-003: reading just the session for import gives
+// exactly the session or error of the full reader, even with a name from outside.
+#[test]
+fn session_lookup_agrees_with_the_full_reader() {
+    let known = Known {
+        session: Some("given"),
+        ..Known::default()
+    };
+    let same = |format, bytes: &[u8], limits| {
+        let expected = entries_known(format, bytes, limits, known)
+            .map(|reader| reader.header().session.clone());
+        assert_eq!(session_known(format, bytes, limits, known), expected);
+    };
+    let claude = start();
+    for (format, line) in [
+        (CLAUDE, claude.as_str()),
+        (Format::GenericJsonl, HEADER),
+        (
+            Format::CodexJsonl,
+            r#"{"type":"session_meta","payload":{"id":"t"}}"#,
+        ),
+        (
+            Format::AntigravityJsonl,
+            r#"{"step_index":0,"source":"s","type":"t","created_at":"x"}"#,
+        ),
+    ] {
+        same(format, line.as_bytes(), LIMITS);
+        same(format, b"", LIMITS);
+        let compressed = [b"\x28\xb5\x2f\xfd\n".as_slice(), line.as_bytes()].concat();
+        same(format, &compressed, LIMITS);
+    }
+    for before in [HEAD - 1, HEAD] {
+        let bytes = "{}\n".repeat(before) + &claude;
+        same(CLAUDE, bytes.as_bytes(), LIMITS);
+    }
+    let mut short = LIMITS;
+    short.line.max_bytes = claude.len() - 1;
+    same(CLAUDE, claude.as_bytes(), short);
+    short.line.max_bytes = claude.len();
+    same(CLAUDE, claude.as_bytes(), short);
+    short.line.max_depth = 1;
+    same(CLAUDE, claude.as_bytes(), short);
+}
+
 // REQ-CAPTURE-010: a sub-agent's file is a session of its own that names the one that started it.
 #[test]
 fn the_header_names_the_session_and_what_started_it() {
@@ -498,6 +543,8 @@ fn the_header_names_the_session_and_what_started_it() {
         let entries = entries(CLAUDE, &bytes, LIMITS).unwrap();
         assert_eq!(entries.header().session, facts.session);
         assert_eq!(entries.header().parent, facts.parent);
+        let identity = session_known(CLAUDE, &bytes, LIMITS, Known::default());
+        assert_eq!(identity, Ok(facts.session));
     }
 }
 
@@ -538,6 +585,8 @@ fn an_id_outside_the_grammar_is_refused() {
     ] {
         let error = facts(CLAUDE, &bytes, LIMITS).expect_err("refused");
         assert_eq!(error, AdapterError::BadValue(key));
+        let identity = session_known(CLAUDE, &bytes, LIMITS, Known::default());
+        assert_eq!(identity, Err(error.clone()));
         let words = error.to_string();
         assert!(words.contains(key) && words.contains("Claude Code") && !words.contains("line 1"));
         assert!(!words.contains("SENTINEL"));

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use register_adapters::{
-    AdapterError, Format, Known, Limits, detect, entries_known, facts_known, tried_files,
+    AdapterError, Format, Known, Limits, detect, facts_known, session_known, tried_files,
 };
 use register_core::capture::{Exclude, Facts, Given, Unread};
 use register_core::ids::SessionKey;
@@ -37,8 +37,7 @@ pub fn header_known(
 
 /// The session of a file of this format, before redaction.
 pub fn session(bytes: &[u8], format: Format, known: Known<'_>) -> Result<SessionKey, AdapterError> {
-    let entries = entries_known(format, bytes, Limits::TRANSCRIPT, known)?;
-    Ok(entries.header().session.clone())
+    session_known(format, bytes, Limits::TRANSCRIPT, known)
 }
 
 /// What is known of a transcript from outside, as the adapters take it.

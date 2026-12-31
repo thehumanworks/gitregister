@@ -45,7 +45,8 @@ pub use entry::{Entry, Kind, Status, Tool};
 pub use error::AdapterError;
 pub use facts::{Bounded, Call, Edit, Facts, Times, facts, facts_known};
 pub use format::{
-    Entries, Format, Header, Limits, detect, entries, entries_known, is_compressed, tried_files,
+    Entries, Format, Header, Limits, detect, entries, entries_known, is_compressed, session_known,
+    tried_files,
 };
 pub use home::{own_directories, own_directory, transcript_folders};
 pub use known::Known;
