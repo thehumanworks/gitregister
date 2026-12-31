@@ -207,3 +207,13 @@ A model checks the design, within small bounds. It does not check the code: the 
 | | the same | `AsMuchAgainMakesItDue`: when as much as the limit has come since a drain's last packing ended, the store is due. After somebody else made it lighter (`repair`, a removal, a person), or a drain was killed before its second note, or a power cut brought back an older note that says more, that holds from the next drain on that asks | (M3-23): `as_much_again_makes_the_store_due` (`crates/core/tests/drain/due.rs`), the same generated runs; with real Git `what_comes_after_a_repair_counts` (`crates/cli/tests/cli/drain/due.rs`) |
 | | the same; REQ-STORE-007 | `AStoreThatGrowsIsPacked`: whatever came into the store is in a pack at last, or gone, also where nobody runs `repair` and where a newer version of gitregister has written the note, unless there is something that only a person can put right. As long as hooks go on, some drain meets no command that waits, and not every packing is killed | (M3-23): `a_store_that_grows_is_packed_at_last` (`crates/core/tests/drain/due.rs`), the same generated runs, at the end of which hooks go on; with real Git (`crates/cli/tests/cli/drain/due.rs`) `a_session_that_grows_is_packed_by_its_size` and `a_note_that_cannot_be_read_counts_as_none` |
 | | the model itself | `TypeOK` | None: it is about the model's variables |
+| `mcp/McpRead.tla` | §5.13, D113, REQ-MCP-001 to 003 | `OnlyAdmittedCallsRead` allows only valid tool calls past admission and the rate limit | M6-6 A, B and E, `only_admitted_calls_read` |
+| | | `OnlyEligibleData` checks visibility before access and requires the shown snapshot for a transcript | M6-6 D, `only_eligible_data` |
+| | | `RecheckBeforeRelease` discards data if the store, head or marks fail a final observation and forgets each reply | M6-6 D, `recheck_before_release` |
+| | | `NoReplyForNotifications` keeps notification acknowledgements free of RPC bodies | M6-6 A, `no_reply_for_notifications` |
+| | | `TypeOK` checks the domains of the model variables | Types and scenario generators |
+| `mcp/McpQueue.tla` | §5.13, D113, REQ-MCP-003 | `BoundedInOrder` keeps waiting frames within capacity and in receipt order | M6-6 C, `bounded_in_order` |
+| | | `OneReplyPerFrame` checks the ID at the single claim point and rejects duplicate pending IDs without execution | M6-6 C, `one_reply_per_frame` |
+| | | `CancellationIsLocal` skips or suppresses only the matching live frame and permits ID reuse | M6-6 C, `cancellation_is_local` |
+| | | `EveryFrameEnds` settles accepted work even with input still open or output failure, assuming reads and writes return | M6-6 C, `every_frame_ends` |
+| | | `TypeOK` checks the domains of the model variables | Types and scenario generators |

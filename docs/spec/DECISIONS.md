@@ -1615,3 +1615,13 @@ Deferring cleanup just during fetch would still lose it on an earlier
 write. Checking for any unreachable object would also count a ledger
 just fetched and still without a ref. Neither a transcript nor a
 sharing decision can be recovered from the marker.
+
+## D113. Give agents a read-only MCP interface to the current repository
+
+**Decision.** Adopted 4/4 by the Aztec Decision Circle (protocol, transport, register queries and formal modelling). No dissent. The owner requested MCP on stdio and HTTP. An agent can find the sessions that led to a commit and, with launch-time consent, recover intent from the recorded conversation (PRODUCT §2). The server has no way to record, execute Git commands supplied by a client, or change sharing settings. It uses the existing ledger, machine, transcript adapters and HTTP machinery. See ARCHITECTURE §5.13.
+
+**Evidence and tradeoffs.** The [July 2026 revision](https://modelcontextprotocol.io/specification/2026-07-28/changelog) puts negotiation on each request. Adding a session table or the old initialization handshake would add a second protocol. The viewer admits some requests without a bearer and can show private text. Reuse its framing and checks, keep the routes separate. Wrapping the CLI would drain queued work, and even a summary can include the first prompt. Instead return a small projection of eligible sessions. This costs a whole ledger read to apply inherited sharing decisions correctly. Refuse when the complete ledger cannot be understood. A launcher may enable transcript excerpts. An argument supplied by a client cannot grant that permission. Redacted text can still be sensitive and a client may forward it.
+
+**Checks.** Exercise the same wire examples on both transports, including refused requests after successes. Cancel queued and running requests, change the ledger and marks during reads, and try a private ID directly. Run the MCP models in the fast gate and compare their actions with the generated tests. The last observation before release cannot prevent a change after it, nor detect a change reverted between observations.
+
+**Integration.** The circle also voted 4/4 to keep the supplied checkout as the base and check compatibility separately with `2c58b3e`. That revision carries 124 further commits, including a separate packaging change, and already uses decision numbers through D112. Renaming this decision to D113 leaves the protocol and its models unchanged.

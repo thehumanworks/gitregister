@@ -88,3 +88,7 @@ fast verification/models/drain/Scan.tla Scan.cfg 268000 TypeOK CapturedMeansTold
 full verification/models/drain/Scan.tla Scan.full.cfg 931000 TypeOK CapturedMeansTold NoNewsIsHidden WhatIsThereIsFound AmendedKeepsItsSession NoLinkWithoutItsSession AnEntryHasItsSnapshot ADrainWaitsForOneRound NothingIsWrittenTwice ASecondScanWritesNothing NothingIsCapturedWhilePaused PurgedStaysAway AWithdrawalStands NoWordsBeforeTheMaker
 full verification/models/drain/Scan.tla Scan.anew.cfg 1420000 TypeOK CapturedMeansTold NoNewsIsHidden WhatIsThereIsFound AmendedKeepsItsSession NoLinkWithoutItsSession AnEntryHasItsSnapshot ADrainWaitsForOneRound NothingIsWrittenTwice ASecondScanWritesNothing NothingIsCapturedWhilePaused PurgedStaysAway AWithdrawalStands NoWordsBeforeTheMaker
 full verification/models/drain/Scan.tla Scan.ends.cfg 268000 TypeOK AScanEnds
+
+# §5.13. MCP decisions per request and the stdio queue.
+fast verification/models/mcp/McpRead.tla McpRead.cfg 147 TypeOK OnlyAdmittedCallsRead OnlyEligibleData RecheckBeforeRelease NoReplyForNotifications
+fast verification/models/mcp/McpQueue.tla McpQueue.cfg 1874 TypeOK BoundedInOrder OneReplyPerFrame CancellationIsLocal EveryFrameEnds
