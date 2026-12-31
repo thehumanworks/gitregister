@@ -40,9 +40,9 @@ for platform in "${platforms[@]}"; do
     test -x "$tree/bin/gitregister"
     test -x "$tree/bin/git-register"
     test -s "$tree/share/man/man1/git-register.1"
-    nix --extra-experimental-features nix-command nar pack "$tree" |
-        xz --threads=1 -c > "$work/gitregister-$tag-$system.nar.xz"
-    hash=$(nix --extra-experimental-features nix-command hash path "$tree")
+    # nix-store --dump writes a NAR on both Ubuntu's Nix and newer versions.
+    nix-store --dump "$tree" | xz --threads=1 -c > "$work/gitregister-$tag-$system.nar.xz"
+    hash=$(nix --extra-experimental-features nix-command hash path --sri "$tree")
     jq -n --arg system "$system" --arg hash "$hash" '{($system): $hash}' >> "$work/hashes"
 done
 jq -sS --arg version "${tag#v}" --arg revision "$revision" \

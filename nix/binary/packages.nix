@@ -1,4 +1,4 @@
-# These are the contents of the native archives, serialized with nix nar pack.
+# These are the contents of the native archives, serialized with nix-store --dump.
 # Nix verifies the entire unpacked tree. No compiler or platform SDK is involved.
 let
   release = builtins.fromJSON (builtins.readFile ./release.json);
