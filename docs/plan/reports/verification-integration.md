@@ -4,10 +4,123 @@ This record accompanies the [completion checklist](../COMPLETION.md).
 The reference is [the verification layer](../../spec/PRODUCT.md)
 and the exit conditions in the [roadmap](../ROADMAP.md).
 
-GATE-BLOCKED: The full, Nix and fast gates timed out on small protocol models.
-All 49 fast configurations passed in a separate run after the host
-restarted. The first Kani run verified 10 of 82 required harnesses.
-The checks below give the scope and revision of each result.
+GATE-BLOCKED: [PR #1](https://github.com/thehumanworks/gitregister/pull/1)
+remains a draft. D112, the 30 MiB processing limits and the incomplete
+checks below prevent acceptance. The documentation update after these
+checks changes neither the product nor its tests.
+
+## Checks on 31 December 2026
+
+The ordinary release checks used a clean checkout of the GitHub draft
+`c8cc0a396631975c58f28cd53721c6caf56fcb40`, which has the same tree
+as original commit `2e8a0f7434859835f865994521c5871db5c1ebae`. The
+checkout was clean afterwards. The pinned Linux shell had Rust 1.99.1
+and Cargo 1.99.0. I used fresh Cargo home and target directories,
+`CARGO_BUILD_JOBS=2`, `CARGO_NET_OFFLINE=true`, `GIT_ALLOW_PROTOCOL=file`
+and `GITREGISTER_REV=$(git rev-parse HEAD)`. Times are elapsed wall time.
+
+| Command | Result |
+|---|---:|
+| `cargo fmt --all --check` | Pass, 5.869 s |
+| `cargo fmt --manifest-path verification/proofs/Cargo.toml --check` | Pass, 0.135 s |
+| `nixfmt --check flake.nix` | Pass, 0.035 s |
+| `scripts/qa/shell-lint.sh` | Pass, 0.943 s |
+| `cargo check --workspace --bins --lib --locked --offline --keep-going` | Pass, 30.388 s |
+| `cargo clippy --workspace --bins --lib --locked --offline --keep-going -- -D warnings` | Pass, 30.624 s |
+| `cargo build --release --workspace --lib --bins --locked --offline` | Pass, 8 min 35.851 s |
+
+These commands checked workspace libraries and binaries. The earlier
+all-target results below apply only to their listed revisions.
+A comparison from `3ca8ec0` to `c8cc0a3` found no changes in
+`crates/*/src`, the crate and workspace Cargo manifests, `Cargo.lock`,
+`tests/perf`, `flake.nix` or `flake.lock`. The installed suite and demo
+results still belong to the exact builds that ran them.
+
+For REQ-INST-005, I staged the release binaries in a temporary prefix
+and generated 36 manual pages. With Git 2.56.1 and 2.34.8 first on
+`PATH` in turn, the installation check started outside any repository,
+using a clean home. Both `gitregister --version` and `git register --version`
+returned the tested revision. The check also verified `git help register`,
+`git register --help` and `git register show --help`. It passed despite a
+mandoc index warning. Both runs passed without warnings after indexing
+a separate copy with `makewhatis "$prefix/share/man"`.
+
+```sh
+prefix=$(mktemp -d)
+mkdir -m 700 "$prefix/bin"
+cp "$CARGO_TARGET_DIR/release/"{gitregister,git-register,gitregister-man,perf} "$prefix/bin/"
+"$prefix/bin/gitregister-man" "$prefix/share/man/man1"
+for git in "$(command -v git)" "$GITREGISTER_OLD_GIT"; do
+  PATH="$(dirname "$git"):$PATH" bash scripts/qa/check-install.sh \
+    "$prefix" "gitregister 0.1.0 ($GITREGISTER_REV)"
+done
+```
+
+| Staged executable | SHA-256 |
+|---|---|
+| `gitregister` | `df25e22e951561b0974e717caa8b6447e447a81ac9b6a252bb9e4eabff3c4aa2` |
+| `git-register` | `ab7269861af4964eadaaa054d1166fff21d9057df7a8d0018b35afd9339f8019` |
+| `perf` | `b5f5807b65221057dd8a4b8b0577a6b9a74df919f368335b07edbe55229dcb8e` |
+
+### Large session timings
+
+REQ-NFR-004 remains open. In the draft build only the growing import
+on Git 2.56.1 met its 30 MiB limit. Both runs missed the one-second
+bound for linking an agent commit and the two-second bound for capturing
+an answer. Import also exceeded two seconds on Git 2.34.8.
+
+| Binary | Git | 30 MiB operation | Runs | Median ms | p95 ms | Limit ms | Peak MiB | Result |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| `c8cc0a3` | 2.56.1 | Agent commit to link | 5 | 2171 | 2889 | 1000 | 101 | **missed** |
+| `c8cc0a3` | 2.56.1 | Answer capture (Stop) | 7 | 1836 | 2098 | 2000 | 99 | **missed** |
+| `c8cc0a3` | 2.56.1 | Import after growth | 13 | 1592 | 1875 | 2000 | 98 | met |
+| `c8cc0a3` | 2.34.8 | Agent commit to link | 5 | 2047 | 2184 | 1000 | 101 | **missed** |
+| `c8cc0a3` | 2.34.8 | Answer capture (Stop) | 8 | 1957 | 2324 | 2000 | 100 | **missed** |
+| `c8cc0a3` | 2.34.8 | Import after growth | 11 | 1830 | 2147 | 2000 | 98 | **missed** |
+| `1a52120` | 2.56.1 | Agent commit to link | 4 | 2128 | 2288 | 1000 | 101 | **missed** |
+| `1a52120` | 2.56.1 | Answer capture (Stop) | 5 | 2274 | 4350 | 2000 | 99 | **missed** |
+| `1a52120` | 2.56.1 | Import after growth | 11 | 1858 | 2410 | 2000 | 97 | **missed** |
+
+| Binary | Git | Elapsed | Load at start / end | Quiet |
+|---|---|---:|---:|---|
+| `c8cc0a3` | 2.56.1 | 5m28.117s | 1.53 / 1.55 | yes |
+| `c8cc0a3` | 2.34.8 | 5m0.637s | 1.51 / 1.34 | yes |
+| `1a52120` | 2.56.1 | 6m7.859s | 1.36 / 1.94 | yes |
+
+The timing limit is 20 s per row, with up to 20 warm-ups and 200 timed samples. Each reported 30 MiB row has fewer than 20 samples, so its p95 equals the maximum. The p95 must be strictly below the limit. Peak memory comes from an extra run and excludes Git. The harness marks a run quiet when both one-minute load averages are at most 2.
+
+I ran the release `perf` from `c8cc0a3` sequentially on separate copies of the existing synthetic SHA-1 fixture with 10,000 commits, 100,000 links, 20,000 sessions, 200 transcripts and 520 ledger commits including 20 merges. The host ran Linux 6.18.64 on four AMD EPYC 9V74 cores with an overlay filesystem. Each run used the selected Git first on PATH, the intended release binary via `--program` and the default limits. Each completed run returned 11 timing rows.
+
+```sh
+perf drain "$copy" --format sha1 --program "$program"
+perf report "$copy" --format sha1 --program "$program" --to "$copy/results.md"
+```
+
+On Git 2.56.1 the earlier installed `1a52120` binary missed all three
+targets. The new build took less time at p95 for capture and import.
+The commit p95 increased from 2,288 to 2,889 ms. The small samples
+limit the comparison. These results do not identify the cause.
+Peak memory on this Git version changed by at most 1 MiB per row.
+
+### Incomplete gates
+
+| Check and revision | Evidence and outstanding work |
+|---|---|
+| D112, `c8cc0a3` | The regressions remain red. Work stopped at the cybersecurity safety flag. No correction for this item was integrated or verified. See the [open requirements](../COMPLETION.md#handoff-on-31-december-2026). |
+| `scripts/gate fast`, `65a5c81` | The run reached the workspace tests. Nine cases failed before it stopped. Eight fixture failures have later focused corrections. There is no passing workspace rerun. |
+| `cargo test --locked --offline -p e2e --no-fail-fast`, draft `3ca8ec0` | The rerun against the installed binary stopped with 170 passes and zero failures in 13 completed nonempty targets. The empty library target also completed. Remaining targets have no result. Only the [earlier build](#uninterrupted-run-against-the-installed-release) at `1a52120` passed all 712 and the documentation test in one run. |
+| Two-clone demonstration | The [offline demonstration](#installation-after-the-capture-changes) passed at `3ca8ec0` in 45.48 s on Git 2.56.1 and 42.51 s on 2.34.8. There is no rerun on `c8cc0a3`. |
+| REQ-VER-003, `251353c` | `scripts/qa/kani.sh` with Kani 0.69.0 and CBMC 6.11.0 recorded 22 successes out of 82 required harnesses before it stopped. `k2_canonical::an_array_of_four_bytes_comes_back` timed out at ten minutes. No success is inferred for the others. |
+| REQ-VER-004, draft `3ca8ec0` | The inventory lists 7,339 mutations. Nine exceptions matched. The targeted results below leave the full run outstanding. |
+| REQ-VER-007, `2e8a0f7` | `scripts/qa/tla.sh fast` completed all 50 small configurations in 81.675 s with eight fresh results and 42 cached. This was a standalone model run. [Eight of 33 full configurations](#repeating-the-full-drain-configurations) have earlier results at `6c7da97`. The full set has no pass. |
+| Milestone and host checks | `scripts/gate full` lacks a pass. The Linux host cannot start a strict Nix sandbox because it lacks kernel namespace support. Flake evaluation at `8984099` covers derivations only. No fresh native macOS, live forge, live Antigravity or hosted CI trial was performed. |
+
+The workspace, installed suite and proof jobs were stopped deliberately
+when the scope narrowed. The timing misses are measured failures. The sandbox
+limitation is specific to this host.
+Both independent review passes are complete. The [second review](../reviews/integration-2026-12-30.md)
+blocked `7d957d7`. There is no independent approval of later changes.
+Older sections below retain the evidence for their named revisions.
 
 ## Two clones on Linux
 
