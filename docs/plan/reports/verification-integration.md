@@ -1894,3 +1894,25 @@ states left in the queue. The table uses TLC's elapsed time.
 | `Scan.full.cfg` | 931,237 | 48 | 21 min 47 s |
 | `Scan.anew.cfg` | 1,420,829 | 37 | 25 min 28 s |
 | `Scan.ends.cfg` | 268,287 | 34 | 14 min 24 s |
+
+### Repeating the full drain configurations
+
+The host restarted during a repeat of `Drain.ends.cfg`. That attempt
+has no result. The next three runs used the same `6c7da97` checkout,
+`TLA_WORKERS=2`, `_JAVA_OPTIONS=-Xmx2048m` and `TLA_TIMEOUT=3600`.
+TLC reported no errors and no states left to explore.
+
+| Configuration | Distinct states | Depth | Time |
+|---|---:|---:|---:|
+| `Drain.ends.cfg` | 236,888 | 65 | 11 min 41 s |
+| `Drain.full.cfg` | 4,718,899 | 86 | 15 min 47 s |
+| `Drain.files.full.cfg` | 8,717,909 | 166 | 14 min 38 s |
+
+Each of the eight changed full configurations now has a completed
+run under the one-hour limit. Their counts sum to 17,618,064 across
+the eight separate state spaces. Each met the minimum for its line
+in the current catalogue. The model inputs, configuration files,
+listed properties and runner for those eight are unchanged at
+`67bdfbe`. The full catalogue also includes 25 other configurations,
+seven of them for `Purge` and `OnDemand` with unchanged configuration
+files and changed models.
