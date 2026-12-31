@@ -592,6 +592,13 @@ with real Git. The executable's digest was unchanged between runs.
 Under Cargo the control passed again in 19.41 s. The three earlier
 discovery failures also passed together in 118.52 s.
 
+The seven exclusion tests in the [review rerun](../reviews/integration-2026-12-30.md#unavailable-stored-evidence)
+included that discovery group's excluded-session case. Cargo ran the
+remaining 83 scan cases together in 4,153.16 s. The union of passing
+names matched all 95 `scan::` entries from the same executable's
+`--list --format terse` output. To run the whole group together, use
+`GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 cargo test --locked --offline -p gitregister --test cli -- scan::`.
+
 ### The last reply of a scrub
 
 The selection at `92e03ee` passed 17 of the 18 scrub tests.
@@ -1757,3 +1764,15 @@ do
   scripts/qa/tla.sh one "verification/models/drain/${cfg%%.*}.tla" "$cfg"
 done
 ```
+
+### Repeating full checks with three workers
+
+The repeats below used the same checkout with
+`TLA_WORKERS=3`, `_JAVA_OPTIONS=-Xmx2048m` and the same
+`TLA_TIMEOUT=3600`. The following runs reported no error and zero
+states left in the queue. The table uses TLC's elapsed time.
+
+| Configuration | Distinct states | Depth | Time |
+|---|---:|---:|---:|
+| `Scan.full.cfg` | 931,237 | 48 | 21 min 47 s |
+| `Scan.anew.cfg` | 1,420,829 | 37 | 25 min 28 s |

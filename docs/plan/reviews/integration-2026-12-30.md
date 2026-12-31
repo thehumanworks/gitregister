@@ -168,4 +168,14 @@ dependencies. Both targeted cases passed. All 17 queue tests then
 passed in 556.12 s, including previous rounds, stale classifications,
 overflow, a disjoint rebase and a successful retry. Skipping identity
 pairs in a separate copy made the test fail at the assertion that
-the evidence file must still exist. The combined tests are separate.
+the evidence file must still exist.
+
+The ordinary Cargo library target at `bd99338` passed all 17 queue
+tests in 210.11 s. This included
+`a_failed_amend_move_keeps_its_rebase_in_the_queue`. The same checkout
+passed the 14 exclusion cases and all 25 automatic sync cases.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --locked --offline -p gitregister --lib -- drain::queue::
+```
