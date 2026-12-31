@@ -144,6 +144,31 @@ import removed both, and a previous 30 MiB blob still matched byte
 for byte. Both `verify --full` and `git fsck --full` passed with
 each Git version on SHA-1 and SHA-256 stores.
 
+### Repeating the interruption with installed commands
+
+The [installed draft](verification-integration.md#installation-after-the-capture-changes)
+at `3ca8ec0` repeated the interruption on Git 2.56.1 and 2.34.8,
+each with SHA-1 and SHA-256. These four trials used Git directly.
+After a checkpoint on a synthetic blob, the driver waited for the
+index, `.keep` and temporary pack to exist together and killed only
+that `git fast-import` process.
+
+In each fresh repository the driver ran `git register import --json`
+on a synthetic 30 MiB Claude session containing a configured literal
+once. The import removed both remnants. The earlier blob was
+unchanged and readable and the new pack remained. The literal was
+absent from the 31,459,951 stored bytes. Its redaction appeared
+once. `git register verify --full` and `git fsck --full` passed.
+
+The control was the installation at `1a52120`. A first comparison
+used a different worktree path. Transcript bytes matched but the
+snapshot IDs differed. The only differing manifest field was `scope`,
+which correctly changed from `repo` to `mixed` because the transcript
+referred to the original worktree. In a fresh repository at the
+same path, the old and new commands produced identical manifests,
+snapshot IDs, transcript bytes, blob IDs and session commits in all
+four trials.
+
 ## Second pass (2026-12-28)
 
 The search for secrets finds what it found before; I found no place that the one pass misses. Reading the whole ledger now takes 0.50 to 0.53 of the time before the packet (`sessions` 2.68 to 1.41 s, `transcript` 2.65 to 1.34 s, the second with the Git 2.43.0 of the host), because the reader of Git's answers now pauses in large ones. A transcript of 30 MiB is captured in 1.3 to 1.65 s with the Git of the dev shell. **With the Git 2.43.0 of the host (Ubuntu) it takes 1.9 to 2.4 s**, so there the bound of 2 s is met only in part.

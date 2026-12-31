@@ -247,6 +247,31 @@ retrieved 14,998 matching redacted bytes from the separately authorised
 session. The loopback forge proposed one comment. The purge stopped
 a subsequent fetch and all three stores passed `fsck`.
 
+### Installation after the capture changes
+
+The clean GitHub checkout at `3ca8ec0ba9babff3a5ba5e6a89dca853d4cbe7ec`
+has the tree of `018b9c8`. Through `8984099` only CLI test cases
+and reports changed. The offline installation above took 28 min 59 s
+with an empty Cargo home and target directory. Both command names and
+the installed manual pages passed `scripts/qa/check-install.sh` on both
+Git versions. The temporary prefix again had no mandoc index.
+
+| Installed executable | SHA-256 |
+|---|---|
+| `gitregister` | `8874f15e32768c40dce551b5fe649c33cab749175147cc751be81f5710a888b6` |
+| `git-register` | `fd055b627f377feea309f34b1adbf54af9a9f49bd076c8de7eb7c91ab8a1a845` |
+
+`scripts/demo "$prefix/bin" --page "$prefix/demo"` took 45.48 s on
+Git 2.56.1 and 42.51 s on 2.34.8 with separate output directories.
+The tool commit had two files and the amended commit one. The
+manual commit had no session. `why cache.py:7` returned exact evidence.
+In both runs the ledger crossed to a second clone. Its first fetch
+was refused and the private blob never reached the bare remote.
+After consent for a different session, the peer received all 14,998
+redacted bytes. The local viewer and read-only comment preview
+passed. Purging the shared session prevented another fetch. All
+three stores passed `git fsck`. No network forge participated.
+
 ## Drain and library tests
 
 At `6c7da97` all 177 library tests in the following selection passed

@@ -47,7 +47,10 @@ the fetched commit list matched exactly, `git fsck --full` passed and
 targets GitHub `main`. No GitLab branch was pushed. A fresh fetch
 of both branches through `018b9c8` verified all 228 original commits,
 passed `git fsck --full` and matched the draft at `3ca8ec0` (tree
-`2ac4442a7436b3a68288e817636dc19779b62478`).
+`2ac4442a7436b3a68288e817636dc19779b62478`). A new bare fetch checked
+all 233 original commits through `2cd2d69` and the tree of draft
+`8984099` (`a238b982d373f97ec86a0606b7bc3a27008db4f7`).
+The original commit list matched its source and `git fsck --full` passed.
 
 ## Verification and release boundaries
 
@@ -63,14 +66,15 @@ passed `git fsck --full` and matched the draft at `3ca8ec0` (tree
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
   format checks and `nixfmt --check flake.nix` passed on `5205e35`,
-  `d7aa756`, `873a09b`, `9c14e9c`, `f54a4b2` and `85235f4`.
+  `d7aa756`, `873a09b`, `9c14e9c`, `f54a4b2`, `85235f4` and `2cd2d69`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
-  passed on `6ee3c98`, `8ae5e4f`, `3d04787` and draft `3ca8ec0`.
+  passed on `6ee3c98`, `8ae5e4f`, `3d04787` and drafts `3ca8ec0` and `8984099`.
 - [x] `cargo check --workspace --all-targets --locked --offline --keep-going`
   passed in a separate checkout at `9c14e9c`. Cargo 1.99.0 checked all
   targets without optimisation in 89 min 14 s. The repeat at
   `f54a4b2` with the malformed-advertisement test passed in 1 min 11 s.
   At `85235f4` with the revised pause scenario it passed in 1 min 41 s.
+  At `2cd2d69` with the new capture paths and CLI tests it passed in 5 min 37 s.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
   passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
   clone in the single-remote signature assertion. Using a borrowed slice
@@ -84,7 +88,8 @@ passed `git fsck --full` and matched the draft at `3ca8ec0` (tree
   all four product fixes and the concurrent-reader change passed
   at `873a09b` in 116 min 42 s. At `9c14e9c` the incremental run
   with the revised scan assertion passed in 4 min 10 s. At `f54a4b2`
-  it passed in 32.43 s. At `85235f4` it passed in 53.08 s.
+  it passed in 32.43 s. At `85235f4` it passed in 53.08 s. At
+  `2cd2d69` it passed in 2 min 10 s.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -126,9 +131,10 @@ passed `git fsck --full` and matched the draft at `3ca8ec0` (tree
   The two cases passed on the installed release with all 800 rewrite
   events and all 200 pushes. All eight direct hook timings missed the
   strict bound under load.
-- [ ] [Additional core targets](reports/verification-integration.md#core-selection-on-a-long-chain).
+- [x] [Additional core targets](reports/verification-integration.md#core-selection-on-a-long-chain).
   At `c596b24` 305 of 306 cases passed. The remaining case got the
   expected selections for 20,000 sessions and missed the 60 s time bound.
+  It passed in 12.45 s on the same revision after the host restarted.
 - [x] [Cross-worktree evidence](reports/verification-integration.md#an-edit-in-another-worktree).
   Both new fixed cases passed at `fc3df08`. The test harness now accounts
   for the edit disclosed by the other event at seed 1. All four affected
@@ -202,7 +208,13 @@ passed `git fsck --full` and matched the draft at `3ca8ec0` (tree
   [After the review fixes](reports/verification-integration.md#offline-release-build-after-the-four-corrections),
   both Gits again passed the installation and demo checks at `8ae5e4f`.
   [The installed draft](reports/verification-integration.md#installed-draft-with-all-product-corrections)
-  at `1a52120` passed them again on both Git versions.
+  at `1a52120` passed them again on both Git versions. So did the
+  [release with the capture changes](reports/verification-integration.md#installation-after-the-capture-changes)
+  at `3ca8ec0`.
+- [x] [Recover an interrupted large pack](reports/M7-7-capture-speed.md#repeating-the-interruption-with-installed-commands).
+  With `3ca8ec0`, all four combinations of Git and object format
+  preserved the previous blob and produced the same redacted bytes
+  and snapshot at the same path as `1a52120`.
 - [x] [CLI selection](reports/verification-integration.md#cli-test-selection-since-the-handoff).
   All 301 selected test names and 21 additional controls passed across
   `bd99338` and `85235f4`. The two runs after restart covered the
