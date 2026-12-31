@@ -142,6 +142,11 @@ control. The new case caught both changes in a focused harness.
 The unchanged implementation passed all eight listing tests and
 all 51 core transport cases under Cargo. The transport run took 21.47 s.
 
+The replay at `f54a4b2` passed in 28 min 58 s. Both runs listed the
+same 14 mutations. The eight listing tests caught all 14, including
+the two replacements at 251:13 and 252:13. None timed out or failed
+to compile. The working tree was clean after the run.
+
 Use a clean, disposable checkout for the following command.
 `--in-place` temporarily edits the file under test.
 

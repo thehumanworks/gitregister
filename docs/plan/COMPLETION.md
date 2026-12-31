@@ -60,13 +60,14 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] The pinned dependencies, source, perimeter, traceability, shell lint,
   pipeline examples, repository isolation, README checks, both Rust
   format checks and `nixfmt --check flake.nix` passed on `5205e35`,
-  `d7aa756`, `873a09b`, `9c14e9c` and `f54a4b2`.
+  `d7aa756`, `873a09b`, `9c14e9c`, `f54a4b2` and `85235f4`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
   passed on `6ee3c98` and `8ae5e4f`.
 - [x] `cargo check --workspace --all-targets --locked --offline --keep-going`
   passed in a separate checkout at `9c14e9c`. Cargo 1.99.0 checked all
   targets without optimisation in 89 min 14 s. The repeat at
   `f54a4b2` with the malformed-advertisement test passed in 1 min 11 s.
+  At `85235f4` with the revised pause scenario it passed in 1 min 41 s.
 - [x] `cargo clippy --workspace --all-targets --locked --offline --keep-going -- -D warnings`
   passed at `0b80f46` in 135 min 58 s. The next run caught an unnecessary
   clone in the single-remote signature assertion. Using a borrowed slice
@@ -80,7 +81,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   all four product fixes and the concurrent-reader change passed
   at `873a09b` in 116 min 42 s. At `9c14e9c` the incremental run
   with the revised scan assertion passed in 4 min 10 s. At `f54a4b2`
-  it passed in 32.43 s.
+  it passed in 32.43 s. At `85235f4` it passed in 53.08 s.
 - [x] All 36 [manual pages](reports/M7-2-man-pages.md) passed mandoc.
   Both Gits displayed the right pages in the temporary dev prefix.
 - [x] [Mutation result checks](reports/verification-integration.md) at
@@ -88,7 +89,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   the result checks. The corrected draft lists 7,326 mutations. All
   seven exceptions matched. Of 14 targeted [advertisement changes](reports/M4-5c-push-outcome.md#checking-the-whole-advertisement),
   two survived. A new regression caught both in isolation. It passed
-  with all 50 earlier transport cases at `f54a4b2`. The full run is still due.
+  with all 50 earlier transport cases at `f54a4b2`. The replay caught
+  all 14 mutations. The full run is still due.
 - [x] [D109](reports/MODEL-real-source.md) checked 378 and 4,286 distinct
   states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
   lists 14 focused core checks and two CLI checks. They use a focused
@@ -287,6 +289,10 @@ targets GitHub `main`. No GitLab branch was pushed.
   Cargo at `d7aa756`. The remaining 319 cases passed in a second run,
   covering the entire 325-test drain target before D110. All 12 queue,
   worktree and scope cases selected at `cfd2aaf` passed with D110.
+  A wider CLI run at `bd99338` caught a stale assumption about a
+  [second worktree during a pause](reviews/integration-2026-12-30.md#a-paused-drain-with-an-unwritable-state-file).
+  The original case failed and the revised one passed against the same
+  libraries in a focused harness at `85235f4`.
 - [x] [Concurrent readers](reports/verification-integration.md#two-readers-of-a-transcript).
   M7-5 item 121 has a correction at `97e727d` for a false cleanup
   warning. At `bd99338` both the late reader case and the control

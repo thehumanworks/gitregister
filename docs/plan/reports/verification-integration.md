@@ -1554,7 +1554,9 @@ The same listing command with cargo-mutants 27.1.0 on the
 [corrected draft](#repeat-on-the-corrected-draft) found 7,326 mutations.
 Of those, 361 were in kernel, 5,632 in core, 834 in adapters and 499
 in render. The seven unchanged exceptions still matched exactly.
-A complete run over all four crates is still due.
+The [D110 trial](M4-5c-push-outcome.md#checking-the-whole-advertisement)
+caught 12 of 14 changes to `advertises_update` before the new test
+and all 14 at `f54a4b2`. A complete run over all four crates is still due.
 
 ## Protocol checks (REQ-VER-007)
 
