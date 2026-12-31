@@ -243,6 +243,97 @@ fn the_page_of_commits_lists_those_with_sessions() {
     assert_eq!(page.commits(), [&fourth, &first].map(String::as_str));
 }
 
+// REQ-SERVE-001: two sessions for one commit can be distinguished before opening either one.
+#[test]
+fn session_links_name_the_work_and_details_explain_the_link() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.registered("code");
+    let head = repo.head();
+    let sessions = [("one", "Find the bug."), ("two", "Fix it & add a test.")];
+    for (name, prompt) in sessions {
+        let log = Transcript::new("my-agent", name)
+            .cwd(&repo.dir)
+            .prompt(prompt)
+            .response("Done.");
+        import(&sandbox, &repo, &log);
+        repo.register(&["link", "HEAD", &log.key()]).ok();
+    }
+    let viewer = Viewer::start(&repo);
+    let home = viewer.get_page("").target;
+    let masthead = |page: &Page| {
+        says(page, "Local · Read-only");
+        assert!(
+            page.named_links()
+                .iter()
+                .any(|(name, target)| name == "gitregister" && target == &home),
+            "no link back to the register"
+        );
+    };
+    for path in ["", &format!("view/commit/{head}")] {
+        let page = view(&viewer, path);
+        masthead(&page);
+        let sections = page.inside("section");
+        assert_eq!(sections.len(), sessions.len());
+        let links = page.named_links();
+        let labels = |target: &str| {
+            links
+                .iter()
+                .filter(|(_, href)| href == target)
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>()
+        };
+        let disclosures = page.tags("details");
+        assert_eq!(disclosures.len(), sessions.len());
+        assert!(
+            disclosures
+                .iter()
+                .all(|attrs| value(attrs, "open").is_none())
+        );
+        for (name, prompt) in sessions {
+            let key = format!("my-agent:{name}");
+            let id = session_id(&key);
+            let target = viewer.get_page(&session_path(&id)).target;
+            assert_eq!(labels(&target), [prompt]);
+            assert!(
+                sections
+                    .iter()
+                    .any(|s| s.contains(prompt) && s.contains(&key))
+            );
+            // No tool calls here, so only the other two counts open a filtered log.
+            assert!(labels(&format!("{target}?kind=tool")).is_empty());
+            for (kind, count, entry) in [
+                ("prompt", "1 prompt", prompt),
+                ("response", "1 response", "Done."),
+            ] {
+                let query = format!("{target}?kind={kind}");
+                assert_eq!(labels(&query), [count]);
+                let filtered = follow(&viewer, &query);
+                assert_eq!(filtered.inside("article").len(), 1);
+                assert!(log_of(&filtered).contains(entry));
+            }
+            assert_eq!(page.text().matches(prompt).count(), 1);
+            assert_eq!(page.text().matches(&key).count(), 1);
+            assert!(
+                page.inside("details")
+                    .iter()
+                    .any(|text| text.contains(&key) && text.contains("linked by hand"))
+            );
+            let reader = follow(&viewer, &target);
+            masthead(&reader);
+            assert_eq!(reader.inside("h1"), [prompt]);
+            assert_eq!(reader.commits(), [head.as_str()]);
+            assert_eq!(reader.inside("summary"), ["Session details"]);
+            assert_eq!(reader.tags("details").len(), 1);
+            assert!(value(reader.tags("details")[0], "open").is_none());
+            let details = reader.inside("details").remove(0);
+            assert!(details.contains(&key) && details.contains(&id));
+            assert!(details.contains(&repo.store().snapshot(&key).id));
+            says(&reader, "Elapsed");
+            says(&reader, "Done.");
+        }
+    }
+}
+
 // REQ-SERVE-001, REQ-NFR-008: a name that Git cannot resolve would show a wrong list, or be taken for an option.
 #[test]
 fn a_revision_that_is_none_is_refused() {
@@ -466,13 +557,13 @@ fn the_page_of_a_commit_has_each_session_with_its_evidence() {
         says(&page, phrase);
     }
     // Each session with its kind and the state of its transcript, and a link to its page.
-    let text = page.text();
+    let sections = page.inside("section");
+    assert_eq!(sections.len(), 5);
     let part = |session: &str| {
-        let start = text.find(session).unwrap_or_else(|| panic!("no {session}"));
-        let others = ["run_1", "gone", "other", "named", "byhand"].map(|s| format!("my-agent:{s}"));
-        let rest = &text[start + session.len()..];
-        let end = others.iter().filter_map(|other| rest.find(other)).min();
-        rest[..end.unwrap_or(rest.len())].to_string()
+        sections
+            .iter()
+            .find(|part| part.contains(session))
+            .unwrap_or_else(|| panic!("no {session}"))
     };
     for (session, kind, state) in [
         ("my-agent:run_1", "agent", "here"),
@@ -485,16 +576,38 @@ fn the_page_of_a_commit_has_each_session_with_its_evidence() {
         assert!(part.contains(kind), "{session} is not {kind}: {part}");
         assert!(part.contains(state), "{session} is not {state}: {part}");
         let id = session_id(session);
-        let link = page
+        let links: Vec<_> = page
             .links()
             .into_iter()
-            .find(|link| {
+            .filter(|link| {
                 link.ends_with(&format!("/{id}")) || link.ends_with(&format!("/{session}"))
             })
-            .unwrap_or_else(|| panic!("no link to {session}"));
-        says(&follow(&viewer, &link), session);
+            .collect();
+        assert_eq!(links.len(), 1, "one unfiltered link to {session}");
+        says(&follow(&viewer, &links[0]), session);
+        let counts = page
+            .named_links()
+            .into_iter()
+            .filter(|(_, link)| link.starts_with(&format!("{}?kind=", links[0])))
+            .collect::<Vec<_>>();
+        if session == SESSION {
+            assert_eq!(counts.len(), 3);
+            let (_, tools) = counts
+                .iter()
+                .find(|(name, _)| name == "2 tool calls")
+                .unwrap();
+            assert!(tools.ends_with("?kind=tool"));
+            assert_eq!(follow(&viewer, tools).inside("article").len(), 2);
+        } else {
+            assert!(counts.is_empty(), "an unavailable session has filter links");
+        }
     }
     assert!(!part(SESSION).contains("not here"));
+    // Missing captures must be distinguishable without opening the evidence.
+    for details in page.inside("details") {
+        assert!(!details.contains("not here") && !details.contains("never captured"));
+    }
+    assert_eq!(page.text().matches("Pick up issue 1.").count(), 1);
     // A commit without a session is a page too, and another name than a whole ID is none.
     let page = view(&viewer, &format!("view/commit/{origin}"));
     says(&page, "First commit");
@@ -841,8 +954,8 @@ fn a_long_log_has_pages_and_a_filter() {
     assert_eq!(markers(&log_of(&page)), of_kinds(&["response"]));
     // The facts at the top stay those of the whole session.
     let whole = view(&viewer, &session);
-    let steps = |page: &Page| page.inside("dl").remove(0);
-    assert_eq!(steps(&page), steps(&whole));
+    assert!(!whole.inside("dl").is_empty());
+    assert_eq!(page.inside("dl"), whole.inside("dl"));
     says(&whole, "450");
     // What cannot be used is refused by the name of its key; an empty value and an unknown key are not there.
     for (query, key) in [
@@ -2790,12 +2903,22 @@ fn every_link_and_form_leads_to_a_page_under_the_key() {
         "the first page",
     ];
     assert_eq!(kinds.into_iter().collect::<Vec<_>>(), expected);
-    // The style sheet of the pages loads nothing.
+    // The one style sheet embeds the four Blood fonts and loads nothing from the network.
     let sheet = viewer.page("-/assets/viewer.css");
     let kind = sheet.is(200).header("Content-Type").unwrap_or_default();
     assert!(kind.starts_with("text/css"), "{kind}");
-    for text in ["url(", "@import", "http:", "https:"] {
-        sheet.hides(text);
+    let text = sheet.text();
+    let (notice, css) = text.strip_prefix("/*\n").unwrap().split_once("*/").unwrap();
+    assert!(notice.contains("Copyright 2026 The Blood Project Authors"));
+    assert!(notice.contains("SIL OPEN FONT LICENSE Version 1.1"));
+    assert_eq!(
+        css.matches("url(\"data:font/woff2;base64,d09GMg").count(),
+        4
+    );
+    let rules = css.to_ascii_lowercase();
+    assert_eq!(rules.matches("url(").count(), 4);
+    for forbidden in ["@import", "http:", "https:"] {
+        assert!(!rules.contains(forbidden), "{forbidden}");
     }
 }
 

@@ -1,6 +1,6 @@
 # M5-12 · Load or install agent skills
 
-The [plan](../tasks/M5-12-skills.md) and [D113](../../spec/DECISIONS.md#d113-ship-the-agents-guide-with-the-command-that-it-describes)
+The [plan](../tasks/M5-12-skills.md) and [D114](../../spec/DECISIONS.md#d114-ship-the-agents-guide-with-the-command-that-it-describes)
 cover REQ-SKILL-001 and REQ-SKILL-002. Both votes were 5/5. The
 [bounded model check](MODEL-skills.md) preceded product changes. The second
 decision refined the implementation of the model's blocked destination.

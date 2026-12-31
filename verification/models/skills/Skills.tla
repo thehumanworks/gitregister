@@ -1,5 +1,5 @@
 ------------------------------- MODULE Skills -------------------------------
-\* ARCHITECTURE §5.9 "Agent skills", D113, REQ-SKILL-001/002, M5-12.
+\* ARCHITECTURE §5.9 "Agent skills", D114, REQ-SKILL-001/002, M5-12.
 \* One invocation addresses one name and target. Project all activity onto that
 \* destination. Two commands suffice for the check-to-link race. They carry
 \* equal or different bundles. A third party can take the name at any point.

@@ -1,4 +1,4 @@
-# Skills model (M5-12, D113)
+# Skills model (M5-12, D114)
 
 The bounded check of ARCHITECTURE §5.9 passed before product implementation.
 The flake's TLC checked [Skills.cfg](../../../verification/models/skills/Skills.cfg)

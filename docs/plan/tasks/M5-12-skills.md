@@ -1,7 +1,7 @@
 # M5-12. Two skills for agents that use gitregister
 
 Milestone M5. Modeler, then implementer and independent acceptance tester.
-Depends on M5-7 and M4-5a. Decision D113.
+Depends on M5-7 and M4-5a. Decision D114.
 
 ## Goal
 
@@ -30,7 +30,7 @@ entry in `help --all`. No migration, implicit install or settings change.
    Teach local history, uncertainty and privacy with real examples.
    Separate setup diagnosis from actions that require consent.
 4. Reuse the hook worktree guard and expose the bounded `git_directory`
-   reader from `drain.rs` for D113 V2. Keep filesystem work in host. Prefer
+   reader from `drain.rs` for D114 V2. Keep filesystem work in host. Prefer
    `Temporary::open_apart`, `fill` with flush and `create` to implement
    exclusive publication. The store's fixed temporary name is unsafe here.
    Use bounded reads of regular files. No changes to other writers.

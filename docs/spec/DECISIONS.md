@@ -1616,9 +1616,17 @@ write. Checking for any unreachable object would also count a ledger
 just fetched and still without a ref. Neither a transcript nor a
 sharing decision can be recovered from the marker.
 
-## D113. Ship the agent's guide with the command that it describes
+## D113. Reading commits and sessions in the local viewer
 
-**Aztec Decision Circle, V1, adopted 5/5.** The agent workflow, CLI and packaging, filesystem, modelling and integration members all supported it. No dissent. D104 through D112 are in use on the newer main branch.
+The design circle voted **4/4** for a commit list with branches to its sessions and a transcript with a separate column of facts (REQ-SERVE-001). No dissent. A compact key index made people open each session to learn its purpose. Putting all metadata first pushed the conversation below the fold. A continuous graph would imply ancestry across filtered commits, so each branch ends at its own commit's last session. Counts describe the whole session. They cannot tell us the order of events. The circle also voted **4/4** to let readers select a count to see those entries. A zero or a count from an unavailable transcript stays plain text.
+
+Use Blood for headlines, Blood Sans for reading and Blood Mono for identifiers and code. Embed the released WOFF2 files in the single stylesheet (REQ-SERVE-003). This costs about 90 KiB per page load. A local installation is unreliable and fetching fonts would introduce extra requests. Allow data URLs for fonts only. Keep the stylesheet constant and test the embedded fonts and absence of external resources.
+
+Verify with a commit with several sessions, a missing transcript, a search hit in a folded tool result and a narrow screen in both colour schemes.
+
+## D114. Ship the agent's guide with the command that it describes
+
+**Aztec Decision Circle, V1, adopted 5/5.** The agent workflow, CLI and packaging, filesystem, modelling and integration members all supported it. No dissent. The viewer's D113 landed on the remote branch during this work.
 
 PRODUCT §2 asks an agent to recover intent before changing code. That job needs local evidence and careful handling of earlier prompts. Diagnosing capture has a different trigger and can lead to changing hooks for every repository. Ship two independent [Agent Skills](https://agentskills.io/specification), each a single file. The default is history. The project's contributor skills describe building gitregister and stay separate.
 

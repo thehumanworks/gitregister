@@ -2,10 +2,12 @@
 
 use std::ops::Range;
 
-use register_adapters::{Kind, Tool};
+use register_adapters::{Format, Kind, Limits, Tool};
+use register_core::ids::CommitId;
+use register_core::record::derive_prompt;
 use register_render::Kinds;
 
-use super::support::{Rng, expected_facts, hostile_case, visible};
+use super::support::{Rng, adapters, expected_facts, hostile_case, visible};
 use super::*;
 
 fn mixed(count: usize) -> Case {
@@ -28,39 +30,169 @@ fn a_page_has_the_entries_of_the_transcript() {
     assert!(compared > 100_000, "{compared}");
 }
 
-// REQ-SERVE-001: the metadata block has the facts of the transcript page, with links to the commits, and the snapshots.
+// REQ-SERVE-001: the reader puts the facts for navigation first. Technical identifiers stay available in the disclosure.
 #[test]
 fn a_page_has_the_metadata_block() {
     let case = case(Some(vec![entry(Kind::Prompt)]));
     let page = session(&case, "");
-    let block = between(&page, "</h1>\n<dl>\n", "</dl>\n</header>");
-    let names: Vec<&str> = block
+    let block = between(
+        &page,
+        "<div class=\"reader\">\n<header>\n",
+        "</header>\n<main>",
+    );
+    let (summary, details) = block
+        .split_once("<details><summary>Session details</summary>")
+        .unwrap();
+    assert!(details.ends_with("</details>\n"));
+    assert!(summary.contains("<dt>Agent</dt>"));
+    assert!(summary.contains("<dt>Steps</dt><dd><span>0 total</span><ul><li>0 prompts</li><li>0 tool calls</li><li>0 responses</li></ul></dd>"));
+    assert!(!summary.contains("<dt>Elapsed</dt>"));
+    assert!(!page.contains("Finished"));
+    assert!(details.contains("<dt>Session key</dt><dd><code dir=\"auto\">a:s</code><span>For git register commands</span>"));
+    assert!(details.contains(&format!(
+        "<dt>Session ID</dt><dd><code dir=\"auto\">{}</code><span>For API lookups</span>",
+        case.manifest.body().session().id().as_str()
+    )));
+    let mut names: Vec<&str> = block
         .split("<dt>")
         .skip(1)
         .map(|rest| rest.split_once("</dt>").unwrap().0)
         .collect();
+    assert_eq!(
+        names,
+        [
+            "Agent",
+            "Steps",
+            "Linked commits",
+            "Ended",
+            "Transcript",
+            "Session key",
+            "Session ID",
+            "Snapshot",
+        ]
+    );
     let mut expected: Vec<&str> = expected_facts(&case)
         .iter()
-        .map(|(name, _)| *name)
+        .map(|(name, _)| {
+            if *name == "Session" {
+                "Session key"
+            } else {
+                *name
+            }
+        })
         .collect();
-    expected.retain(|name| *name != "Transcript");
-    expected.extend(["Transcript", "Snapshot"]);
+    expected.retain(|name| *name != "Status");
+    expected.push("Snapshot");
+    names.sort_unstable();
+    expected.sort_unstable();
     assert_eq!(names, expected);
-    assert!(block.contains("<div><dt>Transcript</dt><dd>here</dd></div>"));
+    assert!(details.contains("<div><dt>Transcript</dt><dd>here</dd></div>"));
     let snapshot = case.manifest.snapshot_id().as_str();
-    assert!(block.contains(&format!(
-        "<dt>Snapshot</dt><dd><ul><li><code dir=\"auto\">{snapshot}</code></li></ul></dd>"
+    assert!(details.contains(&format!(
+        "<dt>Snapshot</dt><dd><code dir=\"auto\">{snapshot}</code><span>Identifies this capture</span></dd>"
     )));
     for commit in &case.links {
         let id = commit.as_str();
         let link = format!(
-            "<li><a href=\"../../view/commit/{id}\"><code dir=\"auto\">{id}</code></a></li>"
+            "<li><a href=\"../../view/commit/{id}\"><code dir=\"auto\">{}</code></a></li>",
+            &id[..12]
         );
-        assert!(block.contains(&link), "{block}");
+        assert!(summary.contains(&link), "{block}");
     }
     assert!(page.contains("<title>A title</title>"));
     assert!(page.contains("<h1><bdi>A title</bdi></h1>"));
     assert!(!page.contains("--fetch"));
+}
+
+// REQ-SERVE-001: elapsed time includes a pause, active time excludes it. Filters change neither measure nor the totals.
+#[test]
+fn a_filtered_reader_still_describes_the_whole_session() {
+    let bytes = br#"{"gitregister":"transcript","v":1,"provider":"a","agent":"Agent-A","session":"s","model":"Model-A","client":"CLI","version":"4"}
+{"kind":"prompt","at":30,"text":"Make it work"}
+{"kind":"tool","at":60,"end":75}
+{"kind":"response","at":420,"tokens":1234}"#;
+    let facts = register_adapters::facts(Format::GenericJsonl, bytes, Limits::TRANSCRIPT).unwrap();
+    let entries =
+        register_adapters::entries(Format::GenericJsonl, bytes, Limits::TRANSCRIPT).unwrap();
+    let mut case = case(Some(entries.collect()));
+    case.manifest = adapters::manifest(&facts);
+    for query in ["", "kind=prompt"] {
+        let page = session(&case, query);
+        let summary = between(&page, "<header>\n<dl>", "</dl>");
+        let details = between(
+            &page,
+            "<details><summary>Session details</summary>",
+            "</details>",
+        );
+        assert!(summary.contains("<dt>Elapsed</dt><dd>6 min 30 s</dd>"));
+        assert!(summary.contains("<dt>Steps</dt><dd><span>3 total</span><ul><li>1 prompt</li><li>1 tool call</li><li>1 response</li></ul></dd>"));
+        assert!(summary.contains("<dt>Model</dt><dd><code dir=\"auto\">Model-A</code>"));
+        assert!(details.contains("<dt>Active time</dt><dd>45 s (excludes gaps over 5 min)</dd>"));
+        assert!(details.contains("<dt>Tokens</dt><dd>1,234</dd>"));
+        assert!(details.contains("<dt>Client</dt><dd><code dir=\"auto\">CLI</code>"));
+        assert!(details.contains("<dt>Agent version</dt><dd><code dir=\"auto\">4</code>"));
+        assert!(details.contains("1970-01-01 00:00:30 UTC"));
+        assert!(details.contains("1970-01-01 00:07:00 UTC"));
+    }
+}
+
+// REQ-SERVE-001, REQ-NFR-008: a missing title falls back to the opening prompt, escaped and bounded like a recorded title.
+#[test]
+fn a_prompt_can_name_the_reader() {
+    let mut case = mixed(1);
+    for title in [None, Some("\u{3000}".to_string())] {
+        let body = case.manifest.body().clone();
+        case.manifest = Manifest::with_prompt(body, title, derive_prompt("Read\n<a> & b")).unwrap();
+        let page = session(&case, "");
+        assert!(page.contains("<h1><bdi>Read &lt;a&gt; &amp; b</bdi></h1>"));
+        assert!(page.contains("<title>Read &lt;a&gt; &amp; b</title>"));
+    }
+}
+
+// REQ-SERVE-001: a long heading leaves room for the log. The reader can recover the full title in Session details.
+#[test]
+fn a_long_title_uses_a_short_heading() {
+    let mut case = mixed(1);
+    for (title, heading) in [
+        ("é".repeat(73), format!("{}…", "é".repeat(72))),
+        (
+            format!("{} lastword", "y".repeat(68)),
+            format!("{}…", "y".repeat(68)),
+        ),
+    ] {
+        case.manifest = Manifest::new(case.manifest.body().clone(), Some(title.clone())).unwrap();
+        let page = session(&case, "");
+        assert!(page.contains(&format!("<h1><bdi>{heading}</bdi></h1>")));
+        assert!(page.contains(&format!("<title>{title}</title>")));
+        let details = between(&page, "<summary>Session details</summary>", "</details>");
+        assert!(details.contains(&format!(
+            "<dt>Full title</dt><dd><code dir=\"auto\">{title}</code>"
+        )));
+    }
+}
+
+// REQ-SERVE-001: a long list of links is folded so that even on a phone the reader starts with the transcript.
+#[test]
+fn a_long_session_keeps_all_commit_links_in_a_disclosure() {
+    let mut case = mixed(1);
+    case.links = ["a", "b", "c", "d"]
+        .map(|digit| CommitId::new(&digit.repeat(40)).unwrap())
+        .to_vec();
+    case.links.push(case.links[0].clone());
+    let page = session(&case, "");
+    let links = between(&page, "<dt>Linked commits</dt><dd><ul>", "</ul>");
+    assert_eq!(links.matches("<a href=").count(), 4);
+    case.links.push(CommitId::new(&"e".repeat(40)).unwrap());
+    let page = session(&case, "");
+    let links = between(
+        &page,
+        "<dt>Linked commits</dt><dd><details><summary>5 commits</summary>",
+        "</details>",
+    );
+    assert_eq!(links.matches("<a href=").count(), 5);
+    for commit in case.links {
+        assert!(links.contains(&format!("href=\"../../view/commit/{}\"", commit.as_str())));
+    }
 }
 
 // REQ-SERVE-001: each set of kinds shows its entries under the numbers that they have in the whole transcript, and the
@@ -101,10 +233,10 @@ fn the_kinds_that_were_asked_for_are_shown() {
         let page = session(&case, query);
         assert_eq!(numbers(&page), expected, "{query}");
         assert_eq!(
-            page.contains(" The facts above are those of the whole session.</p>"),
+            page.contains(" Totals cover the whole session.</p>"),
             note.is_some()
         );
-        assert!(note.is_none_or(|note| page.contains(&format!("<p>{note} The"))));
+        assert!(note.is_none_or(|note| page.contains(&format!("<p>{note} Totals"))));
         for (kind, name) in [
             ("prompt", "Prompts"),
             ("tool", "Tool calls"),
@@ -118,6 +250,8 @@ fn the_kinds_that_were_asked_for_are_shown() {
             assert!(page.contains(&wanted), "{query}: {wanted}");
         }
         assert!(page.contains(&format!("<form action=\"{}#match\">", address(&case))));
+        assert!(page.contains("<label>Find <input type=\"search\""));
+        assert!(page.contains("<button>Apply</button>"));
         assert!(!page.contains("class=\"matches\"") && !page.contains("<nav class=\"pages\">"));
     }
 }
@@ -245,7 +379,7 @@ fn a_tool_call_is_folded() {
     });
     let case = case(Some(vec![call]));
     let page = session(&case, "");
-    assert_eq!(page.matches("<details><summary>").count(), 2);
+    assert_eq!(articles(&page).matches("<details><summary>").count(), 2);
     // Only the part that has a match is open.
     let page = session(&case, "find=LS");
     assert!(page.contains("<details open><summary>Arguments</summary>\n<pre dir=\"auto\">\n{\"command\":\"<mark class=\"active\" id=\"match\">ls</mark>\"}</pre>"));

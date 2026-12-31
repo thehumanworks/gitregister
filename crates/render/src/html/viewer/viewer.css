@@ -1,103 +1,342 @@
 :root {
   color-scheme: light dark;
-  --page: #ffffff;
-  --text: #1f2328;
-  --muted: #57606a;
-  --accent: #0550ae;
-  --prompt: #eaf2fd;
-  --code: #f4f6f8;
-  --good: #1a6334;
-  --bad: #a40e26;
-  --rule: #d0d7de;
-  --mark: #fff0a8;
-  --active: #ffb454;
+  --page: #fcfbf7;
+  --text: #181615;
+  --muted: #66615d;
+  --accent: #c92814;
+  --ink: #ec351e;
+  --branch: #aba8a1;
+  --prompt: #fff2e9;
+  --code: #f2f0ea;
+  --good: #20613d;
+  --bad: #9f1938;
+  --mark: #ffde97;
+  --active: #ffb054;
+  --display: "Blood", "Blood Sans", sans-serif;
+  --mono: "Blood Mono", ui-monospace, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #0d1117;
-    --text: #e6edf3;
-    --muted: #9ea7b3;
-    --accent: #79b8ff;
-    --prompt: #14233a;
-    --code: #1a2029;
-    --good: #7ee2a0;
-    --bad: #ff9a92;
-    --rule: #3d444d;
-    --mark: #574a12;
-    --active: #8a4b00;
+    --page: #101012;
+    --text: #f8f6f1;
+    --muted: #b6b4b0;
+    --accent: #ff705c;
+    --ink: #ff5644;
+    --branch: #666569;
+    --prompt: #281d1d;
+    --code: #202023;
+    --good: #9cde94;
+    --bad: #ff9baf;
+    --mark: #634621;
+    --active: #814c30;
   }
 }
-* { box-sizing: border-box; }
+
+*, *::before, *::after { box-sizing: border-box; }
 body {
-  max-width: 56rem;
-  margin: 0 auto;
-  padding: 1rem 1rem 4rem;
+  margin: auto;
+  max-width: 96rem;
+  padding: 1.125rem clamp(1.25rem, 5vw, 5rem) 5rem;
   background: var(--page);
   color: var(--text);
-  font: 1rem/1.55 system-ui, sans-serif;
+  font: 1.0625rem/1.5 "Blood Sans", system-ui, sans-serif;
+  font-synthesis: none;
+  overflow-wrap: anywhere;
 }
-h1 { margin: 1rem 0; font-size: 1.6rem; line-height: 1.25; overflow-wrap: anywhere; }
-h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
-h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
-a { color: var(--accent); }
+h1, h2, h3, dl, dd, p, pre, ul { margin: 0; }
+h1 { margin-bottom: 2rem; font: 700 clamp(2.125rem, 4.6vw, 4.5rem)/1.07 var(--display); }
+body > h1, .revision h1 { text-wrap: balance; }
+h2 { font: 700 clamp(1.625rem, 2.6vw, 2.5rem)/1.15 var(--display); }
+h3 { font-size: 1.375rem; line-height: 1.25; }
+a { color: var(--accent); text-underline-offset: .16em; }
+a:hover, summary:hover { color: var(--text); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-p { margin: 0.5rem 0 0; }
-header { margin: 0 0 2rem; }
-footer { margin: 2rem 0 0; color: var(--muted); }
+summary { width: fit-content; cursor: pointer; color: var(--muted); padding: .25rem 0; font-size: .9375rem; }
+summary::marker { font-size: .8em; }
+pre { font: inherit; white-space: pre-wrap; }
+code, details pre, .tool pre { font: 400 .9375rem/1.5 var(--mono); white-space: pre-wrap; }
+p + p, details + p, main > p { margin-top: .75rem; }
+ul { padding-left: 1.25rem; }
+footer { margin-top: 3rem; color: var(--muted); }
+.pages { display: flex; gap: .5rem 1.5rem; flex-wrap: wrap; margin: 1rem 0; }
 
-/* The facts: names on the left, what they say on the right. */
-dl { margin: 0.25rem 0 0; }
-dl div { display: grid; grid-template-columns: 9rem 1fr; gap: 0 1rem; padding: 0.15rem 0; }
-dt { color: var(--muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
-dd pre, dd p { margin: 0; }
-ul { margin: 0; padding-left: 1.25rem; }
-dd ul { padding: 0; list-style: none; }
-
-/* A commit, and the sessions below it. */
-.commit { margin: 0 0 1.5rem; padding: 1rem 0 0; border-top: 1px solid var(--rule); }
-section { margin: 0.75rem 0 0; padding: 0.5rem 0 0.5rem 1rem; border-left: 4px solid var(--rule); }
-
-/* The filter and the search stay in view, so that a reader can go from match to match. */
-.bar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0 -1rem 1.25rem;
-  padding: 0.6rem 1rem;
-  border-bottom: 1px solid var(--rule);
-  background: var(--page);
+/* Three rings on two stems make the branch in the wordmark. */
+body > nav:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-bottom: clamp(1.5rem, 2vw, 2rem);
+  color: var(--muted);
+  font: .9375rem/1.3 var(--mono);
 }
-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
-label { white-space: nowrap; }
-input[type="search"], button { padding: 0.25rem 0.5rem; font: inherit; }
-input[type="checkbox"] { accent-color: var(--accent); }
-.pages { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 0 0 1.25rem; }
+nav:first-child a {
+  display: flex;
+  align-items: center;
+  gap: .4em;
+  color: var(--text);
+  font: 700 1.875rem/1 var(--display);
+  text-decoration: none;
+}
+nav:first-child a:hover { color: var(--accent); }
+nav:first-child a span {
+  position: relative;
+  width: 1em;
+  height: 1em;
+  background: linear-gradient(var(--ink), var(--ink)) 16.67% center / 10% 60% no-repeat;
+}
+nav:first-child a span::before, nav:first-child a span::after {
+  content: "";
+  position: absolute;
+  background: var(--ink);
+}
+nav:first-child a span::before {
+  z-index: 1;
+  inset: 10% 70% 70% 10%;
+  border-radius: 50%;
+  background: var(--page);
+  box-shadow: 0 0 0 .1em var(--ink),
+    0 .6em var(--page), 0 .6em 0 .1em var(--ink),
+    .6em .3em var(--page), .6em .3em 0 .1em var(--ink);
+}
+nav:first-child a span::after { inset: 60% 18% 30% 18%; transform: rotate(-27deg); }
 
-/* Prompts stand out, because a reader looks for them first; tool calls stand back. */
-.prompt, .tool, .response { margin: 0 0 1.25rem; padding: 0.75rem 1rem; border-left: 4px solid var(--rule); }
-.prompt { border-left-color: var(--accent); background: var(--prompt); }
-.tool { padding-top: 0.25rem; padding-bottom: 0.25rem; }
-article:target { outline: 3px solid var(--accent); }
-/* What is jumped to stops below the bar, also when the bar has several lines. */
-article, article a, summary, mark { scroll-margin-top: 10rem; }
-.about { margin: 0; color: var(--muted); font-size: 0.875rem; }
+/* The history. The date belongs to the commit, the elapsed time to the session. */
+.history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 2rem;
+  margin-bottom: clamp(1.75rem, 2.75vw, 2.75rem);
+}
+.history h1 { font-size: clamp(3rem, 8.3vw, 8rem); margin: 0; line-height: .95; }
+.history h1::after {
+  content: "";
+  display: inline-block;
+  width: .21em;
+  height: .21em;
+  background: var(--ink);
+  border-radius: 50%;
+}
+.history p:not(.scope) { order: 1; width: 100%; color: var(--muted); }
+.scope { margin: 0 0 0 auto; color: var(--muted); font-size: 1.25rem; word-spacing: .15em; }
+.scope span { font-weight: 700; color: var(--accent); }
+.scope a { color: inherit; text-decoration: none; }
+.scope a:hover { color: var(--text); text-decoration: underline; }
+.commit {
+  display: grid;
+  grid-template-columns: clamp(9.5rem, 14vw, 13rem) minmax(0, 1fr);
+  margin-bottom: 2.5rem;
+}
+.commit > * { grid-column: 2; }
+.commit .byline {
+  grid-column: 1;
+  grid-row: 1;
+  padding: .25rem 1.5rem 0 0;
+  font: 1rem/1.35 var(--mono);
+}
+.byline bdi { display: block; color: var(--muted); }
+.commit h2, .commit > p { position: relative; padding-left: 2.5rem; }
+.commit h2 a {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  color: var(--text);
+  text-decoration: none;
+}
+/* Clamp the linked subject only. The hash, focus ring and full commit page remain intact. */
+.commit h2 bdi {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.commit h2 code { flex: none; padding-top: clamp(.125rem, .6vw, .625rem); color: var(--accent); font-size: 1.0625rem; }
+.commit h2 a:hover, h3 a:hover { color: var(--accent); }
+
+/* Each stem stops at its last session. It never joins separate commits. */
+.commit h2::before, .commit:has(section) h2::after, section:not(:last-of-type)::before, h3::before {
+  content: "";
+  position: absolute;
+  left: 0;
+}
+.commit h2::before {
+  top: .575em;
+  transform: translate(-50%, -50%);
+  width: 1.25rem;
+  height: 1.25rem;
+  border: .2rem solid var(--ink);
+  border-radius: 50%;
+  background: var(--page);
+  z-index: 1;
+}
+.commit h2::after, section:not(:last-of-type)::before {
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--branch);
+}
+.commit h2::after { top: .575em; }
+section {
+  --gap: 1.125rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  position: relative;
+  padding: var(--gap) 0 0 6.5rem;
+}
+section > * { grid-column: 1 / -1; }
+section h3 { grid-column: 1; }
+h3::before {
+  top: 0;
+  width: 2rem;
+  height: calc(var(--gap) + .625em);
+  border: solid var(--branch);
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: .65rem;
+}
+h3::after {
+  content: ">_" / "";
+  position: absolute;
+  top: var(--gap);
+  left: 3rem;
+  font: 700 1.125em/1 "Blood Sans", sans-serif;
+  color: var(--ink);
+}
+h3 a { color: var(--text); text-decoration: none; }
+h3 bdi { white-space: pre-wrap; }
+h3 a::after { content: "\a0↗" / ""; font-size: .8em; }
+.opening, .agent { margin-top: .25rem; color: var(--muted); }
+.opening pre { max-width: 78ch; color: var(--text); }
+.agent { font-size: 1rem; text-wrap: pretty; }
+.agent span { display: inline-block; }
+.counts {
+  grid-area: 1 / 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .25rem clamp(.875rem, 5vw - 3rem, 1.5rem);
+  margin: 0;
+  padding: .25rem 0 0 1rem;
+  font: .875rem/1.45 var(--mono);
+}
+.counts a { color: inherit; text-decoration-color: var(--branch); text-underline-offset: .22em; }
+.counts a:hover, .counts a:focus-visible { color: var(--accent); text-decoration-color: currentColor; }
+section > dl, section > p:not(.agent, .counts) { margin-top: .5rem; }
+.revision { margin-bottom: 3rem; }
+.revision dl > div:first-child dd { font-size: .875rem; text-wrap: balance; }
+.revision dl > div:first-child code { font-size: inherit; word-break: break-all; white-space: normal; }
+.revision + main { padding-left: .75rem; }
+.revision + main h2 { color: var(--muted); font: 700 1.125rem/1.2 "Blood Sans", sans-serif; }
+
+/* The reader places the conversation beside the facts it describes. */
+.reader { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 3rem; }
+.reader header { padding-top: .5rem; }
+.reader.summary { display: block; max-width: 55rem; }
+.reader header > dl, .revision dl { display: grid; gap: 1.25rem 2rem; margin-bottom: 1rem; }
+.reader.summary header > dl, .revision dl { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.reader header details dd > span { display: block; color: var(--muted); font-size: .875rem; }
+dt { color: var(--muted); }
+dd ul { list-style: none; padding: 0; }
+header > dl dt, .opening > span, .reader article h2 a {
+  font: 700 .8125rem/1.5 "Blood Sans", sans-serif;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+header > dl dd { margin-top: .125rem; font-size: 1.125rem; text-wrap: pretty; }
+.reader header > dl dd > code { font: inherit; }
+.reader header > dl dd > span { font-weight: 700; }
+.reader header > dl dd > span + ul { font-size: 1rem; font-variant-numeric: tabular-nums; }
+details dl, section dl { font-size: 1rem; }
+details dl div, section dl div { margin-top: .5rem; }
+section dl div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 0 1rem; }
+
+/* Even a long search warning must leave room for the match and keyboard focus. */
+.bar { margin-inline: -.5rem; padding: .5rem .5rem 1rem; background: var(--page); }
+@media screen and (min-height: 36rem) {
+  .bar { position: sticky; top: 0; z-index: 2; max-height: 13.5rem; overflow: auto; }
+  .reader :is(article, article a, summary, mark) { scroll-margin-top: 14rem; }
+}
+form, label { display: flex; align-items: center; }
+form { flex-wrap: wrap; gap: .625rem 1rem; }
+label { gap: .45rem; cursor: pointer; min-height: 1.75rem; }
+label:last-of-type { flex: 1 1 13rem; min-width: 0; white-space: nowrap; }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 1.1rem; height: 1.1rem; cursor: pointer; }
+input[type="search"], button {
+  font: inherit;
+  color: var(--text);
+  background: var(--code);
+  border: none;
+  border-radius: .35rem;
+  padding: .5rem .875rem;
+}
+input[type="search"] { flex: 1; min-width: 0; }
+button { cursor: pointer; color: var(--page); background: var(--accent); font-weight: 700; }
+button:hover { background: var(--text); }
+.matches { margin-top: .75rem; font-size: 1rem; }
+.matches a { margin-right: .25rem; }
+
+/* The entry anchors keep their original numbers across filters and pages. */
+.reader article { margin: 1.5rem 0; }
+.reader article h2, .reader article .about { display: inline; }
+.reader article h2 { font: 700 1rem/1.5 "Blood Sans", sans-serif; }
+.reader article h2 a { color: inherit; text-decoration: none; margin-right: .5rem; }
+.reader article h2 a:hover { text-decoration: underline; }
+.reader .prompt h2 a { color: var(--accent); }
+.about, .about code { font-size: .875rem; color: var(--muted); }
+.reader article > pre { margin-top: .375rem; }
+.reader :is(.prompt, .response) > pre { font-size: clamp(1rem, 1.35vw, 1.25rem); max-width: 78ch; }
+.reader .tool { margin: .75rem 0; font-size: 1rem; }
+.reader .tool h2 a { color: var(--muted); }
+.reader .tool .about:has(+ details) { margin-right: 1rem; }
+.reader .tool p + p { margin-top: .25rem; }
+.reader .tool details:not([open]) { display: inline-block; margin-right: 1rem; }
+.reader details pre { padding: .75rem; background: var(--code); }
+article:target { background: var(--prompt); outline: .5rem solid var(--prompt); }
 .success { color: var(--good); }
-.failure { color: var(--bad); font-weight: bold; }
-
-/* The active match has an outline too, so that it differs by more than its colour. */
+.failure { color: var(--bad); font-weight: 700; }
 mark { background: var(--mark); color: var(--text); }
 mark.active { background: var(--active); outline: 2px solid var(--text); }
 
-/* Texts keep their spaces and line ends, and long lines wrap. */
-pre { margin: 0.5rem 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
-code, details pre { font-family: ui-monospace, monospace; font-size: 0.875rem; }
-code { white-space: pre-wrap; overflow-wrap: anywhere; }
-details pre { padding: 0.75rem; background: var(--code); }
-summary { width: fit-content; cursor: pointer; }
-
+@media (max-width: 74rem) {
+  .counts { grid-area: auto / 1 / auto / -1; justify-content: flex-start; padding-left: 0; }
+  .reader { grid-template-columns: 12rem minmax(0, 1fr); gap: 2rem; }
+}
+@media (max-width: 59rem) {
+  .reader { display: block; }
+  .reader header > dl { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; }
+  .reader header { margin-bottom: 1rem; }
+  .commit { display: block; padding-left: .75rem; }
+  .commit .byline { display: flex; flex-wrap: wrap; gap: 0 1rem; margin-left: 2.5rem; }
+}
+@media (max-width: 40rem) {
+  body { padding-top: 1rem; font-size: 1rem; }
+  body > nav:first-child { font-size: .8125rem; }
+  nav:first-child a { font-size: 1.4rem; }
+  h1 { margin-bottom: 1.25rem; }
+  .scope { margin-left: 0; font-size: 1.0625rem; }
+  .commit { margin-bottom: 2rem; }
+  .commit .byline { margin-left: 1.25rem; font-size: .875rem; }
+  .commit h2, .commit > p { padding-left: 1.25rem; }
+  .commit h2 a { display: block; }
+  .commit h2 code { display: block; padding: 0; font-size: .9375rem; }
+  .commit h2::before { width: .95rem; height: .95rem; }
+  section { padding-left: 2.75rem; --gap: 1rem; }
+  section dl div { display: block; }
+  h3 { font-size: 1.125rem; }
+  h3::before { width: .75rem; }
+  h3::after { left: 1rem; }
+  .counts { font-size: .8125rem; gap: .125rem .75rem; }
+  .reader header > dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  header > dl dd { font-size: 1rem; }
+  form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem .4rem; }
+  label:not(:last-of-type) { gap: .25rem; font-size: .875rem; }
+  label:last-of-type { grid-column: span 2; }
+  input[type="checkbox"] { width: .875rem; height: .875rem; }
+}
 @media print {
   body { max-width: none; padding: 0; }
-  nav, .bar { display: none; }
-  h2 { break-after: avoid; }
+  body > nav:first-child, .pages, .bar { display: none; }
+  .reader { display: block; }
+  h2, h3, dt { break-after: avoid; }
 }

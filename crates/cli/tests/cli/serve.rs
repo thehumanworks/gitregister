@@ -46,7 +46,7 @@ impl Reply {
         let answer = String::from_utf8(answer.to_vec()).unwrap();
         let (head, body) = answer.split_once("\r\n\r\n").unwrap();
         for fixed in [
-            "Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+            "Content-Security-Policy: default-src 'none'; style-src 'self'; font-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options: nosniff",
             "Referrer-Policy: no-referrer",
             "Cross-Origin-Resource-Policy: same-origin",

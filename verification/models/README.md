@@ -6,7 +6,7 @@ A model checks the design, within small bounds. It does not check the code: the 
 
 | Model | Covers | Invariant or property | Property test that carries it |
 |---|---|---|---|
-| [`Skills`](skills/Skills.tla) | §5.9 Agent skills, D113, REQ-SKILL-001/002 | `SelectionIsLocal` returns the selected bundle even with another version on disk. Invalid requests stop before installing. | M5-12, CLI tests, `skills_use_only_the_bundle` |
+| [`Skills`](skills/Skills.tla) | §5.9 Agent skills, D114, REQ-SKILL-001/002 | `SelectionIsLocal` returns the selected bundle even with another version on disk. Invalid requests stop before installing. | M5-12, CLI tests, `skills_use_only_the_bundle` |
 | | | `OnlySafeInstallsWrite` leaves the disk alone for list, load, invalid requests and unsafe destinations. | `skills_use_only_the_bundle`, `skills_keep_the_winner` |
 | | | `NoReplacement` preserves the winner and any existing sibling, even in a race. | `skills_keep_the_winner` |
 | | | `PublishedWhole` exposes only complete bundled bytes, including across process interruption. | `skills_keep_the_winner` |
