@@ -39,3 +39,5 @@ The first version gave some legacy clients no version guidance, allowed an inval
 ## Limits
 
 The bounded models check the protocol design. Their liveness claim assumes that synchronous work and output return. The final store checks cannot see a change that was reversed between observations or prevent changes after the check. A list can shift between pages. Clients must support the modern protocol. Local clients can forward data, including eligible metadata about unpushed work. Redaction cannot guarantee that all sensitive text is gone.
+
+GATE-BLOCKED: Two existing cleanup tests failed because PID 1 left orphaned processes behind. The local rerun stopped before the fast gate finished.
