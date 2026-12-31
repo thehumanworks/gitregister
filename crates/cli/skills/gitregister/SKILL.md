@@ -20,9 +20,11 @@ queries can process pending hook events before answering.
 
 - **Line.** Run `git register why HEAD src/lib.rs:42 --json` with the actual
   revision, path and one-based line number. Read `result` even on exit 0.
-  `exact` means a tool call matched the file and text. Check the nearby
-  prompt against the diff. For `candidate` the session is a lead. For
-  `unavailable` report the `reason` and fall back to Git.
+  For `exact`, a tool call matched the file and text. Check the diff at
+  `commit.id` and the preceding prompt, if present. Use `session.key` for
+  the writer, which can be a sub-agent absent from `show`. For `candidate`,
+  treat the entries in `sessions` as leads. For `unavailable`, report the
+  `reason` and fall back to Git.
 - **Commit.** Run `git register show HEAD --json` with the commit of interest.
   Inspect each link's `kind` and `evidence`. An `assisted` link means the
   session edited files in the commit. A `named` entry comes from the commit
@@ -30,8 +32,9 @@ queries can process pending hook events before answering.
 - **Unknown commit.** Use `git register log -n 10 --agent-only` to find recent
   leads, then inspect a specific commit.
 
-If you need more context and can read the session, take `key` from the
-selected session in `show`. Pass it as a single argument to
+If you need more context and can read the session, use the writer's key
+from `why` or the `key` of a session you selected in `commits[].sessions`
+from `show`. Pass it as a single argument to
 `git register transcript "$key" --kind prompt` to read just the prompts.
 Keep the investigation local. Fetch with `--fetch` only on the user's request.
 Do not enable sharing or change links to fill a gap.

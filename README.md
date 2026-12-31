@@ -44,6 +44,13 @@ export PATH="$PWD/result/bin:$PATH"
 
 The build also runs the tests. The result has the program under two names, so you can type `gitregister` or `git register`.
 
+`git register skills` lists two built-in guides for agents. You can read them without a repository or an installed skill.
+
+- `git register skills load` prints the default guide, `gitregister`. It shows how to find out why a line changed.
+- `git register skills load gitregister-setup` prints the guide to checking capture and previewing setup.
+
+`git register skills install [<name>]` installs one guide for Codex at `~/.agents/skills/<name>/SKILL.md`. Add `--agent claude-code` for Claude Code. The installer never overwrites a file. If it differs, move it aside and try again. To remove a skill, delete its `SKILL.md` by hand.
+
 Then go to a repository in which you use an agent:
 
 ```sh
@@ -84,6 +91,7 @@ To take the hooks out of the repository again, run `git register uninstall`. Add
 | Command | What it does |
 |---|---|
 | `init` | Create the register and install the hooks |
+| `skills [<verb>] [<name>]` | List, load or install a guide for your agent |
 | `import <file>` | Record a session from a transcript file |
 | `link <commit> <session>` | Say that a session worked on a commit |
 | `show <commit>...` | Show the sessions of a commit and why |
@@ -108,7 +116,7 @@ To take the hooks out of the repository again, run `git register uninstall`. Add
 
 You name a session by its key or by at least 8 digits of its session ID. A commit is any name that Git knows, such as `HEAD~1`.
 
-Every command that reports something has `--json`, for scripts and agents. The documents are described in [FORMATS.md](docs/spec/FORMATS.md).
+Many commands support `--json` for scripts and agents. `skills` prints text only. The JSON documents are described in [FORMATS.md](docs/spec/FORMATS.md).
 
 `private` and `allow` note your choice now. They take effect when sharing exists.
 

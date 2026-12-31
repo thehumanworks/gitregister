@@ -609,7 +609,7 @@ pub const COMMANDS: &[Command] = &[
         positionals: &[
             Positional {
                 place: Place {
-                    name: "action",
+                    name: "verb",
                     kind: Kind::Text,
                 },
                 required: false,

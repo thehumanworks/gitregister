@@ -492,7 +492,7 @@ fn the_usage_line_shows_the_arguments() {
         lines,
         [
             "Usage: x init [<options>]",
-            "Usage: x skills [<action>] [<name>] [<options>]",
+            "Usage: x skills [<verb>] [<name>] [<options>]",
             "Usage: x import <file> [<options>]",
             "Usage: x link <commit> <session> [<options>]",
             "Usage: x show <commit>... [<options>]",

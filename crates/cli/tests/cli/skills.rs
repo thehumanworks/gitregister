@@ -25,6 +25,9 @@ fn skills_use_only_the_bundle() {
         let list = run(&["skills"]);
         assert_eq!(list.status, 0, "{list:?}");
         assert_eq!(list, run(&["skills", "list"]));
+        for line in list.out.lines() {
+            assert!(line.chars().count() < 80, "{line}");
+        }
         for name in NAMES {
             assert!(
                 list.out
@@ -195,5 +198,90 @@ fn an_unusable_claude_override_never_installs_in_the_default_home() {
         assert_eq!(answer.status, 2);
         assert!(answer.err.contains("CLAUDE_CONFIG_DIR"));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+}
+
+// REQ-SKILL-002, REQ-STORE-004
+// model: Skills.OnlySafeInstallsWrite
+#[test]
+fn a_broken_git_directory_override_can_hide_the_worktree() {
+    let dir = TempDir::new();
+    crate::git(dir.path(), &["init", "-q"]);
+    let home = dir.path().join("home");
+    for variable in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"] {
+        let mut env = crate::plain_env(&home);
+        env.push((variable.into(), dir.at("missing").into()));
+        let host = RealHost::new(
+            dir.path().into(),
+            env,
+            "/bin/sh".into(),
+            register_host::Mode::Foreground,
+        );
+        let answer = run_on(&["skills", "install"], host);
+        assert_eq!(answer.status, 2, "{variable}: {answer:?}");
+        assert!(!home.exists());
+    }
+}
+
+// REQ-SKILL-002, REQ-STORE-004
+// model: Skills.OnlySafeInstallsWrite
+#[test]
+fn a_main_checkout_with_a_separate_git_directory_can_surround_the_users_dotfiles() {
+    let dir = TempDir::new();
+    let code = dir.path().join("code");
+    let linked = dir.path().join("linked");
+    let metadata = dir.path().join("admin/.git");
+    fs::create_dir(dir.path().join("admin")).unwrap();
+    crate::git(
+        dir.path(),
+        &[
+            "init",
+            "-q",
+            "--separate-git-dir",
+            metadata.to_str().unwrap(),
+            "code",
+        ],
+    );
+    crate::git(&code, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    crate::git(&code, &["worktree", "add", "-q", "--detach", "../linked"]);
+
+    let install = |home: &std::path::Path| {
+        let host = RealHost::new(
+            linked.clone(),
+            crate::plain_env(home),
+            "/bin/sh".into(),
+            register_host::Mode::Foreground,
+        );
+        run_on(&["skills", "install"], host)
+    };
+    let nested = code.join("dotfiles");
+    let alias = dir.path().join("alias");
+    symlink(&nested, &alias).unwrap();
+    crate::git(&code, &["init", "-q", "dotfiles"]);
+    for marker in [
+        fs::read(code.join(".git")).unwrap(),
+        b"gitdir: ../admin/.git\n".to_vec(),
+    ] {
+        fs::write(code.join(".git"), marker).unwrap();
+        for home in [&code, &alias] {
+            let answer = install(home);
+            assert_eq!(answer.status, 2, "{answer:?}");
+            assert!(answer.err.contains("worktree"));
+            assert!(!home.join(".agents").exists());
+        }
+    }
+
+    let other = dir.path().join("home");
+    crate::git(dir.path(), &["init", "-q", "home"]);
+    let answer = install(&other);
+    assert_eq!(answer.status, 0, "{answer:?}");
+    assert!(other.join(".agents/skills/gitregister/SKILL.md").is_file());
+
+    let broken = dir.path().join("broken");
+    fs::create_dir(&broken).unwrap();
+    for marker in [b"gitdir: ../absent\n".as_slice(), b"gitdir: ../alias\xff\n"] {
+        fs::write(broken.join(".git"), marker).unwrap();
+        assert_eq!(install(&broken).status, 2);
+        assert!(!broken.join(".agents").exists());
     }
 }

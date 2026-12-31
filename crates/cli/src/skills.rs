@@ -1,8 +1,11 @@
 //! Bundled agent skills. Only an explicit install needs a machine (ARCHITECTURE §5.9).
 
-use register_host::{EntryKind, Host, HostError};
+use std::path::Path;
+
+use register_host::{EntryKind, Host, HostError, Layout};
 use register_render::terminal::Safe;
 
+use crate::drain::git_directory;
 use crate::install::agents::why_not;
 use crate::output::Answer;
 use crate::parse::Request;
@@ -18,7 +21,7 @@ struct Skill {
 
 const HISTORY: Skill = Skill {
     name: "gitregister",
-    purpose: "Recover the intent behind a line or commit from local agent sessions",
+    purpose: "Recover intent behind a line or commit from local sessions",
     body: include_str!("../skills/gitregister/SKILL.md"),
 };
 
@@ -117,6 +120,36 @@ fn destination(
     Ok(format!("{path}/SKILL.md"))
 }
 
+/// A linked worktree need not know where the main checkout keeps its separate
+/// Git directory pointer. Check every ancestor, even above a dotfiles repository.
+fn inside_checkout(host: &mut impl Host, layout: &Layout, path: &str) -> Result<bool, HostError> {
+    let common = host.resolve(&layout.common_dir)?;
+    let linked = Path::new(&common).join("worktrees");
+    // Missing directories have no .git. Start at the nearest existing parent,
+    // resolving it first in case the user's home is reached through a link.
+    for parent in Path::new(path).ancestors().skip(1).filter_map(Path::to_str) {
+        let Some(real) = there(host.resolve(parent))? else {
+            continue;
+        };
+        for ancestor in Path::new(&real).ancestors().filter_map(Path::to_str) {
+            // The reader also returns None for an unrecognised pointer. Only
+            // an absent marker is safe to skip, even for a non-UTF-8 path.
+            let marker = format!("{}/.git", ancestor.trim_end_matches('/'));
+            if there(host.metadata(&marker))?.is_none() {
+                continue;
+            }
+            let git = git_directory(host, layout, ancestor)?
+                .ok_or(HostError::UnsupportedPath { directory: marker })?;
+            let git = host.resolve(&git)?;
+            if git == common || Path::new(&git).parent() == Some(linked.as_path()) {
+                return Ok(true);
+            }
+        }
+        break;
+    }
+    Ok(false)
+}
+
 fn install<M: Machine>(
     machine: &mut M,
     skill: &Skill,
@@ -128,13 +161,31 @@ fn install<M: Machine>(
     let failed = |error: HostError| advice::of_host(&error, program);
     match machine.discover() {
         Ok(layout) => {
-            if let Some(why) = why_not(machine, &layout, &path) {
+            let why = why_not(machine, &layout, &path).or_else(|| {
+                match inside_checkout(machine, &layout, &path) {
+                    Ok(false) => None,
+                    Ok(true) => Some("it is inside a worktree of this repository".to_string()),
+                    Err(_) => Some("a Git directory above it could not be checked".to_string()),
+                }
+            });
+            if let Some(why) = why {
                 return Err(format!(
                     "Cannot install at {shown:?} because {why}. Choose a location outside this repository's worktrees."
                 ));
             }
         }
-        Err(HostError::NotARepository { .. }) => {}
+        Err(HostError::NotARepository { .. }) => {
+            // Git also reports no repository when a broken override hides a worktree.
+            let overrides = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"];
+            if let Some(name) = overrides
+                .into_iter()
+                .find(|name| machine.env_os(name).is_some())
+            {
+                return Err(format!(
+                    "Cannot check the worktrees for {shown:?}. Correct or unset {name} and try again."
+                ));
+            }
+        }
         Err(error) => return Err(failed(error)),
     }
 

@@ -29,7 +29,8 @@ entry in `help --all`. No migration, implicit install or settings change.
    output path. Ensure `load` preserves the exact bytes through that path.
    Teach local history, uncertainty and privacy with real examples.
    Separate setup diagnosis from actions that require consent.
-4. Reuse the hook worktree guard. Keep filesystem work in host. Prefer
+4. Reuse the hook worktree guard and expose the bounded `git_directory`
+   reader from `drain.rs` for D113 V2. Keep filesystem work in host. Prefer
    `Temporary::open_apart`, `fill` with flush and `create` to implement
    exclusive publication. The store's fixed temporary name is unsafe here.
    Use bounded reads of regular files. No changes to other writers.
@@ -63,7 +64,8 @@ hook behaviour, store formats, tracked project installations or force flags.
   output with each source and installed file. Reject invalid action, name,
   target, extra arguments and unsupported options before writes.
 - Run install twice, also with a read-only identical file, edited file,
-  unrelated temporary, unsafe path, linked worktree or symlink. Preserve
+  unrelated temporary, unsafe path, linked worktree or symlink. Include
+  a separate Git directory and nested and unrelated dotfiles repositories. Preserve
   conflicts without leaking bytes. A concurrent winner keeps its entire file.
 - Run TLC, `scripts/gate fast`, due requirement tracing, end-to-end tests
   and `nix build`. Record limits as well as passes.

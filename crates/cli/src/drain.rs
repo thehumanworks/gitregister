@@ -41,6 +41,7 @@ pub use announce::{announced, directory as announcements, running};
 use news::news;
 use queue::{Found, Queue};
 use round::{Around, Given};
+pub(crate) use standing::git_directory;
 use standing::{is_busy, wait_for_ends};
 
 /// The most bytes of `state/tried` (FORMATS section 6).
