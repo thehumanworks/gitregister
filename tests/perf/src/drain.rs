@@ -77,6 +77,7 @@ pub fn run(bench: &mut Bench) -> Result<(), Error> {
                 call_agent_hook(place, &claude, "Stop")
             })
         })?;
+        end_session(&place, &claude)?;
     }
     let mut claude = Claude::new(&home, &place.code, 23, 30 * MIB)?;
     let what = What {
@@ -104,6 +105,7 @@ pub fn run(bench: &mut Bench) -> Result<(), Error> {
             call_agent_hook(place, &claude, "Stop")
         })
     })?;
+    end_session(&place, &claude)?;
     // A commit with an active marker asks for all the stored session heads
     // (View::learn_all). Keep the transcript small so parsing rarely dominates.
     commits(
@@ -160,10 +162,7 @@ fn commits(
         }
         Ok(took)
     })?;
-    // As long as a session is open, the commits of a person wait for its transcript too.
-    after(&place, Until::Empty, || {
-        call_agent_hook(&place, &claude, "SessionEnd")
-    })?;
+    end_session(&place, &claude)?;
     // The queue can also become empty because everything failed.
     let shown = place.ask(&["show", &last])?;
     if !shown.contains(&claude.id) {
@@ -172,6 +171,15 @@ fn commits(
             what.name
         ));
     }
+    Ok(())
+}
+
+/// Stop ends a turn. Until the session ends, even a commit marked by another agent
+/// in this worktree waits for this transcript to reach past the commit (§5.2).
+fn end_session(place: &Place, claude: &Claude) -> Result<(), Error> {
+    after(place, Until::Empty, || {
+        call_agent_hook(place, claude, "SessionEnd")
+    })?;
     Ok(())
 }
 
