@@ -92,7 +92,7 @@ pub(super) fn of_transport(error: TransportError, remote: &RemoteName, program: 
     let problem = match &error {
         TransportError::Host(error) => advice::of_host(error, program),
         TransportError::Store(error) => advice::of_store(error, program),
-        error => error.to_string(),
+        error => error.for_program(program).to_string(),
     };
     let outcome = match &error {
         TransportError::Unreachable { .. } => Outcome::Unreachable,

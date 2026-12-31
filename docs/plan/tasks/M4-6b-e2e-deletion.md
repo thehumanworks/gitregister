@@ -62,6 +62,15 @@ Must not change: anything else.
 4. No test sleeps a fixed time; every wait and every stand-in that waits has a condition and an end of its own.
 5. Tried as in M4-6a: a throwaway reading of the specification outside the repository against which the tests can pass, and faults planted in it that the tests catch. Say what that shows and what it does not.
 
+## D112. A purge received after an interrupted write
+
+Add a case in `tests/e2e/tests/deletion.rs` for a clone whose only
+evidence is an abandoned temporary session ref. Check the exact bytes
+in the store before and after the purge reaches it. Exercise a direct
+fetch and one after writing an unrelated session. Check that unrelated
+content remains available and that a retry is safe. Run the case
+against the previous and corrected binaries with both pinned Gits.
+
 ## Out of scope
 
 http(s) and real forges (M7). GPG and X.509 signing (the SSH format stands for the mechanism; say so).

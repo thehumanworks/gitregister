@@ -6,11 +6,12 @@ use e2e::{
 };
 
 /// The commands that exist, with the options that the specification or the program's own help gives them.
-const COMMANDS: [(&str, &[&str]); 5] = [
+const COMMANDS: [(&str, &[&str]); 6] = [
     ("init", &[]),
     ("status", &["--json"]),
     ("doctor", &["--json"]),
     ("import", &["--provider", "--json"]),
+    ("scan", &["--since", "--dry-run", "--json"]),
     ("redact", &["--check", "--json"]),
 ];
 

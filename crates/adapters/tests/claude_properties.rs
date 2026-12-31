@@ -2,7 +2,9 @@
 
 mod support;
 
-use register_adapters::{Entry, Format, Kind, Limits, Status, detect, entries, facts};
+use register_adapters::{
+    Entry, Format, Kind, Known, Limits, Status, detect, entries, facts, session_known,
+};
 use register_core::json::{self, Json, write};
 use support::{Rng, check, ensure};
 
@@ -253,7 +255,11 @@ fn no_bytes_make_it_panic() {
         let is_found = detect(&input, limits) == Some(CLAUDE);
         let found = facts(CLAUDE, &input, limits);
         ensure(found.is_err() || is_found, "read and not recognised")?;
-        match entries(CLAUDE, &input, limits) {
+        let reader = entries(CLAUDE, &input, limits);
+        let expected = reader.as_ref().map(|r| &r.header().session);
+        let key = session_known(CLAUDE, &input, limits, Known::default());
+        ensure(key.as_ref() == expected, "session or error differs")?;
+        match reader {
             Ok(entries) => {
                 ensure(found.is_ok(), "only `facts` refuses")?;
                 entries.for_each(drop);

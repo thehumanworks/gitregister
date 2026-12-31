@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use register_core::event::{
     AbsolutePath, Body, Commit, Event, EventName, Pairs, Parsed, Phase, Pushed, RemoteName,
-    Rewrite, Session, parse,
+    Rewrite, Session, Updates, parse,
 };
 use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::marker::Markers;
@@ -88,9 +88,21 @@ fn body(rng: &mut Rng, size: usize) -> Body {
             phase: *rng.pick(&[Phase::Start, Phase::Stop, Phase::End]),
             transcript: path(rng, size),
             cwd: path(rng, size),
+            also: Vec::new(),
             is_outside: rng.below(2) == 0,
         }),
         _ => Body::Pushed(Pushed {
+            updates: if rng.below(2) == 0 {
+                None
+            } else {
+                let mut ids: Vec<_> = (0..1 + rng.below(4))
+                    .map(|_| commit(rng, 64).as_str().to_string())
+                    .collect();
+                ids.sort();
+                ids.dedup();
+                Some(Updates::new(ids).unwrap())
+            },
+            pusher: std::num::NonZeroU32::new(rng.below(10) as u32),
             at,
             remote: RemoteName::new(&word(rng, &['a', 'Z', '0', '_'], 64)).unwrap(),
         }),
@@ -142,5 +154,45 @@ fn names_are_read_back_and_sort_like_their_numbers() {
         let (first, second) = (name(*a).to_string(), name(*b).to_string());
         first.as_bytes().cmp(second.as_bytes()) == a.cmp(b)
             && EventName::parse(&first) == Some(name(*a))
+    });
+}
+
+// REQ-CAPTURE-004, REQ-PRIV-004 (D107): one event folds every workspace. If a drain was killed
+// after its state write and the event comes back, it has the same effect.
+// model: Workspaces.OnlyWholeEvents
+#[test]
+fn the_directories_of_a_hook_are_one_event() {
+    use register_core::drain::SessionState;
+
+    let make = |rng: &mut Rng, size| {
+        let mut session = Session {
+            at: Time::new(1).unwrap(),
+            session: SessionKey::new("antigravity:one").unwrap(),
+            phase: *rng.pick(&[Phase::Start, Phase::Stop]),
+            transcript: path(rng, size),
+            cwd: AbsolutePath::new("/0").unwrap(),
+            also: Vec::new(),
+            is_outside: rng.below(2) == 0,
+        };
+        let count = 1 + rng.below(7);
+        for i in 1..=count {
+            let text = format!("/{i}{}", path(rng, size).as_str());
+            session.also.push(AbsolutePath::new(&text).unwrap());
+        }
+        session
+    };
+    check(CASES, MAX_SIZE, make, |session| {
+        let file = Event::new(Body::Session(session.clone())).unwrap();
+        let Ok(Parsed::Known(read)) = parse(file.encode()) else {
+            return false;
+        };
+        let Body::Session(one) = read.body() else {
+            return false;
+        };
+        let state = SessionState::fold(None, [one]).unwrap();
+        let again = SessionState::fold(Some(state.clone()), [one]).unwrap();
+        state == again
+            && state.directories().eq(session.directories())
+            && state.is_outside() == session.is_outside
     });
 }

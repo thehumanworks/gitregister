@@ -57,6 +57,8 @@ type Names = Vec<(String, EntryKind)>;
 #[derive(Default)]
 pub struct Places {
     pub folders: Folders,
+    /// Whether whoever reads the files unpacks those that Codex has compressed. A drain does not (DECISIONS D36).
+    pub unpacks: bool,
     /// The files in a directory that all sessions share, by the session that started theirs.
     shared: BTreeMap<String, BTreeMap<SessionKey, Vec<Child>>>,
     /// The directories for days, which all threads of Codex share.
@@ -211,8 +213,8 @@ impl Places {
             }
         }
         let mut files: Vec<String> = found.into_iter().map(|(file, _)| file).collect();
-        // A compressed file counts when there is no other form of it. Nothing here can unpack it, so the thread is then
-        // refused and not taken without a part.
+        // A compressed file counts when there is no other form of it. Where nobody unpacks it the thread is then refused and not
+        // taken without a part.
         let plain = files.clone();
         files.retain(|file| {
             let name = file.strip_suffix(PACKED);
@@ -223,11 +225,15 @@ impl Places {
                 !plain.iter().any(is_twin)
             })
         });
-        if files.iter().all(|file| file.ends_with(PACKED)) {
+        if !self.unpacks && files.iter().all(|file| file.ends_with(PACKED)) {
             return Ok(alone);
         }
         let end = format!("-{}.jsonl", session.native());
-        files.sort_by_key(|file| !file.ends_with(&end));
+        let unpacks = self.unpacks;
+        files.sort_by_key(|file| {
+            let plain = file.strip_suffix(PACKED).filter(|_| unpacks);
+            !plain.unwrap_or(file).ends_with(&end)
+        });
         Ok(files)
     }
 

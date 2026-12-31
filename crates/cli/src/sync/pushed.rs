@@ -101,7 +101,7 @@ impl Run<'_> {
         if !sessions.is_empty() {
             let head = open(machine, self.layout).ledger_head().map_err(of_store)?;
             let purged = self.purged_since(machine, known, head.as_ref(), sessions);
-            if !purged.map_err(Ended::here)?.is_empty() {
+            if !purged.map_err(Ended::here)?.is_empty() || known != head.as_ref() {
                 return Err(Ended::Moved);
             }
         }
@@ -126,6 +126,23 @@ impl Run<'_> {
         done: &mut Synced,
     ) -> Result<T, Ended> {
         let stands_on = done.stands_on.take();
+        // Between checking a draft and pushing it a removal can take its last copy. That can
+        // give no answer from Git at all. Say what changed here, without assuming anything
+        // about the remote or repeating a push whose result is unknown.
+        if matches!(ended, Err(Ended::Stop(Published::Unreachable, _)))
+            && let Some(base) = &stands_on
+            && !base.made.is_empty()
+            && open(machine, self.layout)
+                .still_here(&base.made)
+                .is_ok_and(|here| here != base.made)
+        {
+            let problem = format!(
+                "the store changed during the push. A commit made for it is gone from this clone. Run '{} sync {}' again.",
+                self.asked.program,
+                self.remote.as_str()
+            );
+            return Err(Ended::here(Stop::for_now(Outcome::Incomplete, problem)));
+        }
         let is_here = matches!(
             &ended,
             Err(Ended::Stop(Published::NotTried, stop)) if stop.outcome != Outcome::Busy
@@ -159,20 +176,6 @@ impl Run<'_> {
     /// Pushes changes, and once more those that were refused: a remote can refuse for a moment, while it works on a ref beside
     /// them (DECISIONS D45). What the user decided is looked at before each push.
     pub(super) fn push(
-        &self,
-        machine: &mut impl Machine,
-        changes: &[Change],
-        rests: Rests<'_>,
-    ) -> Result<Ends, NotPushed> {
-        let pushed = self.push_twice(machine, changes, rests)?;
-        let is_taken = |change: &Change| pushed.ends.get(change.name()) == Some(&End::Taken);
-        if matches!(rests, Rests::Removal(_)) && changes.iter().all(is_taken) {
-            self.refusal_is_over(machine);
-        }
-        Ok(pushed)
-    }
-
-    fn push_twice(
         &self,
         machine: &mut impl Machine,
         changes: &[Change],
@@ -301,9 +304,10 @@ impl Run<'_> {
         match error {
             TransportError::Store(StoreError::Busy) => Ended::Busy,
             // Nothing leads to what was made for the remote, so another command can have removed it.
-            TransportError::NotWhole { .. } => {
-                Ended::NotWhole(Stop::for_now(Outcome::Incomplete, error.to_string()))
-            }
+            TransportError::NotWhole { .. } => Ended::NotWhole(Stop::for_now(
+                Outcome::Incomplete,
+                error.for_program(self.asked.program).to_string(),
+            )),
             error => {
                 let published = match &error {
                     TransportError::Refused(_) => Published::Unfit,
@@ -313,7 +317,7 @@ impl Run<'_> {
                 // About a fetch these say that what came is not valid. Here it is what this clone has.
                 let own = match &error {
                     TransportError::NotCommit { .. } | TransportError::Incomplete { .. } => {
-                        Some(error.to_string())
+                        Some(error.for_program(self.asked.program).to_string())
                     }
                     _ => None,
                 };
@@ -333,6 +337,21 @@ impl Run<'_> {
         let why = ends.last.no_answer.unwrap_or(NoAnswer::Other);
         let words = ends.last.words;
         let stop = self.of_transport(TransportError::Unreachable { why, words });
+        // A failure to sign the push certificate precedes sending changes. Only advice
+        // depends on Git's words, including for an URL for which those words are hidden.
+        if !stop.is_held
+            && stop.words.as_ref().is_some_and(|text| {
+                text.lines()
+                    .any(|line| line == "fatal: failed to sign the push certificate")
+            })
+        {
+            let problem = format!(
+                "Git did not start the push because it could not sign the push certificate. Check your signing key, then run '{} sync {}' again.",
+                self.asked.program,
+                self.remote.as_str()
+            );
+            return Ended::Stop(Published::Unreachable, Stop { problem, ..stop });
+        }
         let problem = format!(
             "a push got no answer, so what it was to bring may not be there. {} Then run '{} sync {}' again.",
             stop.problem,
@@ -394,11 +413,21 @@ impl Run<'_> {
         known: Option<&CommitId>,
         now: &BTreeMap<SessionId, Option<CommitId>>,
         sent: &BTreeMap<SessionId, CommitId>,
+        from_sync_push: bool,
     ) -> Result<Kept, Stop> {
         if (now.is_empty() && sent.is_empty()) || self.asked.is_dry {
             return Ok(Kept::default());
         }
         let lock = self.lock(machine)?;
+        if from_sync_push && !now.is_empty() {
+            self.proved(machine, |error| {
+                error.reason() == Reason::Refused
+                    && error
+                        .name()
+                        .and_then(RemoteRef::session_id)
+                        .is_some_and(|id| now.contains_key(&id))
+            });
+        }
         let kept = self.keep_locked(machine, known, now, sent, lock);
         let _ = machine.unlock(&self.layout.lock());
         kept
@@ -428,6 +457,8 @@ impl Run<'_> {
             let kept = kept.get(self.remote.as_str());
             let head = store.ledger_head().map_err(of_store)?;
             let purged = self.purged_since(machine, known, head.as_ref(), &with_content)?;
+            let scrubbed =
+                self.scrubbed_since(machine, known, head.as_ref(), &with_content, sent)?;
             let mut late = Vec::new();
             let mut notes = Vec::new();
             for (id, session) in &purged {
@@ -440,7 +471,10 @@ impl Run<'_> {
                 }
             }
             let mut plan = StorePlan::records(head, at, Word::Records, []);
-            for (session, new) in now.iter().filter(|(id, _)| !purged.contains_key(*id)) {
+            for (session, new) in now
+                .iter()
+                .filter(|(id, _)| !purged.contains_key(*id) && !scrubbed.contains(*id))
+            {
                 let old = kept.and_then(|kept| kept.sessions.get(session));
                 if old == new.as_ref() {
                     continue;
@@ -458,7 +492,7 @@ impl Run<'_> {
                     leaving::remove(machine, self.layout, &mut late, lock, self.asked.program);
                 }
                 return Ok(Kept {
-                    was_purged: !purged.is_empty(),
+                    was_purged: !purged.is_empty() || !scrubbed.is_empty(),
                     notes,
                 });
             }

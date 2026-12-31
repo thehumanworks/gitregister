@@ -84,6 +84,11 @@ fn a_remote_that_keeps_moving_is_given_up() {
         ("kept moving".into(), 5)
     );
     assert_eq!((sent(&one), two.a.error()), ([0; 4], None));
+    let error = text(&one, "error");
+    assert!(
+        error.contains("ledger of this clone") && error.contains("remote"),
+        "{error}"
+    );
     assert_eq!(number(one.get("arrived").unwrap(), "links"), 4);
     // Nobody pushes any more.
     let one = two.sync(&two.a, &[], 0);

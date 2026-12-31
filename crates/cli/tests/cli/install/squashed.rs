@@ -19,6 +19,15 @@ const SQUASH: (&str, &str) = ("GIT_SEQUENCE_EDITOR", "sed -i.old -e '2,$s/^pick/
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 impl World {
+    /// When the session has ended, wait for the work itself. A fast return can
+    /// also mean that another drain still has the queue (ARCHITECTURE §5.1).
+    pub fn drains_until_empty(&self) {
+        wait_until("the last events were never processed", || {
+            self.ok(&["drain"]);
+            self.waiting() == 0
+        });
+    }
+
     /// Runs a drain that gets the lock. On a busy machine the drain of a hook can have it for so long that another one gives up and
     /// says nothing. One that took less time than that did not give up.
     pub fn drains(&self) {
@@ -311,19 +320,13 @@ fn git_reports_a_squash_as_the_rule_expects() {
     }
 }
 
-/// The Git of the path, and the old one. Only what is built without the dev shell, as the package is, has no old one: there a test
-/// that ran with one Git would look as if it had run with both.
+/// The Git on the path and the oldest supported Git. Both run in the package checks too.
 pub fn gits() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap();
     let mut gits = std::env::split_paths(&path).map(|dir| dir.join("git"));
-    let mut gits = vec![gits.find(|git| git.is_file()).unwrap()];
-    let old = std::env::var_os("GITREGISTER_OLD_GIT").map(PathBuf::from);
-    let is_in_shell = std::env::var_os("IN_NIX_SHELL").is_some();
-    assert!(
-        old.is_some() || !is_in_shell,
-        "GITREGISTER_OLD_GIT is not set"
-    );
-    assert!(old.iter().all(|old| old.is_absolute() && old.is_file()));
-    gits.extend(old);
-    gits
+    let current = gits.find(|git| git.is_file()).unwrap();
+    let old = std::env::var_os("GITREGISTER_OLD_GIT").expect("GITREGISTER_OLD_GIT is not set");
+    let old = PathBuf::from(old);
+    assert!(old.is_absolute() && old.is_file());
+    vec![current, old]
 }

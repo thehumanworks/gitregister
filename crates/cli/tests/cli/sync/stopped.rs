@@ -147,6 +147,8 @@ fn a_push_that_cannot_be_signed_goes_nowhere() {
         assert_eq!((two.a.error(), two.refs()), (None, vec![]));
         let ran = two.run(&two.a, &["sync", "origin"]);
         assert!(ran.out.contains("  Git: error: gpg failed"), "{}", ran.out);
+        assert!(ran.err.contains("Git did not start the push"), "{ran:?}");
+        assert!(!ran.err.contains("remote gave no answer"), "{ran:?}");
     }
 }
 
@@ -234,4 +236,35 @@ fn a_fetch_removes_only_what_a_fetch_can_say() {
     fs::remove_file(format!("{}/hooks/pre-receive", two.remote)).unwrap();
     two.sync(&two.a, &[], 0);
     assert_eq!(two.a.error(), None);
+}
+
+// REQ-SYNC-005, REQ-PRIV-002. A removal after the completeness check but before Git
+// pushes can take the unreferenced draft. This is not evidence that the remote is down.
+#[test]
+fn a_missing_draft_is_reported_as_a_change_of_the_store() {
+    for program in gits() {
+        let two = Two::sharing("ledger", program);
+        two.a.did("codex:1", "one", 1, "HEAD");
+        two.a.did("codex:2", "two", 1, "HEAD");
+        two.a.ok(&["private", "codex:2"]);
+        let store = two.a.store();
+        let mut machine = two.machine(&two.a);
+        machine.before_git = Some(Box::new(move |args| {
+            if args.contains(&"push") {
+                git(&store, &["gc", "-q", "--prune=now"]);
+            }
+        }));
+        let one = two.sync_on(&mut machine, &[], 2);
+        let why = text(&one, "error");
+        assert!(
+            why.contains("store changed") && why.contains("sync origin"),
+            "{one:?}"
+        );
+        assert!(!why.contains("no answer"), "{one:?}");
+        assert_eq!(text(&one, "published"), "not tried");
+        assert_eq!(two.a.error(), None);
+        assert!(two.refs().is_empty());
+        two.sync(&two.a, &[], 0);
+        two.remote_is_whole();
+    }
 }

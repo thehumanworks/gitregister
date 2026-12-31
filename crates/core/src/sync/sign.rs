@@ -160,7 +160,7 @@ impl<'a> Settings<'a> {
 }
 
 /// What Git takes a value for: one of its words, or a number with a unit of 1024 and its powers. None for what it refuses.
-fn boolean(value: &[u8]) -> Option<bool> {
+pub fn boolean(value: &[u8]) -> Option<bool> {
     let text = std::str::from_utf8(value).ok()?;
     let is = |word: &str| text.eq_ignore_ascii_case(word);
     if ["true", "yes", "on"].into_iter().any(is) {

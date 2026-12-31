@@ -54,6 +54,8 @@ pub enum Phase {
     Stop,
     /// It ended.
     End,
+    /// A child-end event, which cannot start a session. Never stored as such in session state.
+    ChildEnd,
 }
 
 impl Phase {
@@ -72,7 +74,7 @@ impl Phase {
         match self {
             Phase::Start => "start",
             Phase::Stop => "stop",
-            Phase::End => "end",
+            Phase::End | Phase::ChildEnd => "end",
         }
     }
 }
@@ -101,6 +103,28 @@ impl Pairs {
 
     /// The pairs.
     pub fn as_slice(&self) -> &[(CommitId, CommitId)] {
+        &self.0
+    }
+}
+
+/// The sorted, distinct proposal digests in a version 2 push marker (FORMATS section 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Updates(Vec<String>);
+
+impl Updates {
+    /// The maximum number of proposals in one push marker.
+    pub const MAX: usize = 256;
+
+    /// Checks the wire order too. A missing or malformed set is never a partial witness.
+    pub fn new(digests: Vec<String>) -> Option<Self> {
+        let valid = (1..=Self::MAX).contains(&digests.len())
+            && digests.iter().all(|id| names::is_hash_id(id))
+            && digests.is_sorted_by(|a, b| a < b);
+        valid.then_some(Self(digests))
+    }
+
+    /// The digests in increasing byte order.
+    pub fn as_slice(&self) -> &[String] {
         &self.0
     }
 }

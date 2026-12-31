@@ -13,7 +13,7 @@ mod report;
 mod url;
 
 pub use command::{Change, Command, HookName, Offer, Operation, What};
-pub use listing::{Ask, Seen};
+pub use listing::{Ask, MAX_PUSH_BYTES, Seen, advertises_update, proposed_updates};
 pub use remote::{READ_SETTINGS, Refusal, Remote, Settings, Unfit};
 pub use report::{Answer, At, Ending, Taken, ending, is_taken, moved_or_refused, read_push};
 pub(super) use url::is_shown_url;

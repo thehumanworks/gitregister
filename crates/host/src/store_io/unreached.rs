@@ -69,13 +69,21 @@ impl<H: Host> Store<'_, H> {
         let every = self.ask("cat-file", &EVERY, b"")?;
         let is_left = |id: &&[u8]| reached.binary_search(id).is_err();
         let left: BTreeSet<&[u8]> = lines(&every).filter(is_left).collect();
+        let mut files: Vec<_> = self
+            .unfinished()?
+            .iter()
+            .map(|path| self.path(path))
+            .collect();
         if left.is_empty() {
-            return Ok(None);
+            files.truncate(MOST_KEEPERS);
+            return Ok((!files.is_empty()).then_some(Unreached {
+                refs: vec![],
+                files,
+            }));
         }
         let refs = strangers.into_iter();
         let refs = refs.filter(|(_, id)| left.contains(id.as_str().as_bytes()));
         let refs = refs.take(MOST_KEEPERS).collect();
-        let mut files = Vec::new();
         self.add_naming(self.path("HEAD"), &left, &mut files)?;
         self.add_logs(self.path("logs"), &left, DEPTH, &mut files)?;
         for entry in entries_of(self.host.list_dir(&self.path(PACKS)))? {
@@ -86,6 +94,27 @@ impl<H: Host> Store<'_, H> {
         }
         files.truncate(MOST_KEEPERS);
         Ok(Some(Unreached { refs, files }))
+    }
+
+    /// Whether an immediate gc has anything to remove, including in packs. Without a purge pending,
+    /// the refs of others lead to objects to keep, as do HEAD and reflogs (D94, D101).
+    pub fn has_unreached(&mut self) -> Result<bool, StoreError> {
+        let reached = self.ask(
+            "rev-list",
+            &[
+                "-c",
+                "core.commitGraph=false",
+                "rev-list",
+                "--objects",
+                "--no-object-names",
+                "--all",
+                "--reflog",
+            ],
+            b"",
+        )?;
+        let reached: BTreeSet<_> = lines(&reached).collect();
+        let every = self.ask("cat-file", &EVERY, b"")?;
+        Ok(lines(&every).any(|id| !reached.contains(id)))
     }
 
     /// Adds the files below a directory that name one of the objects.

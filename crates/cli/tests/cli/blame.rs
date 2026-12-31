@@ -350,10 +350,11 @@ fn an_answer_that_does_not_fit_is_refused() {
     );
 }
 
-/// The Git on the path, and the old one if there is one to test with.
+/// The Git on the path, and the oldest one that is supported.
 fn gits() -> Vec<PathBuf> {
-    let old = std::env::var_os("GITREGISTER_TEST_OLD_GIT").map(PathBuf::from);
-    [PathBuf::from("git")].into_iter().chain(old).collect()
+    let old =
+        std::env::var_os("GITREGISTER_TEST_OLD_GIT").expect("GITREGISTER_TEST_OLD_GIT is not set");
+    vec![PathBuf::from("git"), PathBuf::from(old)]
 }
 
 /// What a blame prints as bytes.

@@ -5,6 +5,7 @@
 
 mod bring;
 mod fetch;
+pub(crate) use fetch::for_policy;
 mod judged;
 mod missing;
 mod page;

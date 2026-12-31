@@ -1,26 +1,35 @@
 //! The events that wait in `events/` (FORMATS section 6): counted by their names, and by what they are about.
 
+use std::collections::BTreeSet;
+
 use register_core::drain::{Parsed as State, Tried};
 use register_core::event::{self, Body, EventName, Parsed};
 use register_host::{EntryKind, Host, HostError};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
-use super::Count;
+use super::{Count, unwritten};
 
 /// What waits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
     pub events: Count,
+    /// Remotes with at least one marker. Several pushes can wait for the same remote.
+    pub pushed: BTreeSet<String>,
+    pub without_process: bool,
     /// Those that were given up, in `events/failed`.
     pub failed: Count,
     /// Entries of both directories that are no events.
     pub others: Count,
-    /// Of the events: those of a session, of a commit and of a rewrite.
+    /// Of the events: those of a session, of a commit, of a rewrite and of a push.
     pub sessions: Count,
     pub commits: Count,
     pub rewrites: Count,
+    pub pushes: Count,
     /// The events that failed before and are tried again by the next drain.
     pub tried_again: Count,
+    /// The events of sessions whose state file cannot be written, and the commits that name such a session. They wait for as long as
+    /// that is so.
+    pub unwritten: Count,
     /// The commits that wait for a transcript.
     pub undecided: Count,
 }
@@ -47,6 +56,8 @@ pub fn count(
     let events = of_directory(host, &directory, bounds.entries)?;
     let failed = of_directory(host, &format!("{directory}/failed"), bounds.entries)?;
     let mut waiting = Waiting {
+        pushed: BTreeSet::new(),
+        without_process: false,
         events: events.count(events.names.len()),
         failed: failed.count(failed.names.len()),
         others: Count {
@@ -56,24 +67,34 @@ pub fn count(
         sessions: events.count(0),
         commits: events.count(0),
         rewrites: events.count(0),
+        pushes: events.count(0),
         tried_again: events.count(0),
+        unwritten: events.count(0),
         undecided: events.count(0),
     };
+    let mut bodies = Vec::new();
     for name in events.names.iter().take(bounds.opened) {
         let of_kind =
             match host.read_file(&format!("{directory}/{name}"), MAX_CANONICAL_BYTES as u64) {
                 Ok(bytes) => match event::parse(&bytes) {
                     Ok(Parsed::Known(event)) => match event.body() {
-                        Body::Session(_) => &mut waiting.sessions,
-                        Body::Commit(_) => {
+                        body @ Body::Session(_) => {
+                            bodies.push(body.clone());
+                            &mut waiting.sessions
+                        }
+                        body @ Body::Commit(_) => {
+                            bodies.push(body.clone());
                             // A rewrite that waits for such a commit is named beside it, and waits for no transcript itself.
                             let is_waiting = tried.is_some_and(|tried| tried.is_decided(name));
                             waiting.undecided.number += u64::from(is_waiting);
                             &mut waiting.commits
                         }
                         Body::Rewrite(_) => &mut waiting.rewrites,
-                        // No drain does anything with it yet.
-                        Body::Pushed(_) => continue,
+                        Body::Pushed(push) => {
+                            waiting.pushed.insert(push.remote.as_str().to_string());
+                            waiting.without_process |= push.pusher.is_none();
+                            &mut waiting.pushes
+                        }
                     },
                     // It is of a newer version or damaged, and the next drain says so. It counts as an event and no more.
                     Ok(Parsed::Newer) | Err(_) => continue,
@@ -85,7 +106,9 @@ pub fn count(
                         &mut waiting.sessions,
                         &mut waiting.commits,
                         &mut waiting.rewrites,
+                        &mut waiting.pushes,
                         &mut waiting.undecided,
+                        &mut waiting.unwritten,
                     ] {
                         kind.is_exact = false;
                     }
@@ -98,8 +121,11 @@ pub fn count(
         waiting.sessions.is_exact = false;
         waiting.commits.is_exact = false;
         waiting.rewrites.is_exact = false;
+        waiting.pushes.is_exact = false;
         waiting.undecided.is_exact = false;
+        waiting.unwritten.is_exact = false;
     }
+    waiting.unwritten.number = unwritten::count(host, register, &bodies)?;
     let names = events.names.iter();
     match tried {
         Some(tried) => {
@@ -226,6 +252,23 @@ mod tests {
             let waiting = count(&mut host, "/r", BOUNDS, None).unwrap();
             let expected = (exact(u64::from(is_event)), exact(u64::from(!is_event)));
             assert_eq!((waiting.events, waiting.others), expected, "{name}");
+        }
+    }
+
+    // REQ-QUERY-009: an event that was not opened can be one that waits for a state file.
+    #[test]
+    fn what_was_not_opened_makes_a_number_a_lower_bound() {
+        let mut host = FakeHost::new();
+        for number in 0..2 {
+            let path = format!("/r/events/{number:020}-{:010}-{:06}", 1, 0);
+            host.write_file_atomic(&path, b"").unwrap();
+        }
+        for (opened, expected) in [(1, least(0)), (2, exact(0))] {
+            let bounds = Bounds { opened, ..BOUNDS };
+            let waiting = count(&mut host, "/r", bounds, Some(&Tried::new())).unwrap();
+            assert_eq!(waiting.unwritten, expected);
+            assert_eq!(waiting.pushes, expected);
+            assert_eq!((waiting.sessions, waiting.undecided), (expected, expected));
         }
     }
 

@@ -9,7 +9,7 @@ pub struct Candidate {
 }
 
 /// A name in a directory, as far as it is known.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Name {
     Exact(String),
     /// Any name with this beginning and this end, which do not overlap in it.
@@ -23,6 +23,8 @@ pub enum Name {
         middle: String,
         suffix: String,
     },
+    /// Any name of so many ASCII digits and nothing else.
+    Digits(usize),
 }
 
 impl Name {
@@ -41,6 +43,9 @@ impl Name {
                 .strip_prefix(prefix.as_str())
                 .and_then(|rest| rest.strip_suffix(suffix.as_str()))
                 .is_some_and(|rest| rest.contains(middle.as_str())),
+            Name::Digits(count) => {
+                name.len() == *count && name.bytes().all(|byte| byte.is_ascii_digit())
+            }
         }
     }
 }

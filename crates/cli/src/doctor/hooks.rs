@@ -1,6 +1,9 @@
 //! The checks of the hooks (ARCHITECTURE section 5.9): whether Git and the agents call the program, and whether there is a
 //! program at the place where the hooks look for it.
 
+mod fix;
+mod switch;
+
 use register_core::install::Program;
 use register_core::install::agent::{Agent, Event};
 use register_core::install::git::Hook;
@@ -12,10 +15,13 @@ use crate::install::agents::{self, Place};
 use crate::install::git_hooks::State;
 use crate::install::git_hooks::setting::Owner;
 use crate::install::{is_directory, is_on_path, is_program};
+use switch::Switch;
 
 /// Everything that is looked at.
 pub struct Hooks {
     git: Result<State, HostError>,
+    /// What switches a hook of the configuration off that is whole there, in the order of `Hook::ALL`.
+    switches: [Option<Switch>; 4],
     agents: [Result<Place, String>; 3],
     /// The directory of Grok Build, once Cursor, if one is there.
     grok_build: Option<String>,
@@ -48,12 +54,21 @@ impl Hooks {
     pub fn look(host: &mut impl Host, layout: &Layout) -> Hooks {
         let mut hooks = Hooks {
             git: State::look(host, layout),
+            switches: [const { None }; 4],
             agents: Agent::ALL.map(|agent| agents::place(host, agent)),
             grok_build: grok_build(host),
             missing: Vec::new(),
             is_on_path: None,
             is_bare: layout.is_bare,
         };
+        if let Ok(state) = &hooks.git {
+            let each = Hook::ALL.into_iter().enumerate().zip(&mut hooks.switches);
+            for ((at, hook), switch) in each {
+                if in_effect(state, at, hook).0.by_setting.is_some() {
+                    *switch = Switch::look(host, hook);
+                }
+            }
+        }
         let programs = hooks.programs();
         for path in programs.iter().filter_map(Program::path) {
             if !is_program(host, path) {
@@ -97,13 +112,27 @@ impl Hooks {
         )))
     }
 
+    /// Whether a push starts our hook in the directory and settings Git actually uses.
+    pub fn has_pre_push(&self) -> bool {
+        self.git.as_ref().is_ok_and(|state| {
+            Hook::ALL
+                .into_iter()
+                .enumerate()
+                .any(|(i, hook)| hook == Hook::PrePush && in_effect(state, i, hook).0.is())
+        })
+    }
+
     /// The outcomes, in the order of the names of the checks.
     pub fn checks(&self, program: &str) -> Vec<Outcome> {
         let mut outcomes = vec![self.git(program), self.program(program)];
         let agents = self.agents.iter().zip(Agent::ALL);
         outcomes.extend(agents.map(|(place, agent)| match place {
             Ok(place) if self.is_bare && !place.has_ours() => Outcome::Skip(BARE.to_string()),
-            _ => of_agent(place, agent, program),
+            _ => of_agent(
+                place,
+                agent,
+                &self.command(program, self.way(), Some(agent)),
+            ),
         }));
         outcomes
     }
@@ -128,10 +157,10 @@ impl Hooks {
                 commands.collect::<Vec<String>>().join(" && "),
             );
         }
-        let init = format!("{program} init");
+        let init = self.init(program);
         let hooks = Hook::ALL.into_iter().enumerate();
         let hooks: Vec<_> = hooks
-            .map(|(at, hook)| (hook.name(), in_effect(state, at, hook)))
+            .map(|(at, hook)| (hook.name(), self.in_effect(state, at, hook)))
             .collect();
         let wrong: Vec<String> = hooks
             .iter()
@@ -164,8 +193,16 @@ impl Hooks {
         if !wrong.is_empty() {
             let mut each = hooks.iter().enumerate();
             let is_shared = each.any(|(at, (_, (is, _)))| !is.is() && state.is_shared(at));
-            let fix = if is_shared { again(program) } else { init };
-            return fail(format!("not in effect: {}", wrong.join("; ")), fix);
+            let wrong_hooks = hooks.iter().zip(&self.switches);
+            let wrong_hooks = wrong_hooks.filter(|((_, (is, _)), _)| !is.is());
+            let switches: Vec<&Option<Switch>> = wrong_hooks.map(|(_, switch)| switch).collect();
+            let mut fix = Vec::new();
+            if switches.iter().any(|switch| switch.is_none()) {
+                fix.push(if is_shared { self.again(program) } else { init });
+            }
+            fix.extend(switches.into_iter().flatten().map(Switch::away));
+            let found = format!("not in effect: {}", wrong.join("; "));
+            return fail(found, fix.join(" && "));
         }
         // Each of these notes everything twice.
         let names = |is_twice: &dyn Fn(&InEffect) -> bool| {
@@ -192,7 +229,7 @@ impl Hooks {
             let mut each = Hook::ALL.into_iter().enumerate();
             let is_left = each.any(|(at, hook)| state.is_shared(at) && state.calls_twice(at, hook));
             let fix = match is_left || self.is_missing_in_shared() {
-                true => again(program),
+                true => self.again(program),
                 false => init,
             };
             return fail(twice.join("; "), fix);
@@ -246,7 +283,7 @@ impl Hooks {
                 None => "",
             };
             // First the lines of `init` go, so that a file that runs again does not note everything a second time.
-            let mut fix = vec![format!("{init} --hooks config{shared}")];
+            let mut fix = vec![self.command(program, &format!(" --hooks config{shared}"), None)];
             fix.extend(commands);
             return warn(found, fix.join(" && "));
         }
@@ -262,6 +299,18 @@ impl Hooks {
                 state.config
             )),
         }
+    }
+
+    /// How a hook is in effect when the switches count too, and what is there of it that is not.
+    fn in_effect(&self, state: &State, at: usize, hook: Hook) -> (InEffect, Option<String>) {
+        let (mut is, why) = in_effect(state, at, hook);
+        let Some(Switch { key, file }) = self.switches.get(at).and_then(Option::as_ref) else {
+            return (is, why);
+        };
+        is.by_setting = None;
+        let switched = format!("is in the configuration, and {key} in {file} switches it off");
+        let why = why.into_iter().chain([switched]);
+        (is, Some(why.collect::<Vec<String>>().join(", and ")))
     }
 
     /// Whether lines that a plain `init` leaves run a program that is not there.
@@ -284,8 +333,8 @@ impl Hooks {
         }
         let missing = self.missing.join(", ");
         let init = match self.is_missing_in_shared() {
-            true => again(program),
-            false => format!("{program} init"),
+            true => self.again(program),
+            false => self.init(program),
         };
         let fix = format!("run '{init}' with the gitregister that is to be used");
         match (self.is_on_path, missing.is_empty()) {
@@ -313,11 +362,6 @@ impl Hooks {
             }
         }
     }
-}
-
-/// The command that writes the lines in a directory that `core.hooksPath` names, which a plain `init` leaves.
-fn again(program: &str) -> String {
-    format!("{program} init --hooks files --shared-hooks")
 }
 
 /// How a hook is in effect, and what is there of it that is not.
@@ -379,14 +423,14 @@ fn grok_build(host: &mut impl Host) -> Option<String> {
     directories.find(|directory| is_directory(host, directory))
 }
 
-fn of_agent(place: &Result<Place, String>, agent: Agent, program: &str) -> Outcome {
+/// `init` is the command that adds the hooks of this agent.
+fn of_agent(place: &Result<Place, String>, agent: Agent, init: &str) -> Outcome {
     let place = match place {
         Ok(place) if is_used(place) => place,
         Ok(place) => return Outcome::Skip(place.is_absent.clone()),
         Err(why) => return Outcome::Skip(why.clone()),
     };
     let path = &place.path;
-    let init = format!("{program} init");
     let programs = match place.programs() {
         Ok(programs) => programs,
         Err(reason) => return warn(format!("{path} cannot be used: {reason}"), init),

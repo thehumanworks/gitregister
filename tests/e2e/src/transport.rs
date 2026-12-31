@@ -6,23 +6,22 @@ use std::path::{Path, PathBuf};
 pub use crate::store::{LEDGER, LEDGER_FORMAT};
 use crate::{Format, Repo, Run, Sandbox, Started, put_program, text};
 
-/// The variable that names a second `git` program. Every test then runs with that one too.
+/// The variable that names a second `git` program. Every test runs with that one too.
 pub const OLD_GIT: &str = "GITREGISTER_TEST_OLD_GIT";
 
 /// Runs `test` with the Git on `PATH`, and once more with the one that [`OLD_GIT`] names.
 pub fn with_each_git(test: impl Fn(Option<&Path>)) {
     eprintln!("-- with the git on PATH");
     test(None);
-    if let Some(old) = std::env::var_os(OLD_GIT) {
-        let old = PathBuf::from(old);
-        assert!(
-            old.is_absolute() && old.is_file(),
-            "{OLD_GIT} is not the absolute path of a program: {}",
-            old.display()
-        );
-        eprintln!("-- with {}", old.display());
-        test(Some(&old));
-    }
+    let old = std::env::var_os(OLD_GIT).expect("GITREGISTER_TEST_OLD_GIT is not set");
+    let old = PathBuf::from(old);
+    assert!(
+        old.is_absolute() && old.is_file(),
+        "{OLD_GIT} is not the absolute path of a program: {}",
+        old.display()
+    );
+    eprintln!("-- with {}", old.display());
+    test(Some(&old));
 }
 
 /// Two clones of one bare remote, each with a store beside its Git directory.

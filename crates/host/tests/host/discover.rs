@@ -325,10 +325,10 @@ fn a_hook_finds_the_same_repository_with_one_run_of_git() {
     }
 }
 
-/// The Git on the `PATH`, and the oldest one that is supported if there is one to test with.
+/// The Git on the `PATH`, and the oldest one that is supported.
 fn gits() -> Vec<String> {
-    let old = std::env::var("GITREGISTER_OLD_GIT").ok();
-    [real_git()].into_iter().chain(old).collect()
+    let old = std::env::var("GITREGISTER_OLD_GIT").expect("GITREGISTER_OLD_GIT is not set");
+    vec![real_git(), old]
 }
 
 // REQ-CAPTURE-009, REQ-PRIV-004, REQ-STORE-003 (ARCHITECTURE section 7.1): the variables that tie Git to a repository say how

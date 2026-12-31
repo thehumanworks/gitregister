@@ -5,6 +5,8 @@ use super::{World, for_bash, lines, read};
 use crate::doctor::expect;
 
 const INIT: Option<&str> = Some("gitregister init");
+/// The same where the agents were left out.
+const WITHOUT_AGENTS: Option<&str> = Some("gitregister init --no-agents");
 
 /// Puts a call into the hook as a person would, and gives the text of the hook.
 fn add_call(world: &World) -> String {
@@ -62,7 +64,7 @@ fn init_takes_its_section_away_beside_a_call_that_was_added_by_hand() {
     let script = add_call(&world);
     let ran = world.run(&["doctor"]);
     let twice = "installed twice, as files and in the configuration: post-commit";
-    expect(&ran, "git hooks", "fail", twice, INIT);
+    expect(&ran, "git hooks", "fail", twice, WITHOUT_AGENTS);
     assert_eq!(ran.status, 1);
 
     let plan = world.ok(&["init", "--no-agents", "--dry-run"]);
@@ -110,7 +112,9 @@ fn init_takes_its_lines_away_beside_a_call_that_was_added_by_hand() {
             world.put(&hook, both.as_bytes(), 0o755);
             assert_eq!(events(&world), 2);
             let ran = world.run(&["doctor"]);
-            expect(&ran, "git hooks", "fail", LINES_AND_CALL, INIT);
+            // The hooks are in files because somebody asked for that.
+            let fix = Some("gitregister init --hooks files --no-agents");
+            expect(&ran, "git hooks", "fail", LINES_AND_CALL, fix);
             assert_eq!(ran.status, 1);
 
             let init = [&["init", "--no-agents"], way].concat();
@@ -159,6 +163,7 @@ fn uninstall_takes_its_lines_away_beside_a_call_that_was_added_by_hand() {
 #[test]
 fn lines_and_a_call_in_a_shared_hook_are_said() {
     let again = "gitregister init --hooks files --shared-hooks";
+    let fix = format!("{again} --no-agents");
     for (way, set) in [("files", 0), ("config", 3)] {
         let ([first, second], shared) = two("--global");
         install_in_config(&second, &shared, "--global");
@@ -169,14 +174,14 @@ fn lines_and_a_call_in_a_shared_hook_are_said() {
             "git hooks",
             "fail",
             as_files,
-            INIT,
+            WITHOUT_AGENTS,
         );
         let hook = format!("{shared}/post-commit");
         let both = read(&hook) + &call(&first);
         second.put(&hook, both.as_bytes(), 0o755);
         assert_eq!((events(&first), events(&second)), (2, 3));
         let ran = second.run(&["doctor"]);
-        expect(&ran, "git hooks", "fail", LINES_AND_CALL, Some(again));
+        expect(&ran, "git hooks", "fail", LINES_AND_CALL, Some(&fix));
         assert!(ran.out.contains(&format!("{as_files}; ")), "{}", ran.out);
 
         let hooks = crate::everything(&shared);
@@ -194,7 +199,7 @@ fn lines_and_a_call_in_a_shared_hook_are_said() {
             );
             assert!(left[0].contains(&format!("'{again}'")), "{out}");
             let ran = second.run(&["doctor"]);
-            expect(&ran, "git hooks", "fail", LINES_AND_CALL, Some(again));
+            expect(&ran, "git hooks", "fail", LINES_AND_CALL, Some(&fix));
         }
 
         let out = second.ok(&["init", "--no-agents", "--hooks", way, "--shared-hooks"]);

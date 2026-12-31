@@ -38,7 +38,14 @@ fn a_new_file_has_only_the_lines_and_is_deleted_again() {
         let lines = statements(hook, &program());
         let lines: Vec<&str> = lines.lines().collect();
         assert_eq!(lines.join("; "), hook.by_hand(&program()));
-        assert_eq!(lines.len(), if hook == Hook::PostRewrite { 3 } else { 2 });
+        assert_eq!(
+            lines.len(),
+            if matches!(hook, Hook::PostRewrite | Hook::PrePush) {
+                3
+            } else {
+                2
+            }
+        );
 
         assert_eq!(add(Some(&own), hook, &program()), Ok(Change::Unchanged));
         assert_eq!(remove(&own), Ok(Removal::Delete));
@@ -257,4 +264,20 @@ fn adding_changes_no_other_byte_and_removing_gives_the_file_back() {
                 && remove(&moved) == back
         })
     });
+}
+
+// REQ-INST-001, REQ-INST-004. A version that ignored pre-push input is still ours.
+#[test]
+fn an_old_pre_push_file_is_recognized_and_updated_in_place() {
+    let hook = Hook::PrePush;
+    let program = program();
+    let old = statements(Hook::PostCommit, &program).replace("post-commit", "pre-push");
+    for (note, tail) in [(OWN, ""), (ADDED, "cat >received\nexit 9\n")] {
+        let prior = format!("#!/bin/sh\n{BEGIN}{note}{old}{END}{tail}");
+        let file = prior.as_bytes();
+        assert_eq!(program_in(file, hook), Some(program.clone()));
+        let updated = written(Some(file), hook, &program);
+        assert_eq!(remove(&updated), remove(file));
+        assert_eq!(add(Some(&updated), hook, &program), Ok(Change::Unchanged));
+    }
 }

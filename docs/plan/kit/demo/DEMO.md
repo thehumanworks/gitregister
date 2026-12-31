@@ -1,61 +1,102 @@
-# gitregister: a ten-minute walk-through
+# A ten-minute walk through Gitregister
 
-Everything runs in a scratch directory with its own HOME. The two sessions are invented; nothing of yours is read.
+## Run it from the repository
 
-## Before
+```sh
+git rev-parse HEAD
+scripts/demo
+```
 
-    nix build                                   # in the gitregister repository; the binary is ./result/bin/gitregister
-    python3 -I docs/plan/kit/demo/setup_demo.py ./result/bin/gitregister ~/gr-demo      # about a minute
-    . ~/gr-demo/env.sh                          # the demo's HOME and PATH; you are now in the repository `tinycache`
+The script builds both command names with Cargo and exercises them through Git. With a Nix build, use the exact binaries it installed. The optional page directory must be new.
 
-## 1. Which commits did an agent work on? (1 min)
+```sh
+nix build --no-update-lock-file
+scripts/demo ./result/bin --page ./walk-through
+```
 
-    git log --oneline
-    gitregister log                             # the same commits, each with its sessions; `-` is a commit by hand
-    gitregister show HEAD~1                     # why: the session edited a file of the commit; the link followed an amend
+Open `walk-through/index.html` locally. Keep `transcript.html` beside it. The terminal excerpts come from the checked run, including the revision reported by a clean Nix build. There are no external fonts, API calls or scripts in the page. The example uses a temporary directory, separate homes, synthetic Claude Code events and a bare Git remote. No live agent, account, forge or token is needed. The viewer only listens on loopback. The client used by `forge comment --dry-run` serves local responses and refuses writes.
 
-Say: nobody typed anything to get this. `gitregister init` installed Git hooks and the agent's hooks; the agent worked and committed.
+## Show it by hand
 
-## 2. What did the agent do? (2 min)
+For an interactive session, start a subshell. In the source checkout after a build, run the following commands. The fixture needs a new or empty directory. It gives the demo its own Git settings and leaves your repositories alone.
 
-    gitregister sessions                        # two sessions and a sub-agent's, under its parent
-    gitregister transcript claude-code:8d4e2b7a-1c93-4f08-b6a1-5e6f7a8b9c0d | less
-    gitregister blame cache.py                  # line by line: the commit and its sessions
-    gitregister why cache.py:7                  # one line: the commit, the session, the tool call and the prompt behind it
+```sh
+nix develop --no-update-lock-file
+demo=$(mktemp -d)
+python3 -I docs/plan/kit/demo/setup_demo.py "$PWD/result/bin/gitregister" "$demo"
+. "$demo/env.sh"
+private=claude-code:3f2a9c1e-7b64-4d10-9a55-0c1d2e3f4a5b
+shared=claude-code:8d4e2b7a-1c93-4f08-b6a1-5e6f7a8b9c0d
+```
 
-Point at `[REDACTED:gitlab-token]`: the agent printed a remote URL with a token; it was replaced before anything was written.
+### Follow the evidence
 
-## 3. In the browser (2 min)
+```sh
+git log --oneline
+git register log
+git register show HEAD~1
+git register sessions
+git register why cache.py:7
+git register blame cache.py
+git register transcript "$shared"
+```
 
-    gitregister serve                           # prints an address on 127.0.0.1 with the key of this run; open it
+The bug fix and expiry change have agent sessions. The most recent commit updates the README by hand. The expiry commit was amended. Look at the evidence that survived the amend and the `[REDACTED:gitlab-token]` marker in the transcript. The hook inputs and test output are invented. The installed hooks, commits, captures and rewrite are real.
 
-Commits, a commit's sessions, the parent session with "started 1 session", search inside a transcript. Stop with Ctrl-C.
+For the viewer run `git register serve`, open the printed loopback address privately and stop the viewer with Ctrl-C. The address contains a key for this run.
 
-## 4. Sharing is a choice (3 min)
+### Share the links first
 
-    gitregister sync origin                     # nothing is sent: this remote was never shared
-    gitregister share origin all                # says what goes there and who can read it
-    gitregister private claude-code:3f2a9c1e-7b64-4d10-9a55-0c1d2e3f4a5b
-    gitregister sync origin --dry-run           # what would go, what is held back and why
-    git push -q origin main
-    gitregister sync origin
-    git ls-remote origin                        # ordinary refs under refs/register/ on an ordinary remote
+```sh
+git register private "$private"
+git register private "$shared.a1b2c3d4e5f60718"
+git push -q origin main
+git register share origin ledger
+git register sync origin
+git clone -q --no-local "$demo/remote.git" "$demo/teammate"
+cd "$demo/teammate"
+git register init --no-agents
+git register fetch origin
+git register show HEAD~1
+git register transcript "$private" --fetch
+git register transcript "$shared" --fetch
+```
 
-A teammate:
+Both transcript requests should fail. Only the expiry session's link reached the other clone. The author kept the bug fix and the sub-agent private.
 
-    git clone -q ~/gr-demo/remote.git ~/gr-demo/teammate && cd ~/gr-demo/teammate
-    gitregister init
-    gitregister sync origin
-    gitregister show HEAD~1                     # the same answer in a clone that never saw the session
+### Let the expiry transcript travel
 
-## 5. Can it be believed? (1 min)
+```sh
+cd "$demo/tinycache"
+git register allow "$shared"
+git register share origin all
+git register sync origin --dry-run
+git register sync origin
+git ls-remote origin 'refs/register/sessions/*'
+cd "$demo/teammate"
+git register fetch origin
+git register transcript "$private" --fetch
+git register transcript "$shared" --fetch
+git register check --policy linked --policy transcripts HEAD~2..HEAD~1
+git register verify --full
+```
 
-    cd ~/gr-demo/tinycache
-    gitregister verify                          # structure, history, content
-    gitregister status
-    gitregister doctor
+`all` sends every eligible session. The private request should still fail. The second should print the redacted transcript. The automated run compares the exact bytes in the two stores and checks that the private transcript blob is absent from the bare remote.
 
-## What to say is not there yet
+The transcript policy reads the fetched copy. The content row in `verify --full` checks local session heads, so it says “not checked” in this clone. The structure and history rows should both pass.
 
-The merge request comment, `check` for CI, deletion (`purge`) and fetching a transcript on demand in the teammate's
-clone. Sharing is tested with remotes on local paths only.
+### Preview a comment and remove the shared copy
+
+The automated example runs `git register forge comment 7 --remote demo --dry-run` with a read-only GitLab stand-in. The page shows its output. It checks for the public session ID and refuses prompt text or a private session ID. There is no live merge request.
+
+```sh
+cd "$demo/tinycache"
+git register purge "$shared" --dry-run
+git register purge "$shared"
+cd "$demo/teammate"
+git register sync origin
+git register transcript "$shared" --fetch
+exit
+```
+
+The last request should fail after the teammate learns of the deletion. The source log, copies that people exported and unreachable objects retained by a server may still exist. Exit returns to the original shell. Only the manual walk leaves a directory to inspect.

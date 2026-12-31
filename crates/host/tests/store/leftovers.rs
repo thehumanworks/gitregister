@@ -25,7 +25,7 @@ const HOUR: u64 = 3_600_000_000_000;
 const LEFT: u64 = 1_766_430_000_000_000_000;
 
 /// Everything that an interrupted Git leaves, by kind.
-const LEFT_FILES: [(Leftover, &str); 18] = [
+const LEFT_FILES: [(Leftover, &str); 19] = [
     (RefLock, "refs/register/ledger.lock"),
     (RefLock, "refs/register/sessions/ab/codex_1.lock"),
     (RefLock, "refs/register/tmp/5-6-7/ledger.lock"),
@@ -35,6 +35,7 @@ const LEFT_FILES: [(Leftover, &str); 18] = [
     (PackedRefsLock, "packed-refs.new"),
     (GcPid, "gc.pid"),
     (GcLock, "gc.pid.lock"),
+    (ConfigLock, "config.lock"),
     (UnfinishedPack, "objects/pack/.tmp-12-pack-ab.pack"),
     (UnfinishedPack, "objects/pack/tmp_pack_Ab12"),
     (UnfinishedPack, "objects/pack/tmp_idx_Ab12"),
@@ -51,6 +52,10 @@ const LEFT_FILES: [(Leftover, &str); 18] = [
 
 /// What looks like it and is not.
 const OTHER_FILES: [(&str, &str); 15] = [
+    (
+        "objects/pack/pack-6.keep",
+        "fetch-pack 1234 on workstation\n",
+    ),
     ("objects/pack/pack-2.keep", ""),
     ("objects/pack/pack-3.keep", "reason\n"),
     ("objects/pack/pack-4.keep", "fast-import\n"),
@@ -67,7 +72,6 @@ const OTHER_FILES: [(&str, &str); 15] = [
     ("objects/info/tmp_obj_Ab12", ""),
     ("hooks/tmp_pack_Ab12", ""),
     ("refs/other.lock", ""),
-    ("config.lock", ""),
     ("old_fast_import_crash_7", ""),
 ];
 
@@ -96,6 +100,8 @@ fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
         PackedRefsLock,
         GcPid,
         GcLock,
+        ConfigLock,
+        EmptyObject,
         UnfinishedPack,
         PackWithoutIndex,
         UnfinishedObject,
@@ -184,7 +190,7 @@ fn each_kind_is_found_and_removed() {
             };
             let is_fixed = matches!(kind, RefLock | PackedRefsLock);
             if (who == Who::WithoutLocks && is_fixed)
-                || (who != Who::Person && matches!(kind, GcPid | GcLock))
+                || (who != Who::Person && matches!(kind, GcPid | GcLock | ConfigLock))
             {
                 // A name that others take again stays, however old the file is, until a person says so (D35). Those of a `git gc`
                 // stay with locks too, because a person starts one without the lock of the store (D76).
@@ -278,6 +284,7 @@ fn everything_goes_at_once_and_is_counted() {
         (PackedRefsLock, 2),
         (GcPid, 1),
         (GcLock, 1),
+        (ConfigLock, 1),
     ];
     let mut late = at(&fixture, LEFT + HOUR + 1);
     // Without locks the locks of Git stay (D35), and with them the ref that Git cannot delete meanwhile. They are found.
@@ -302,7 +309,7 @@ fn everything_goes_at_once_and_is_counted() {
     assert!(fs::exists(format!("{store}/gc.pid")).unwrap());
 
     // Where no lock of Git is in the way, everything with a name of its own goes without locks too.
-    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcPid | GcLock);
+    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcPid | GcLock | ConfigLock);
     for (kind, path) in LEFT_FILES.into_iter().filter(|(kind, _)| is_own(*kind)) {
         match kind {
             TemporaryRef => plant::point(&store, path, first.ledger.as_ref().unwrap().as_str()),
@@ -431,11 +438,50 @@ fn a_write_about_something_else_takes_the_locks_away() {
 
 // REQ-STORE-007, REQ-NFR-006, DECISIONS D35: on a filesystem without locks, all the way. Each lock alone is in the way at
 // any age, until a person says that nothing else is running.
+// REQ-LEDGER-001: an interrupted write can leave the new snapshot before its entry.
+// model: Store.AnEntryHasItsSnapshot
 #[test]
 fn without_locks_a_lock_of_git_is_in_the_way_until_a_person_says_that_nothing_is_running() {
-    let of = session(1);
+    let (of, gone) = (session(1), session(2));
     let text = redacted("text");
-    let session_lock = format!("{}.lock", session_ref(of.id().as_str()).unwrap());
+    let capture = snapshot(&of, 1, &text);
+    let entry = crate::make::entry(&capture.manifest);
+    let (one, two) = (link(1, 1, 0), link(2, 1, 0));
+    let mut initial = adding(None, vec![one.clone()]);
+    initial
+        .replace_session(&gone, None, vec![snapshot(&gone, 1, &text)])
+        .unwrap();
+
+    // The same plans without an interruption give the exact commits to expect.
+    let mut control = Fixture::new("sha1");
+    let first = moves(control.store().apply(&initial, Locked::Unsupported));
+    let previous = first.sessions[gone.id()].as_ref().unwrap();
+    let before = format!(
+        "{LEDGER_REF} {}\n{} {}\n",
+        first.ledger.as_ref().unwrap().as_str(),
+        session_ref(gone.id().as_str()).unwrap(),
+        previous.as_str()
+    );
+    let mut plan = adding(first.ledger.clone(), vec![two.clone(), entry.clone()]);
+    plan.replace_session(&of, None, vec![capture.clone()])
+        .unwrap();
+    plan.delete_session(&gone, previous.clone()).unwrap();
+    let complete = moves(control.store().apply(&plan, Locked::Unsupported));
+    assert_eq!(complete.sessions.len(), 2);
+    assert_eq!(complete.sessions[gone.id()], None);
+    let head = complete.ledger.as_ref().unwrap();
+    let ledger = control.store().read_ledger(head).unwrap();
+    assert_eq!(ledger.len(), 3);
+    for record in [&one, &two, &entry] {
+        assert_eq!(ledger.get(record.path()).unwrap().known(), Some(record));
+    }
+    let name = session_ref(of.id().as_str()).unwrap();
+    let commit = complete.sessions[of.id()].as_ref().unwrap();
+    let installed = format!("{name} {}", commit.as_str());
+    let finished = format!("{LEDGER_REF} {}\n{installed}\n", head.as_str());
+    assert_eq!(control.refs(), finished);
+
+    let session_lock = format!("{name}.lock");
     let ledger_lock = format!("{LEDGER_REF}.lock");
     let all = [
         &ledger_lock,
@@ -444,22 +490,25 @@ fn without_locks_a_lock_of_git_is_in_the_way_until_a_person_says_that_nothing_is
         "packed-refs.new",
     ];
     // What is reported when all are there is the first of them.
-    for stale in [&all[..], &all[1..2], &all[2..3], &all[3..]] {
+    for stale in [&all[..], &all[..1], &all[1..2], &all[2..3], &all[3..]] {
         let mut fixture = Fixture::new("sha1");
         let store = fixture.layout.store();
-        let gone = session(2);
-        let mut plan = adding(None, vec![link(1, 1, 0)]);
-        plan.replace_session(&gone, None, vec![snapshot(&gone, 1, &text)])
-            .unwrap();
-        let first = moves(fixture.store().apply(&plan, Locked::Unsupported));
-        // To delete a ref from here, Git writes the whole file anew.
+        assert_eq!(
+            moves(fixture.store().apply(&initial, Locked::Unsupported)),
+            first
+        );
+        // To delete a packed ref Git must rewrite the file. Only packed-refs.new
+        // lets the first transaction through and blocks that rewrite in the
+        // second. The old ledger and the packed session must stay (D72, D94).
         fixture.git(&["pack-refs", "--all"]);
-        let mut plan = adding(first.ledger, vec![link(2, 1, 0)]);
-        plan.replace_session(&of, None, vec![snapshot(&of, 1, &text)])
-            .unwrap();
-        plan.delete_session(&gone, first.sessions[gone.id()].clone().unwrap())
-            .unwrap();
-        let refs = fixture.refs();
+        assert_eq!(fixture.refs(), before);
+        let mut expected: Vec<_> = before.lines().collect();
+        let mut remaining = complete.clone();
+        if stale == ["packed-refs.new"] {
+            expected.push(&installed);
+            expected.sort_unstable();
+            remaining.sessions.remove(of.id());
+        }
         let locks: Vec<String> = stale.iter().map(|path| put(&store, path, "")).collect();
         for time in [LEFT + 1, LEFT + HOUR, LEFT + 1000 * HOUR] {
             let mut watched = at(&fixture, time);
@@ -476,16 +525,24 @@ fn without_locks_a_lock_of_git_is_in_the_way_until_a_person_says_that_nothing_is
                 "{text}"
             );
             assert!(locks.iter().all(|lock| fs::exists(lock).unwrap()));
-            // No ref that somebody reads moved.
             let now = fixture.refs();
             let real = now.lines().filter(|line| !line.contains("/tmp/"));
-            assert!(real.eq(refs.lines()));
+            assert_eq!(real.collect::<Vec<_>>(), expected, "{stale:?} at {time}");
         }
         let mut later = at(&fixture, LEFT + 1);
         let tidied = tidy(&mut later, &fixture, Who::Person);
         assert_eq!(tidied.problem, None);
+        assert!(locks.iter().all(|lock| !fs::exists(lock).unwrap()));
         let moved = moves(later.apply(&fixture.layout, &plan, Locked::Unsupported));
-        assert!(moved.ledger.is_some() && moved.sessions.len() == 2);
+        assert_eq!(moved, remaining);
+        assert_eq!(leftovers(&fixture), [""; 0]);
+        assert_eq!(fixture.refs(), finished);
+        let id = capture.manifest.snapshot_id();
+        let read = fixture.store().read_session_content(&of, Some(id));
+        assert_eq!(read.unwrap().unwrap().transcript(), Some(text.as_bytes()));
+        let replay = moves(later.apply(&fixture.layout, &plan, Locked::Unsupported));
+        assert_eq!(replay, register_core::plan::Moves::default());
+        assert_eq!(fixture.refs(), finished);
         assert_eq!(leftovers(&fixture), [""; 0]);
     }
 }
@@ -923,4 +980,68 @@ fn a_part_of_the_store_is_only_read() {
         !fs::exists(&left).unwrap()
     });
     assert!(fs::exists(format!("{store}/{LEDGER_REF}")).unwrap());
+}
+
+// REQ-STORE-007, D96 point 10. A killed writer left an empty file with the
+// name of the blob, tree or commit that will be written next.
+// model: Store.RefsNameWhatIsThere
+#[test]
+fn a_write_over_an_empty_file_can_be_read() {
+    for program in gits() {
+        for format in FORMATS {
+            let mut wanted = Fixture::new(format);
+            let plan = adding(None, vec![link(1, 1, 0)]);
+            let commit = moves(wanted.apply(&plan)).ledger.unwrap();
+            let objects = wanted.git(&["rev-list", "--objects", "--all"]);
+            for line in objects.lines() {
+                let id = line.split_whitespace().next().unwrap();
+                let noted = Noted::new(format, &program);
+                let path = format!("objects/{}/{}", &id[..2], &id[2..]);
+                put(&noted.store(), &path, "");
+                let mut host = noted.host();
+                let mut store = Store::new(&mut host, &noted.fixture.layout, Limits::default());
+                let written = moves(store.apply(&plan, Locked::Held)).ledger.unwrap();
+                assert_eq!(written, commit, "{program:?}, {id}");
+                assert_eq!(
+                    noted.fixture.git(&["rev-list", "--objects", "--all"]),
+                    objects
+                );
+                assert!(
+                    !noted.fixture.git(&["cat-file", "-p", id]).is_empty(),
+                    "{id}"
+                );
+            }
+        }
+    }
+}
+
+// REQ-STORE-007, D35, D96. Its name is fixed, but is no reason to refuse a write.
+// model: Store.OnlyLeftoversAreRemoved, Store.ACommandFailsForAReason
+#[test]
+fn an_empty_file_waits_for_the_word_without_locks() {
+    for program in gits() {
+        for format in FORMATS {
+            let noted = Noted::new(format, &program);
+            let bytes = if format == "sha1" { 19 } else { 31 };
+            let path = format!("objects/12/{}", "ab".repeat(bytes));
+            let empty = put(&noted.store(), &path, "");
+            let other = put(&noted.store(), &format!("{path}a"), "");
+            let mut host = noted.host();
+            let mut store = Store::new(&mut host, &noted.fixture.layout, Limits::default());
+            assert_eq!(store.leftovers(Locked::Held).unwrap().of(EmptyObject), 1);
+            assert_eq!(
+                store
+                    .tidy(Locked::Unsupported)
+                    .unwrap()
+                    .removed
+                    .of(EmptyObject),
+                0
+            );
+            moves(store.apply(&adding(None, vec![link(1, 1, 0)]), Locked::Unsupported));
+            assert!(fs::exists(&empty).unwrap());
+            assert_eq!(store.tidy_undisturbed().unwrap().removed.of(EmptyObject), 1);
+            assert!(!fs::exists(&empty).unwrap());
+            assert!(fs::exists(other).unwrap());
+        }
+    }
 }

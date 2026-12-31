@@ -30,6 +30,8 @@ mod restore;
 mod review;
 #[path = "sync/scenarios.rs"]
 mod scenarios;
+#[path = "sync/scrub.rs"]
+mod scrub;
 #[path = "sync/sharing.rs"]
 mod sharing;
 #[path = "sync/sign.rs"]

@@ -23,10 +23,13 @@ pub fn pause(machine: &mut impl Machine, program: &str) -> Answer {
             machine.write_file_atomic(path, b"")?;
         }
         // A drain that begins from here on finds the file. One that ran before can be within a capture.
-        let rest = match has_quiet(machine, layout) {
-            true => "",
-            false => {
+        let rest = match quiet(machine, layout) {
+            Ok(()) => "",
+            Err(Uncertain::Lock) => {
                 " A drain may still be finishing one capture that it began before; it takes no other."
+            }
+            Err(Uncertain::Announcement) => {
+                " A drain or another gitregister command may still be finishing one capture that it began before; it takes no other."
             }
         };
         Ok(match is_paused {
@@ -40,30 +43,35 @@ pub fn pause(machine: &mut impl Machine, program: &str) -> Answer {
     })
 }
 
-/// Waits until no drain runs that began before now. False when that cannot be said after a while.
-fn has_quiet(machine: &mut impl Machine, layout: &Layout) -> bool {
+enum Uncertain {
+    Lock,
+    Announcement,
+}
+
+/// Waits until no drain runs that began before now. Without locks another command may have announced itself.
+fn quiet(machine: &mut impl Machine, layout: &Layout) -> Result<(), Uncertain> {
     let path = layout.lock();
     match wait_for_lock_of_store(machine, layout) {
         // The system releases it when this program ends, if this fails.
         Ok(Some(Locked::Held)) => {
             let _ = machine.unlock(&path);
-            true
+            Ok(())
         }
-        // Then the drains say it by a file each.
+        // Then the drains announce themselves.
         Ok(Some(Locked::Unsupported)) => {
             for attempt in 0..TRIES {
                 if attempt > 0 {
                     machine.pause(PAUSE);
                 }
                 match drain::running(machine, layout) {
-                    Ok(None) => return true,
+                    Ok(None) => return Ok(()),
                     Ok(Some(_)) => {}
-                    Err(_) => return false,
+                    Err(_) => return Err(Uncertain::Announcement),
                 }
             }
-            false
+            Err(Uncertain::Announcement)
         }
-        Ok(Some(Locked::Busy) | None) | Err(_) => false,
+        Ok(Some(Locked::Busy) | None) | Err(_) => Err(Uncertain::Lock),
     }
 }
 
@@ -80,7 +88,7 @@ pub fn resume(machine: &mut impl Machine, program: &str) -> Answer {
             Err(_) => "anything that waited is processed at the next commit or turn of an agent",
         };
         Ok(format!(
-            "Capture is on again, and {waited}. What happened while it was paused was not noted; '{program} import <file>' records a session of that time."
+            "Capture is on again, and {waited}. What happened while it was paused was not noted; '{program} scan' finds the sessions and commits of that time."
         ))
     })
 }

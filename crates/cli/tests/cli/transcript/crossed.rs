@@ -368,3 +368,79 @@ fn a_fetch_that_fails_leaves_nothing() {
         }
     }
 }
+
+// REQ-SYNC-006, REQ-SYNC-007, REQ-PRIV-002. Ledger fetches and the session fetches of sync
+// use a ref, so a transient value can arrive beside a commit left by an interrupted run.
+// It gets no ref, cannot be read or published through gitregister and goes at the next removal.
+// On-demand reads of the session itself have the stronger D93 rule tested above.
+#[test]
+fn a_ref_that_moves_back_does_not_authorise_what_git_brought_beside_it() {
+    for program in gits() {
+        for command in [&["fetch", "origin"][..], &["sync", "origin"], &FETCH] {
+            moved_back(program.clone(), command, true);
+        }
+        moved_back(program, &["sync", "origin"], false);
+    }
+}
+
+fn moved_back(program: std::path::PathBuf, command: &[&str], ledger: bool) {
+    use register_kernel::names::LEDGER_REF;
+    let served = Served::new(program);
+    let two = &served.two;
+    let here = &two.b;
+    here.ok(&["share", "origin", "all"]);
+    let (name, other) = if ledger {
+        served.remote.has(Some(NEW), &[Add::Entry]);
+        let files = [plant::file("unexpected", FALSE)];
+        let other = plant::commit(&two.remote, &files);
+        (LEDGER_REF.to_string(), other.as_str().to_string())
+    } else {
+        here.did(SESSION, "second clone", 5, "HEAD");
+        (session_name(SESSION), served.commit(FOREIGN).to_string())
+    };
+    let before = refs(&two.remote, &name)[0].1.clone();
+    // The intended commit is already here, but not under a ref of the remote.
+    git(
+        here.store(),
+        &["fetch", "--no-write-fetch-head", &two.remote, &name],
+    );
+    assert!(!holds(here, FALSE));
+    let (remote, away, back) = (two.remote.clone(), other.clone(), before.clone());
+    let mut machine = two.machine(here);
+    let mut step = 0;
+    machine.before_git = Some(Box::new(move |args| {
+        if step == 0 && args.contains(&"fetch") && args.contains(&name.as_str()) {
+            plant::point(&remote, &name, &away);
+            step = 1;
+        } else if step == 1 && args.contains(&"ls-remote") {
+            plant::point(&remote, &name, &back);
+            step = 2;
+        }
+    }));
+    let ran = run_on(command, &mut machine);
+    drop(machine);
+    assert_eq!(ran.status, 0, "{command:?} {ledger}: {ran:?}");
+    assert!(
+        !ran.out.contains(FALSE) && !ran.err.contains(FALSE),
+        "{ran:?}"
+    );
+    if command == FETCH {
+        assert!(ran.out.contains(MARKER));
+    }
+    assert!(holds(here, FALSE), "{command:?} {ledger}");
+    assert!(unreachable(two).contains(&other));
+    if ledger {
+        let kept = refs(&here.store(), "refs/register/remotes/origin/ledger");
+        assert_eq!(kept[0].1, before);
+    }
+    assert!(!here.ok(&["show", "HEAD"]).contains(FALSE));
+    two.sync(here, &[], 0);
+    let links = git(
+        &two.remote,
+        &["rev-list", "--objects", "--no-object-names", "--all"],
+    );
+    assert!(!links.lines().any(|id| id == other));
+    let removal = two.run(here, &["purge", SESSION]);
+    assert_eq!(removal.status, 0, "{removal:?}");
+    assert!(!holds(here, FALSE));
+}

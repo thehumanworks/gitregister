@@ -52,9 +52,12 @@ fn examples() -> [(&'static str, Body); 4] {
         phase: Phase::Stop,
         transcript: path("/home/ana/t.jsonl"),
         cwd: path("/w/sub"),
+        also: Vec::new(),
         is_outside: false,
     };
     let pushed = Pushed {
+        updates: None,
+        pusher: None,
         at: at(),
         remote: RemoteName::new("origin").unwrap(),
     };
@@ -216,14 +219,21 @@ fn a_session_event_can_say_that_there_was_a_place_outside() {
 // REQ-NFR-007: whatever else is in it, such a file is from a newer program and not damaged.
 #[test]
 fn a_newer_version_and_an_unknown_type_are_told_from_damage() {
-    let v2 = [COMMIT, REWRITE, SESSION, PUSHED].map(|text| with(text, "\"v\":1", "\"v\":2"));
+    let next = [COMMIT, REWRITE, SESSION, PUSHED].map(|text| {
+        let v = if matches!(text, SESSION | PUSHED) {
+            3
+        } else {
+            2
+        };
+        with(text, "\"v\":1", &format!("\"v\":{v}"))
+    });
     let others = [
-        r#"{"t":"pushed","v":2}"#,
+        r#"{"t":"pushed","v":3}"#,
         r#"{"extra":[true],"t":"commit","v":9007199254740991}"#,
         r#"{"t":"tag","v":1}"#,
         r#"{"t":"session-state","v":1}"#,
     ];
-    for text in v2.iter().map(String::as_str).chain(others) {
+    for text in next.iter().map(String::as_str).chain(others) {
         assert_eq!(parse(text.as_bytes()), Ok(Parsed::Newer), "{text}");
     }
 }
@@ -326,6 +336,7 @@ fn an_event_that_no_file_can_hold_does_not_exist() {
             phase: Phase::End,
             transcript: AbsolutePath::new(&path).unwrap(),
             cwd: AbsolutePath::new("/").unwrap(),
+            also: Vec::new(),
             is_outside: false,
         };
         Event::new(Body::Session(session))
@@ -434,5 +445,98 @@ fn names_sort_as_bytes_by_time_then_process_then_counter() {
     for pair in names.windows(2) {
         assert!(pair[0] < pair[1]);
         assert!(pair[0].to_string().as_bytes() < pair[1].to_string().as_bytes());
+    }
+}
+
+// REQ-SYNC-008. A marker written before the upgrade has no process, one written now may have it.
+#[test]
+fn a_pusher_is_a_positive_process_id() {
+    for (id, valid) in [
+        ("1", true),
+        ("4294967295", true),
+        ("0", false),
+        ("4294967296", false),
+        ("\"12\"", false),
+        ("true", false),
+        ("null", false),
+    ] {
+        let text = PUSHED.replace("\"remote\"", &format!("\"pusher\":{id},\"remote\""));
+        if valid {
+            let Ok(Parsed::Known(event)) = parse(text.as_bytes()) else {
+                panic!("{text}")
+            };
+            assert_eq!(event.encode(), text.as_bytes());
+        } else if id == "null" {
+            // Null is not a canonical value. It is rejected before reading any field.
+            let at = text.find("null").unwrap();
+            let error = register_kernel::canonical::DecodeError::UnexpectedByte { at };
+            assert_eq!(parse(text.as_bytes()), Err(EventError::NotCanonical(error)));
+        } else {
+            assert_eq!(parse(text.as_bytes()), Err(EventError::BadField("pusher")));
+        }
+    }
+}
+
+// REQ-CAPTURE-004, REQ-CAPTURE-009, REQ-PRIV-004 (FORMATS section 6, D107): only the complete list
+// of other workspaces, strictly ordered after cwd, makes a known version-two session.
+#[test]
+fn only_a_whole_set_of_workspaces_is_an_event() {
+    const GROUP: &str = r#"{"also":["/r/b"],"at":1766430000,"cwd":"/r/a","native":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","outside":true,"phase":"stop","provider":"antigravity","t":"session","transcript":"/home/ana/t.jsonl","v":2}"#;
+    let Ok(Parsed::Known(event)) = parse(GROUP.as_bytes()) else {
+        panic!("version two");
+    };
+    let Body::Session(session) = event.body() else {
+        panic!("session");
+    };
+    assert!(session.is_outside);
+    assert_eq!(session.cwd.as_str(), "/r/a");
+    assert_eq!(session.also, [path("/r/b")]);
+    assert_eq!(event.encode(), GROUP.as_bytes());
+    for (from, to) in [
+        (r#""also":["/r/b"],"#, ""),
+        (r#"["/r/b"]"#, "[]"),
+        (r#"["/r/b"]"#, "null"),
+        ("/r/b", "b"),
+        ("/r/b", "/r/a"),
+        ("/r/b", "/a"),
+        ("/r/b", r#"/r/c","/r/b"#),
+        ("/r/b", r#"/r/b","/r/b"#),
+        ("/r/b", r#"/r/b","/s","/t","/u","/v","/w","/x","/y"#),
+        ("antigravity", "codex"),
+        ("stop", "end"),
+        (r#""v":2"#, r#""v":1"#),
+        (r#""cwd""#, r#""bogus""#),
+    ] {
+        let text = with(GROUP, from, to);
+        assert!(parse(text.as_bytes()).is_err(), "{text}");
+    }
+    let mut group = session.clone();
+    group.also.push(path(&format!("/z{}", "x".repeat(65_536))));
+    assert_eq!(Event::new(Body::Session(group)), Err(EventError::TooLarge));
+    let future = with(GROUP, "\"v\":2", "\"v\":3");
+    assert_eq!(parse(future.as_bytes()), Ok(Parsed::Newer));
+}
+
+// REQ-SYNC-008, REQ-CAPTURE-009: no unchecked or partial evidence in a reminder.
+#[test]
+fn proposed_updates_are_nonempty_bounded_and_in_strict_order() {
+    use register_core::event::Updates;
+    let ids: Vec<_> = (0..=256).map(|n| format!("{n:064x}")).collect();
+    assert!(Updates::new(ids.clone()).is_none());
+    let updates = Updates::new(ids[..256].to_vec()).unwrap();
+    let Body::Pushed(mut pushed) = examples()[3].1.clone() else {
+        unreachable!()
+    };
+    pushed.updates = Some(updates);
+    let event = Event::new(Body::Pushed(pushed)).unwrap();
+    assert_eq!(parse(event.encode()), Ok(Parsed::Known(event)));
+    for invalid in [
+        vec![],
+        vec![ids[1].clone(), ids[0].clone()],
+        vec![ids[0].clone(); 2],
+        vec!["a".repeat(63)],
+        vec!["A".repeat(64)],
+    ] {
+        assert_eq!(Updates::new(invalid), None);
     }
 }

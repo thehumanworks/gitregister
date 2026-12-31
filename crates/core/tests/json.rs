@@ -549,3 +549,42 @@ fn generic_transcript_lines_can_be_read() {
         assert_eq!(write(&entry), line);
     }
 }
+
+// REQ-NFR-004, REQ-REDACT-004: find the same line ends even in malformed UTF-8.
+#[test]
+fn transcript_lines_keep_every_byte_through_the_line_feed() {
+    for first in 0..65 {
+        for second in 0..65 {
+            let mut bytes = vec![0xff; first];
+            bytes.extend_from_slice(b"\r\n\n");
+            bytes.extend(vec![0x80; second]);
+            bytes.push(b'\n');
+            bytes.extend_from_slice(&b"last"[..second % 5]);
+            let expected = bytes.split_inclusive(|byte| *byte == b'\n');
+            assert!(register_core::json::lines(&bytes).eq(expected));
+        }
+    }
+    assert!(register_core::json::lines(b"").next().is_none());
+}
+
+// REQ-REDACT-004, REQ-NFR-008: every possible position of a special byte,
+// including just after a multi-byte code point or an escape.
+#[test]
+fn long_strings_stop_at_the_first_quote_escape_or_control_byte() {
+    for n in 0..65 {
+        let prefix = "é😀".repeat(n / 6) + &"a".repeat(n % 6);
+        let padding = "x".repeat(32);
+        for byte in 0..=127u8 {
+            let ch = char::from(byte);
+            let raw = format!("\"\\t{prefix}{ch}n{padding}\"");
+            let at = 3 + prefix.len();
+            let expected = match ch {
+                '\0'..='\x1f' => Err(JsonError::ControlCharacter(at)),
+                '"' => Err(JsonError::TrailingData(at + 1)),
+                '\\' => Ok(string(&format!("\t{prefix}\n{padding}"))),
+                _ => Ok(string(&format!("\t{prefix}{ch}n{padding}"))),
+            };
+            assert_eq!(parse(raw.as_bytes(), LIMITS), expected, "{n} {byte}");
+        }
+    }
+}

@@ -203,7 +203,13 @@ impl Run<'_> {
             }
         }
         let sent = brought(&changes, |name| ends.can_have(name));
-        let kept = self.keep_sessions(machine, known, &now, &sent);
+        let kept = self.keep_sessions(
+            machine,
+            known,
+            &now,
+            &sent,
+            done.signatures.origin != super::synced::Origin::Deletion,
+        );
         let kept = kept.map_err(here)?;
         // The next try finds the purge that came between, and deletes what this one sent.
         has_moved |= kept.was_purged;

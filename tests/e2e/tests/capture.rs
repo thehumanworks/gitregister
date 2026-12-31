@@ -27,6 +27,43 @@ fn set_limit(repo: &Repo, bytes: usize) {
 
 // ---------------------------------------------------------------------------------------------- what is recorded
 
+// REQ-CAPTURE-004, REQ-CAPTURE-006 (M6-4). Antigravity keeps the conversation ID in the path
+// only. After import, a second invocation must be able to reconstruct the view without that path.
+#[test]
+fn an_antigravity_import_keeps_the_conversation_after_the_source_is_gone() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.registered("code");
+    let id = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+    let session = format!("antigravity:{id}");
+    let input = concat!(
+        r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-01T10:00:00Z","content":"Add a test."}"#,
+        "\n",
+        r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-01T10:00:01Z","content":"Test added."}"#,
+        "\n"
+    );
+    let copy = sandbox.file("copy.jsonl", input);
+    repo.register(&["import", &copy, "--provider", "antigravity"])
+        .refused(2)
+        .says("<id>/.system_generated/logs/transcript.jsonl");
+    let file = sandbox.file(
+        &format!("brain/{id}/.system_generated/logs/transcript.jsonl"),
+        input,
+    );
+    repo.register(&["import", &file, "--provider", "antigravity"])
+        .ok()
+        .says(&session);
+    std::fs::remove_file(file).unwrap();
+    let view = repo
+        .register(&["transcript", &session, "--format", "json"])
+        .ok()
+        .json();
+    assert_eq!(view.at("provider.kind").text(), "antigravity");
+    assert_eq!(view.at("origin.nativeId").text(), id);
+    assert_eq!(view.at("transcript.0.text").text(), "Add a test.");
+    assert_eq!(view.at("transcript.1.text").text(), "Test added.");
+    repo.store().assert_sound();
+}
+
 // REQ-CAPTURE-003, REQ-STORE-006: a session would be recorded with wrong facts, or under a name that another machine
 // does not compute for the same file. Every value here is worked out by hand from FORMATS §3.3, §4 and §5.
 #[test]

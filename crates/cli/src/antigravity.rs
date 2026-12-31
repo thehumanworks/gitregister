@@ -14,6 +14,16 @@ pub fn home(host: &impl Host) -> Option<String> {
     Some(format!("{}/.gemini", home.trim_end_matches('/')))
 }
 
+/// Whether one of the three programs has its folder.
+pub fn is_there(host: &mut impl Host) -> bool {
+    let home = home(host);
+    PROGRAMS.iter().any(|program| {
+        let folder = home.as_ref().map(|home| format!("{home}/{program}"));
+        let found = folder.and_then(|folder| host.target_metadata(&folder).ok());
+        found.is_some_and(|found| found.kind == EntryKind::Dir)
+    })
+}
+
 /// The ID of a conversation as a session key has it, which is in lower case (FORMATS section 5.5), or none for a text that
 /// is no UUID.
 pub fn conversation(id: &str) -> Option<String> {

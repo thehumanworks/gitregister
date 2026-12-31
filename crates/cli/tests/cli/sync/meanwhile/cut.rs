@@ -312,3 +312,40 @@ fn an_old_look_is_not_a_replaced_history() {
         }
     }
 }
+
+// REQ-INST-006, REQ-STORE-007. A drain can move the local ledger after the first half of a merge.
+// model: Store.TheLedgerCatchesUp, Store.RepairSaysInOrderOnlyWhenItIs
+#[test]
+fn a_repair_ends_a_merge_after_its_own_drain() {
+    use crate::drain::{CLAUDE, CLAUDE_ID, claude};
+    let two = Two::sharing("ledger", gits()[0].clone());
+    let a = &two.a;
+    a.did("codex:1", "one", 1, "HEAD");
+    two.sync(a, &[], 0);
+    two.b.did("codex:2", "two", 1, "HEAD");
+    two.sync(&two.b, &[], 0);
+    killed_when(&two, a, &["fetch", "origin"], || is_cut(a));
+    let before = noted(a);
+    let local = own(a);
+    let kept = records(&a.store(), KEPT);
+    let transcript = a.place("p/s.jsonl", CLAUDE);
+    a.stop(1, &claude(CLAUDE_ID), &transcript);
+    // Neither diagnostic nor repair needs to go there.
+    std::fs::rename(&two.remote, a.dir.at("gone.git")).unwrap();
+    let doctor = a.run(&["doctor"]);
+    assert!(
+        doctor.out.contains("origin") && doctor.out.contains("repair"),
+        "{}",
+        doctor.out
+    );
+    let ran = a.run(&["repair"]);
+    assert_eq!(ran.status, 0, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("origin"), "{}", ran.out);
+    assert_eq!(noted(a), before);
+    let current = own(a);
+    assert!(local.is_subset(&current) && kept.is_subset(&current));
+    assert!(!is_cut(a));
+    assert_eq!(a.stored(&claude(CLAUDE_ID)), [CLAUDE]);
+    assert!(a.queued().is_empty());
+    assert!(!a.run(&["doctor"]).out.contains("merge was cut short"));
+}

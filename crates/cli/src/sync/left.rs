@@ -1,6 +1,6 @@
 //! What is said of a purged session that is not known to be gone from this clone (ARCHITECTURE section 5.6).
 
-use register_host::{Layout, Locked, MOST_KEEPERS, Unreached};
+use register_host::{Layout, MOST_KEEPERS, Unreached};
 
 use super::leaving::open_here;
 use crate::fetch::fail;
@@ -8,14 +8,16 @@ use crate::machine::Machine;
 use crate::output::{Answer, integer};
 use crate::shell;
 
-/// Says that the store has something which is not gitregister's to keep, what keeps it, and what to do. Whose content it is
-/// nobody knows, so that is not said. Without locks nothing was deleted, so nobody knows what would keep it either.
-pub fn kept_by(layout: &Layout, unreached: &Unreached, lock: Locked, program: &str) -> String {
-    if lock == Locked::Unsupported {
-        return format!(
-            "the store of this clone holds objects that are under no ref of gitregister, and they may be content of the session. This file system has no locks, so another command can be using them, and none was deleted. When no other gitregister or Git command is at work in this repository, run '{program} repair --nothing-running'."
-        );
-    }
+/// The question of what keeps anything is not asked without locks. Only repair can settle it.
+pub fn deferred(program: &str) -> String {
+    format!(
+        "This file system has no locks. Content may still be here. When no other gitregister or Git command is at work in this repository, run '{program} repair --nothing-running'."
+    )
+}
+
+/// Says what keeps something that is not gitregister's to keep after a successful prune.
+/// Whose content it is nobody knows, so that is not said.
+pub fn kept_by(layout: &Layout, unreached: &Unreached) -> String {
     let store = layout.store();
     let mut sentences = vec![
         "the store of this clone holds objects that are under no ref of gitregister, and they may be content of the session."
@@ -78,9 +80,14 @@ pub fn tell(
         .insert(place, ("purgingHere".to_string(), count));
     let mut sentences = problems;
     // One without a key has a sentence of its own.
-    let sessions = notes.iter().filter_map(|(_, note)| note.session());
-    sentences.extend(sessions.map(|session| {
+    let sessions = notes
+        .iter()
+        .filter_map(|(_, note)| note.session().map(|session| (session, note.kind())));
+    sentences.extend(sessions.map(|(session,kind)| {
         let session = session.as_str();
+        if kind==register_core::sync::purge::Kind::Scrub{
+            return format!("Content of {session} may still be in this clone. Run '{program} scrub {session}' again.");
+        }
         format!(
             "{session} is purged, and it is not known that all of its content is gone from this clone: '{program} purge {session}' says why."
         )

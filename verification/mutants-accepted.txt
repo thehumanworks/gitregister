@@ -8,3 +8,5 @@ crates/kernel/src/hex.rs:23:40: replace | with ^ in decode # the high and the lo
 crates/render/src/html/viewer/search.rs:283:9: replace <impl Write for Nowhere>::write_str -> fmt::Result with Ok(Default::default()) # Nowhere throws the text away and never fails: the mutant is the same function
 crates/core/src/agent_trace/search.rs:228:24: replace && with || in Texts<'j>::have_start # it only skips work, `written` decides afterwards
 crates/core/src/agent_trace/search.rs:228:20: replace > with >= in Texts<'j>::have_start # the same
+crates/core/src/json/parse.rs:187:32: replace | with ^ in Reader<'_>::string # a byte cannot be both a quote and a backslash (checked all 256 bytes, M7-7)
+crates/core/src/json/parse.rs:187:50: replace | with ^ in Reader<'_>::string # neither a quote nor a backslash is a control byte (checked all 256 bytes, M7-7)

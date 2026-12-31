@@ -461,7 +461,7 @@ fn a_hook_does_not_bring_a_deleted_register_back() {
         &["post-rewrite", "rebase"],
         &["pre-push", "origin", "x"],
         &["agent", "claude-code"],
-        // Two events, which are written together.
+        // One atomic publication for both workspaces (D107).
         &["agent", "antigravity"],
     ] {
         let fixture = Fixture::with_store("sha1");
@@ -491,8 +491,8 @@ fn a_hook_does_not_bring_a_deleted_register_back() {
         let wrote: Vec<_> = machine.calls.iter().filter(wrote).collect();
         assert!(
             wrote.len() == 1
-                && wrote[0].matches("/register/events/").count()
-                    == if hook[1..] == ["antigravity"] { 2 } else { 1 },
+                && wrote[0].starts_with("create ")
+                && wrote[0].matches("/register/events/").count() == 1,
             "{hook:?} {wrote:?}"
         );
         assert!(!fs::exists(fixture.register()).unwrap(), "{hook:?}");

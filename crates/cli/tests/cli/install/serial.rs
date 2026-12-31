@@ -11,7 +11,7 @@ use super::{HOOKS, World};
 use crate::disturbed::Disturbed;
 use crate::import::EXAMPLE;
 use crate::running::Running;
-use crate::{Fixture, Ran, TEN_SECONDS, WAITS, git, in_the_end, real, run_on};
+use crate::{Fixture, Ran, TEN_SECONDS, WAITS, git, in_the_end, real, run_on, write};
 
 /// Whether a program ends within a while in which it does when nothing holds it up.
 fn ends(child: &mut Child) -> bool {
@@ -109,6 +109,9 @@ fn hooks_are_changed_only_under_the_lock() {
 #[test]
 fn a_lock_that_cannot_be_had_ends_the_command() {
     let fixture = Fixture::with_store("sha1");
+    // As `init` leaves it, which notes its time before it waits.
+    let since = format!("{}/state/since", fixture.register());
+    write(&since, br#"{"at":1790000000,"t":"since","v":1}"#);
     let before = fixture.everything();
     for args in [&["init", "--no-agents"][..], &["uninstall"]] {
         let mut machine = Disturbed::new(&fixture.code);

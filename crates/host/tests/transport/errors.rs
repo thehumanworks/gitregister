@@ -201,3 +201,28 @@ fn the_words_of_a_remote_are_in_no_debug_text() {
         format!("Pushed {{ ends: [({name:?}, Moved)], at: [], no_answer: Some(Other), .. }}");
     assert_eq!(format!("{pushed:?}"), text);
 }
+
+// REQ-INST-005: the invocation changes the advice, never a path or the name of a missing object.
+#[test]
+fn only_the_suggested_command_uses_the_invocation_name() {
+    let path = "folder/`git register repair`".to_string();
+    let store = StoreError::LockedByGit { path: path.clone() };
+    let remote = TransportError::Incomplete {
+        commit: commit('a'),
+        missing: Some(path.clone()),
+    };
+    let prompt = TransportError::Unreachable {
+        why: NoAnswer::PasswordWanted,
+        words: Words::HeldBack { status: 128 },
+    };
+    for program in ["gitregister", "git register"] {
+        let lock = store.for_program(program).to_string();
+        assert!(lock.contains(&path));
+        assert!(lock.contains(&format!("`{program} repair --nothing-running`")));
+        let fetch = remote.for_program(program).to_string();
+        assert!(fetch.contains(&path));
+        assert!(fetch.contains(&format!("`{program} sync --restore <remote>`")));
+        let failed = prompt.for_program(program).to_string();
+        assert!(failed.contains(&format!("`{program} sync`")));
+    }
+}

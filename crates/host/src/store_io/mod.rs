@@ -6,6 +6,7 @@
 
 mod apply;
 mod check;
+pub(crate) mod config;
 mod error;
 mod held;
 mod index;

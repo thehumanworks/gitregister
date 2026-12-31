@@ -17,6 +17,10 @@ use crate::words::things;
 /// The events that are in the queue again.
 pub struct Back {
     moved: BTreeSet<EventName>,
+    /// What kept an event from being tried this time.
+    deferred: bool,
+    /// A queued event, with or without one from failed/.
+    waiting: bool,
     /// How many files are no event, and stay.
     others: u64,
     remaining: Vec<Remaining>,
@@ -24,18 +28,20 @@ pub struct Back {
 
 impl Back {
     pub fn is_empty(&self) -> bool {
-        self.moved.is_empty()
+        !self.waiting && self.moved.is_empty()
     }
 }
 
 /// Moves the events that were set aside back into the queue, as if they had never been tried. The lock is held.
-pub fn put_back(machine: &mut impl Machine, place: &Place<'_>) -> Back {
+pub fn put_back(machine: &mut impl Machine, place: &Place<'_>, announcement: Option<&str>) -> Back {
     let mut back = Back {
         moved: BTreeSet::new(),
         others: 0,
+        waiting: false,
+        deferred: false,
         remaining: Vec::new(),
     };
-    if let Err(error) = move_back(machine, place, &mut back) {
+    if let Err(error) = move_back(machine, place, &mut back, announcement) {
         let what = "the events that failed cannot be tried again";
         back.remaining.push(of_host(what, &error, place));
     }
@@ -46,21 +52,44 @@ fn move_back(
     machine: &mut impl Machine,
     place: &Place<'_>,
     back: &mut Back,
+    announcement: Option<&str>,
 ) -> Result<(), HostError> {
     let queue = queue(place);
     let aside = format!("{queue}/{FAILED}");
+    let waiting = names(machine, &queue)?.0;
+    back.waiting = !waiting.is_empty();
     let (failed, others) = names(machine, &aside)?;
     back.others = others;
+    if (back.waiting || !failed.is_empty())
+        && let Err(error) = place.open(machine).before_retry(place.lock, place.is_alone)
+    {
+        back.waiting = false;
+        back.deferred = true;
+        if !matches!(
+            error,
+            register_host::StoreError::PackWaits { .. }
+                | register_host::StoreError::PackWithoutIndex { .. }
+        ) {
+            back.remaining.push(Remaining::failed(
+                "the events could not be read",
+                &error,
+                place.program,
+            ));
+        }
+        return Ok(());
+    }
     if failed.is_empty() {
         return Ok(());
     }
     if let Some(tried) = tried(machine, place) {
         // Those that are in neither place have no use for an entry.
-        let waiting = names(machine, &queue)?.0;
         let waiting = waiting.difference(&failed).copied().collect();
         let (new, _) = tried.after(&BTreeSet::new(), &waiting);
         if let Some(bytes) = new.encode().filter(|_| new != tried) {
-            machine.write_unsynced(&tried_path(place), &bytes)?;
+            match announcement {
+                Some(directory) => machine.write_from(directory, &tried_path(place), &bytes)?,
+                None => machine.write_unsynced(&tried_path(place), &bytes)?,
+            }
         }
     }
     for event in failed {
@@ -73,14 +102,33 @@ fn move_back(
 /// Runs a drain when there is something for it, and says what became of the events. The lock is free.
 pub fn settle(machine: &mut impl Machine, place: &Place<'_>, back: Back) -> Step {
     let mut step = Step::new("events", "none had failed");
+    if back.deferred {
+        step.done = "not looked at, because a pack has no index".to_string();
+    }
+    let should_drain = !back.is_empty();
     step.remaining = back.remaining;
-    if !back.moved.is_empty() {
-        let what = "the events that failed cannot be tried again";
-        if let Err(stopped) = drain::drain(machine, place.layout, Purpose::Answer) {
-            let why = of_drain(machine, &stopped, place);
-            let failed = Remaining::new(format!("{what}: {why}"), "then run this again");
-            step.remaining.push(failed);
+    let what = if back.moved.is_empty() {
+        "the queued events could not be processed"
+    } else {
+        "the events that failed cannot be tried again"
+    };
+    if should_drain {
+        match drain::drain(machine, place.layout, Purpose::Answer) {
+            Err(stopped) => {
+                let why = of_drain(machine, &stopped, place);
+                let failed = Remaining::new(format!("{what}: {why}"), "then run this again");
+                step.remaining.push(failed);
+            }
+            Ok(done) if done.is_unread && back.waiting => {
+                step.remaining.push(Remaining::new(
+                    "some queued events have not been read",
+                    format!("see '{} status', then run this again", place.program),
+                ));
+            }
+            Ok(_) => {}
         }
+    }
+    if !back.moved.is_empty() {
         step.done = match sort(machine, place, &back.moved) {
             Ok(sorted) => sorted.told(&mut step.remaining, place),
             Err(error) => {

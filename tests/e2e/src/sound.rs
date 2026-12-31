@@ -59,7 +59,13 @@ impl Store {
         let current = current_snapshots(&ledger);
         let mut sessions: Vec<(&str, &str)> = Vec::new();
         for (name, commit) in &refs {
-            if name == LEDGER || name.starts_with("refs/register/remotes/") {
+            // The branches and tags of a remote are its users'. What a clone knows of remotes stays in the clone.
+            let is_other = if self.is_remote() {
+                !name.starts_with("refs/register/")
+            } else {
+                name.starts_with("refs/register/remotes/")
+            };
+            if name == LEDGER || is_other {
                 continue;
             }
             let Some(rest) = name.strip_prefix("refs/register/sessions/") else {

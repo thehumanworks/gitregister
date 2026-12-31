@@ -86,7 +86,10 @@ fn a_configuration_of_no_use_is_logged() {
 fn damaged_files_are_made_again_and_newer_ones_are_left() {
     let session = claude(CLAUDE_ID);
     let [captured, facts, state] = all_states(&session);
-    let newer = |kind: &str| format!("{{\"t\":\"{kind}\",\"v\":2}}");
+    let newer = |kind: &str| {
+        let v = if kind == "tried" { 3 } else { 2 };
+        format!("{{\"t\":\"{kind}\",\"v\":{v}}}")
+    };
     for (file, content, is_captured, stays) in [
         (state.as_str(), "x".to_string(), true, false),
         (&captured, "x".to_string(), true, false),
@@ -129,7 +132,7 @@ fn a_damaged_event_is_set_aside() {
     fixture.queue_bytes(&name(1), b"x");
     fixture.queue_bytes("other", b"x");
     fixture.queue_bytes(&name(2), &vec![b' '; 70_000]);
-    let newer = b"{\"t\":\"session\",\"v\":2}";
+    let newer = b"{\"t\":\"session\",\"v\":3}";
     fixture.queue_bytes(&name(3), newer);
     fixture.drain();
     assert_eq!(

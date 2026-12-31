@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use register_adapters::{CodexPart, Limits, codex_join, codex_order};
+use register_adapters::{CodexPart, Limits, codex_join, codex_order, is_compressed};
 use register_core::capture::{Now, Part, settled};
 use register_core::drain::Fault;
 use register_core::ids::SessionKey;
+use register_host::unpack::{Unpacked, unpack};
 use register_host::{EntryKind, Host, HostError, Metadata};
 
 /// How often a file is read that changes meanwhile.
@@ -78,18 +79,27 @@ pub fn parts(files: &[(String, There)], read_at: u64) -> Vec<Part> {
 
 /// The transcript that the files are together, with what the filesystem says about them: the first one that was given, then
 /// the others in the order in which they are joined, and at the end those that add nothing, as a copy of another one. None
-/// when it is over the limit.
+/// when it is over the limit. With `unpacks` a compressed file counts as what is in it.
 pub fn read_parts(
     host: &mut impl Host,
     session: &SessionKey,
     parts: Vec<(String, There)>,
     limit: usize,
+    unpacks: bool,
 ) -> Result<Option<Whole>, Fault> {
     let mut left = limit;
     let (mut contents, mut whole) = (Vec::new(), Vec::new());
     for (path, before) in parts {
         let Some((bytes, after)) = read_whole(host, &path, before, left)? else {
             return Ok(None);
+        };
+        let bytes = match unpacks && is_compressed(&bytes) {
+            true => match unpack(host, &bytes, u64::try_from(left).unwrap_or(u64::MAX)) {
+                Unpacked::Bytes(bytes) => bytes,
+                Unpacked::TooLarge => return Ok(None),
+                Unpacked::NoProgram | Unpacked::Failed => return Err(Fault::Parts),
+            },
+            false => bytes,
         };
         left = left.saturating_sub(bytes.len());
         contents.push(bytes);
@@ -174,7 +184,7 @@ mod tests {
             (name(end), there)
         });
         let parts = parts.collect();
-        let (bytes, parts) = read_parts(&mut host, &session, parts, limit).unwrap()?;
+        let (bytes, parts) = read_parts(&mut host, &session, parts, limit, false).unwrap()?;
         let place = |(path, _): &(String, There)| {
             let mut ends = files.iter().map(|(end, _)| name(end));
             ends.position(|one| one == *path).unwrap()

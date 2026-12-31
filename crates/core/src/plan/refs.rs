@@ -1,11 +1,11 @@
-//! The refs of a plan (ARCHITECTURE section 5.1, step 2): the temporary ones that hold new commits, and the one
-//! transaction that moves the real ones.
+//! The refs of a plan (ARCHITECTURE section 5.1, step 2): the temporary ones that hold new commits, and the
+//! transactions that move the real ones.
 
 use std::collections::BTreeMap;
 
 use register_kernel::names::{self, LEDGER_REF};
 
-use super::{RemoteChange, SessionChange, Written};
+use super::{RemoteChange, SessionChange, Word, Written};
 use crate::ids::{CommitId, SessionId};
 
 /// One attempt to write to the store. It names the temporary refs, so no two attempts may be equal.
@@ -126,8 +126,14 @@ pub enum Decision {
     Nothing,
     /// The store is not as it was when the plan was computed.
     Moved,
-    /// The input of `git update-ref --stdin`, and what it moves.
-    Transaction { input: Vec<u8>, moves: Moves },
+    /// One or two calls of `git update-ref --stdin`, and what they move together.
+    Transaction {
+        /// When present, this must commit before Git receives `input`.
+        first: Option<Vec<u8>>,
+        /// The last transaction. Only this one can delete the temporary refs.
+        input: Vec<u8>,
+        moves: Moves,
+    },
 }
 
 /// What a plan wants of the ref of a session.
@@ -189,18 +195,60 @@ impl Written<'_> {
             self.ledger_commit().or(self.plan.merged())
         };
         let mut transaction = Transaction::new();
-        match ledger {
-            Some(new) => transaction.change(LEDGER_REF, Some(new), self.plan.base()),
-            // The rest was planned from this ledger, so it must still be there.
-            None => transaction.verify(LEDGER_REF, self.plan.base()),
-        }
-        for change in remote.into_iter().chain(kept.iter().copied()) {
+        // D72. Git moves a transaction's refs in no promised order. Give every
+        // new snapshot its ref before adding the entry that promises it.
+        let captures = ledger.is_some()
+            && self.plan.word() == Word::Records.as_str()
+            && sessions
+                .iter()
+                .any(|step| !step.is_done && step.new.is_some());
+        let remote_changes = || remote.into_iter().chain(kept.iter().copied());
+        let first = match ledger {
+            Some(new) if captures => {
+                let mut first = Transaction::new();
+                first.verify(LEDGER_REF, self.plan.base());
+                for step in &sessions {
+                    if !step.is_done && step.new.is_some() {
+                        first.change(&step.change.name, step.new, step.change.old.as_ref());
+                    }
+                }
+                transaction.change(LEDGER_REF, Some(new), self.plan.base());
+                Some(first.finish())
+            }
+            // D78. A merge takes content away. Its tombstone has to be in
+            // the ledger before any local or remote session ref can lose it.
+            Some(new)
+                if self.plan.merged().is_some()
+                    && (!kept.is_empty() || sessions.iter().any(|step| !step.is_done)) =>
+            {
+                let mut first = Transaction::new();
+                first.change(LEDGER_REF, Some(new), self.plan.base());
+                for change in remote_changes() {
+                    first.verify(&change.name, change.old.as_ref());
+                }
+                for step in &sessions {
+                    first.verify(&step.change.name, current.sessions.get(step.id));
+                }
+                transaction.verify(LEDGER_REF, Some(new));
+                Some(first.finish())
+            }
+            Some(new) => {
+                transaction.change(LEDGER_REF, Some(new), self.plan.base());
+                None
+            }
+            None => {
+                // The rest was planned from this ledger, so it must still be there.
+                transaction.verify(LEDGER_REF, self.plan.base());
+                None
+            }
+        };
+        for change in remote_changes() {
             transaction.change(&change.name, change.new.as_ref(), change.old.as_ref());
         }
         for step in &sessions {
             let name = &step.change.name;
-            if step.is_done {
-                // The rest was planned with this session in place. Another writer can move it until Git has its lock.
+            if step.is_done || (captures && step.new.is_some()) {
+                // Someone can have changed the session even between the two transactions.
                 transaction.verify(name, step.new);
             } else {
                 transaction.change(name, step.new, step.change.old.as_ref());
@@ -211,6 +259,7 @@ impl Written<'_> {
         }
         let moving = sessions.into_iter().filter(|step| !step.is_done);
         Decision::Transaction {
+            first,
             input: transaction.finish(),
             moves: Moves {
                 ledger: ledger.cloned(),
@@ -220,6 +269,20 @@ impl Written<'_> {
                     .map(|step| (step.id.clone(), step.new.cloned()))
                     .collect(),
             },
+        }
+    }
+
+    /// Updates the expected refs after the first of two transactions has
+    /// committed. A failure of the second is compared with this state.
+    pub fn after_first(&self, current: &mut Refs, moves: &Moves) {
+        if self.plan.merged().is_some() {
+            current.ledger.clone_from(&moves.ledger);
+        } else {
+            for (session, commit) in &moves.sessions {
+                if let Some(commit) = commit {
+                    current.sessions.insert(session.clone(), commit.clone());
+                }
+            }
         }
     }
 

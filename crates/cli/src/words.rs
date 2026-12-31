@@ -115,11 +115,19 @@ pub fn size(bytes: u64) -> String {
 
 /// A time to read, to the minute: `2026-09-29 17:39 UTC`.
 pub fn minute(time: Time) -> String {
+    format!("{} UTC", start_of(time, 16).replace('T', " "))
+}
+
+/// The day of a time in UTC, as `scan --since` takes it: `2026-09-29`.
+pub fn day(time: Time) -> String {
+    start_of(time, 10)
+}
+
+/// The first signs of a time as RFC 3339 writes it: `2026-09-29T17:39:12Z`. Every time that a record can hold has one.
+fn start_of(time: Time, signs: usize) -> String {
     let time = Moment::from_seconds(time.seconds()).map(Moment::to_rfc3339);
-    // `2026-09-29T17:39:12Z`. Every time that a record can hold is one of these.
     let time = time.unwrap_or_default();
-    let minute = time.get(..16).unwrap_or_default();
-    format!("{} UTC", minute.replace('T', " "))
+    time.get(..signs).unwrap_or_default().to_string()
 }
 
 /// A length of time in the two largest units that it has, rounded down: `2 h 5 min`.

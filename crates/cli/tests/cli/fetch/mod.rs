@@ -6,6 +6,7 @@ mod ended;
 mod held_back;
 mod refused;
 mod several;
+mod stalled;
 mod words;
 
 use std::fs;
@@ -365,4 +366,111 @@ fn a_branch_with_the_name_of_the_ledger_is_no_ledger() {
         ("merged".into(), ledger.as_str().into())
     );
     assert_eq!(pair.records().len(), 1);
+}
+
+// REQ-STORE-007, D96 point 10. Both receiving commands go through the same
+// transport. Every fetch into the store tidies before Git is allowed to write.
+// model: Store.ACommandFailsForAReason, Store.RefsNameWhatIsThere
+#[test]
+fn a_fetch_beside_an_empty_file_gets_through() {
+    use crate::processes::gits;
+    use crate::sync::Two;
+    for program in gits() {
+        for command in ["fetch", "sync"] {
+            let two = Two::sharing("ledger", program.clone());
+            two.a.did("codex:1", "first", 1, "HEAD");
+            two.sync(&two.a, &[], 0);
+            let read = git(&two.remote, &["rev-parse", &format!("{LEDGER_REF}:format")]);
+            let id = read.trim();
+            let store = two.b.store();
+            let empty = format!("{store}/objects/{}/{}", &id[..2], &id[2..]);
+            crate::write(&empty, b"");
+            let stale = format!("{store}/{LEDGER_REF}.lock");
+            crate::write(&stale, b"");
+            // Without locks all fixed names stay, and a lock in the way stops the fetch.
+            let mut no_lock = two.machine(&two.b);
+            no_lock.without_locks = true;
+            let ran = run_on(&[command, "origin"], &mut no_lock);
+            assert_eq!(ran.status, 2, "{}{}", ran.out, ran.err);
+            assert!(format!("{}{}", ran.out, ran.err).contains("repair --nothing-running"));
+            assert!(
+                no_lock.git.iter().all(|cmd| !cmd.contains(" fetch ")),
+                "{:?}",
+                no_lock.git
+            );
+            assert_eq!(fs::metadata(&empty).unwrap().len(), 0);
+            assert!(fs::exists(&stale).unwrap());
+            let mut machine = two.machine(&two.b);
+            let check = empty.clone();
+            machine.before_git = Some(Box::new(move |args| {
+                if args.contains(&"fetch") {
+                    assert!(!fs::exists(&check).unwrap() && !fs::exists(&stale).unwrap());
+                }
+            }));
+            let ran = run_on(&[command, "origin"], &mut machine);
+            assert_eq!(ran.status, 0, "{}{}", ran.out, ran.err);
+            assert!(machine.git.iter().any(|cmd| cmd.contains(" fetch ")));
+            assert_eq!(git(&store, &["cat-file", "-t", id]).trim(), "blob");
+            assert_eq!(two.b.run(&["verify", "--full"]).status, 0);
+        }
+    }
+}
+
+// REQ-INST-005, REQ-NFR-006. Git accepts the name but the register cannot
+// use it for a remote. Other enabled remotes still get their turn.
+#[test]
+fn a_remote_with_a_slash_is_named_even_beside_an_enabled_one() {
+    let pair = Pair::new("sha1");
+    let repo = &pair.here;
+    let name = "team/upstream";
+    git(&repo.code, &["remote", "add", name, &pair.remote]);
+    let before = repo.everything();
+    for command in ["share", "fetch", "sync"] {
+        let msg = repo.refused(&[command, name]);
+        assert!(
+            msg.contains(name) && msg.contains("cannot use") && msg.contains("'/'"),
+            "{msg}"
+        );
+        assert!(!msg.contains("no remote"), "{msg}");
+    }
+    assert_eq!(repo.everything(), before);
+
+    repo.configure("register.team/upstream.fetch", "true");
+    for origin in [false, true] {
+        if origin {
+            repo.configure("register.origin.fetch", "true");
+        }
+        for command in ["fetch", "sync"] {
+            let ran = repo.run(&[command]);
+            assert_eq!(ran.status, 2, "{ran:?}");
+            assert!(
+                ran.err.contains(name) && ran.err.contains("left out"),
+                "{ran:?}"
+            );
+            assert!(!ran.out.contains("No remote is enabled"), "{ran:?}");
+            let ran = repo.run(&[command, "--json"]);
+            assert_eq!(ran.status, 2, "{ran:?}");
+            let doc = ran.json();
+            let remotes = crate::sync::list(&doc, "remotes");
+            assert_eq!(remotes.len(), usize::from(origin), "{ran:?}");
+            assert!(crate::sync::text(&doc, "error").contains(name));
+            if origin {
+                assert_eq!(crate::sync::text(&remotes[0], "remote"), "origin");
+            }
+            let named = repo.run(&[command, "origin"]);
+            assert_eq!(named.status, 0, "{named:?}");
+            assert!(!named.err.contains(name));
+        }
+    }
+    repo.configure("register.team/upstream.fetch", "false");
+    assert_eq!(repo.run(&["fetch"]).status, 0);
+    assert_eq!(repo.run(&["sync"]).status, 0);
+    // A value that looks like a login is never repeated, even in a key typed by hand.
+    repo.configure(
+        "register.https://someone:neverprintme@example.test/x.fetch",
+        "true",
+    );
+    let ran = repo.run(&["fetch", "--json"]);
+    assert_eq!(ran.status, 2);
+    assert!(!ran.err.contains("neverprintme") && !ran.out.contains("neverprintme"));
 }

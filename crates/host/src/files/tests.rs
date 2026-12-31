@@ -343,3 +343,82 @@ fn the_mode_of_a_file_with_two_names_stays() {
     let _socket = std::os::unix::net::UnixListener::bind(&two).unwrap();
     assert!(!set_mode(&two, b"", 0o644).unwrap());
 }
+
+// REQ-CAPTURE-009, REQ-STORE-007, D85: both writers opened the shared lock probe before the file system told
+// either of them that it has no locks. Both give the probe up, and publish through separate, exclusive names.
+#[test]
+fn two_writers_that_find_no_locks_can_both_finish() {
+    let dir = Dir::new();
+    let at = dir.0.join("event");
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    for _ in 0..200 {
+        std::thread::scope(|scope| {
+            let write = |name: &str, arrived: Sender<()>, other: Receiver<()>| {
+                let own = Temporary::open(&at, |_| {
+                    arrived.send(()).unwrap();
+                    other
+                        .recv_timeout(std::time::Duration::from_secs(30))
+                        .unwrap();
+                    Ok(Locked::Unsupported)
+                })
+                .unwrap();
+                let filled = own.fill(name.as_bytes(), |_| Ok(())).unwrap();
+                let target = dir.0.join(name);
+                assert!(create(filled, &target).unwrap());
+                assert_eq!(fs::read(&target).unwrap(), name.as_bytes());
+                fs::remove_file(target).unwrap();
+            };
+            let (a, from_a) = channel();
+            let (b, from_b) = channel();
+            let other = scope.spawn(move || write("first", a, from_b));
+            write("second", b, from_a);
+            other.join().unwrap();
+        });
+        assert!(dir.names().is_empty());
+    }
+}
+
+// REQ-CAPTURE-009. A process ID comes again after the earlier writer died. None of those files is ours.
+#[test]
+fn a_killed_writer_cannot_take_the_name_of_the_next_one() {
+    let dir = Dir::new();
+    let previous = unique_name(TEMPORARY);
+    let (prefix, count) = previous.rsplit_once('.').unwrap();
+    let after = count.parse::<u64>().unwrap() + 1;
+    for n in after..after + 32 {
+        fs::write(dir.0.join(format!("{prefix}.{n}")), b"old").unwrap();
+    }
+    let target = dir.0.join("event");
+    let own = Temporary::write_apart(&target, b"new").unwrap();
+    assert!(create(own, &target).unwrap());
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    for n in after..after + 32 {
+        assert_eq!(
+            fs::read(dir.0.join(format!("{prefix}.{n}"))).unwrap(),
+            b"old"
+        );
+    }
+}
+
+// REQ-STORE-007, REQ-NFR-006. The importer gets an open private file at its beginning,
+// with no name at which a second writer could open it or find the transcript.
+#[test]
+fn an_import_has_no_name_and_preserves_every_byte() {
+    let dir = Dir::new();
+    let input = [0, 1, 2, 255, 0, 3].repeat(50_000);
+    let mut open = import_input(&dir.0, &input).unwrap();
+    assert!(dir.names().is_empty());
+    let info = open.metadata().unwrap();
+    assert!(info.is_file());
+    assert_eq!(info.mode() & 0o777, 0o600);
+    assert_eq!(info.nlink(), 0);
+    let mut got = vec![];
+    open.read_to_end(&mut got).unwrap();
+    assert_eq!(got, input);
+    let missing = dir.0.join("absent");
+    assert_eq!(
+        import_input(&missing, &input).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert!(dir.names().is_empty());
+}

@@ -1382,3 +1382,45 @@ fn a_git_that_never_answers_ends_with_the_group_of_its_hook() {
     hook.wait();
     assert_all_ended(&stalled, 1);
 }
+
+// REQ-SYNC-008, REQ-CAPTURE-008
+// model: AutoSync.ShownAsDoneIsDone
+#[test]
+fn the_marker_names_the_git_that_pushes() {
+    for way in ["direct", "script", "manager"] {
+        let sandbox = Sandbox::new();
+        let place = Place::new(&sandbox, way);
+        let repo = &place.repo;
+        repo.register(&["init", "--hooks", "files", "--no-agents"])
+            .ok();
+        let hooks = repo.common_dir().join("hooks");
+        if way != "direct" {
+            std::fs::rename(hooks.join("pre-push"), hooks.join("second")).unwrap();
+            let call = if way == "script" {
+                "sh .git/hooks/second \"$@\""
+            } else {
+                repo.git(&["config", "alias.manager", "!sh .git/hooks/second"]);
+                "git manager \"$@\" pre-push"
+            };
+            put_program(
+                &hooks.join("pre-push"),
+                format!("#!/bin/sh\n{call}\nexit $?\n"),
+            );
+        }
+        let mut git = repo.env.command("git", &repo.dir);
+        git.args(["push", "-q", "origin", "main"]);
+        let push = Started::new(git, b"");
+        let id = push.id();
+        push.wait().ok();
+        let events = std::fs::read_dir(repo.common_dir().join("register/events")).unwrap();
+        let markers: Vec<Json> = events
+            .map(|e| {
+                let bytes = std::fs::read_to_string(e.unwrap().path()).unwrap();
+                Json::parse(&bytes).unwrap()
+            })
+            .collect();
+        assert_eq!(markers.len(), 1, "{way}");
+        assert_eq!(markers[0].at("remote").text(), "origin");
+        assert_eq!(markers[0].at("pusher").number(), u64::from(id), "{way}");
+    }
+}

@@ -179,6 +179,11 @@ impl Ledger {
         self.records.values().filter(is_unknown).count()
     }
 
+    /// Whether any commit or session key occurs among records of unknown format.
+    pub fn has_unknown_keys(&self) -> bool {
+        !self.unknown.is_empty()
+    }
+
     /// True when a record of unknown format is about this commit: in the directory of the commit in any class, also one
     /// that this version does not know.
     pub fn has_unknown_format_of_commit(&self, commit: &CommitId) -> bool {
@@ -223,15 +228,26 @@ pub enum MergeError {
 
 impl fmt::Display for MergeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.describe(f, "git register")
+    }
+}
+
+impl MergeError {
+    /// Explain how to check the ledgers, using the name of the command that was run.
+    pub fn for_program<'a>(&'a self, program: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| self.describe(f, program))
+    }
+
+    fn describe(&self, f: &mut fmt::Formatter<'_>, program: &str) -> fmt::Result {
         match self {
             MergeError::Conflict(path) => write!(
                 f,
-                "the two ledgers have different content at {}, so one of them is damaged; run `git register verify`",
+                "the two ledgers have different content at {}, so one of them is damaged. Run `{program} verify`",
                 path.escape_debug()
             ),
             MergeError::Unsorted => write!(
                 f,
-                "the ledgers cannot be merged; please report this as a bug"
+                "the ledgers cannot be merged. Run `{program} verify` and report this as a bug"
             ),
         }
     }

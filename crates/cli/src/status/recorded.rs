@@ -63,12 +63,25 @@ impl Recorded {
 
 /// Counts what the ledger holds now. It opens every record when there are at most `limit`, and none otherwise.
 pub fn read<H: Host>(host: &mut H, layout: &Layout, limit: usize) -> Result<Recorded, StoreError> {
+    read_for(host, layout, limit, &mut [])
+}
+
+/// Read the local paths and the kept remote refs once, even with several remotes.
+pub(super) fn read_for<H: Host>(
+    host: &mut H,
+    layout: &Layout,
+    limit: usize,
+    remotes: &mut [super::remotes::Row],
+) -> Result<Recorded, StoreError> {
     let mut store = Store::new(host, layout, Limits::default());
     let Some((head, refs, is_settled)) = refs(&mut store)? else {
         return Ok(Recorded::default());
     };
     // From here on only commits are read, and they do not change.
     let paths = store.ledger_paths(&head)?;
+    for row in remotes {
+        row.compare(&mut store, &refs, &paths);
+    }
     let names = ByName::read(paths.iter().map(String::as_str));
     let names = names.map_err(|path| StoreError::Ledger {
         commit: head.clone(),

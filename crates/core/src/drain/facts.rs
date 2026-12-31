@@ -168,6 +168,11 @@ impl SessionFacts {
         &self.snapshot
     }
 
+    /// The first time in the transcript.
+    pub fn first(&self) -> Option<Time> {
+        self.times.map(|(first, _)| first)
+    }
+
     /// The last time in the transcript.
     pub fn last(&self) -> Option<Time> {
         self.times.map(|(_, last)| last)
@@ -181,6 +186,12 @@ impl SessionFacts {
     /// The absolute paths of the files that the session wrote.
     pub fn edited(&self) -> impl Iterator<Item = &str> {
         self.edits.iter().map(|edit| edit.path.as_str())
+    }
+
+    /// Work in a second worktree must be stated by an edit or the directory of a call.
+    pub(super) fn work_paths(&self) -> impl Iterator<Item = &str> {
+        self.edited()
+            .chain(self.calls.iter().filter_map(|call| call.cwd.as_deref()))
     }
 
     /// The session as the link decision takes it.
@@ -202,6 +213,11 @@ impl SessionFacts {
             calls: calls.collect(),
             last: self.last(),
         }
+    }
+
+    /// The session that started it, if its transcript names one.
+    pub fn parent(&self) -> Option<&SessionKey> {
+        self.parent.as_ref()
     }
 
     /// The bytes of the file, or none when the facts are too large to keep. Then the transcript is read again when they

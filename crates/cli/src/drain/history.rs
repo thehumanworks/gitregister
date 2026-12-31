@@ -22,9 +22,10 @@ const MAX_ARGUMENTS: usize = 64 * 1024;
 /// What an argument takes beside its path: the words before it, its end, and its place in the list.
 const PER_ARGUMENT: usize = 24;
 
-/// A commit as Git tells of it: its committer time, and the paths that it changed.
+/// A commit as Git tells of it: its committer time, its first parent if it has one, and the paths that it changed.
 struct Told {
     time: Time,
+    parent: Option<CommitId>,
     changed: BTreeSet<Vec<u8>>,
 }
 
@@ -32,12 +33,13 @@ struct Told {
 struct Open<'r> {
     event: EventName,
     commit: &'r CommitId,
+    parent: &'r Option<CommitId>,
     history: History,
     left: BTreeSet<&'r str>,
 }
 
 /// Answers for each event. One command tells what all the commits changed, and at most four tell of the history of all
-/// commits that are on one line of first parents.
+/// commits that are on one line of first parents, and of those that have their parent there: the ones that an amend replaced.
 pub fn histories(
     host: &mut impl Host,
     asks: &[Ask<'_>],
@@ -49,7 +51,12 @@ pub fn histories(
     let mut answers = BTreeMap::new();
     let mut open = Vec::new();
     for ask in asks {
-        let Some(Told { time, changed }) = told.get(ask.commit) else {
+        let Some(Told {
+            time,
+            parent,
+            changed,
+        }) = told.get(ask.commit)
+        else {
             answers.insert(ask.event, Err(Fault::Git));
             continue;
         };
@@ -57,6 +64,7 @@ pub fn histories(
         open.push(Open {
             event: ask.event,
             commit: ask.commit,
+            parent,
             history: History {
                 time: *time,
                 changed: BTreeMap::new(),
@@ -97,16 +105,20 @@ fn tell(host: &mut impl Host, open: &mut [Open<'_>]) -> Option<()> {
         let is_whole = most.is_none_or(|most| line.len() < most);
 
         let mut places: BTreeMap<&CommitId, usize> = BTreeMap::new();
+        // What was before a commit is the same for all that have its parent.
+        let mut beside: BTreeMap<&Option<CommitId>, usize> = BTreeMap::new();
         let mut changed: BTreeMap<&[u8], Vec<(usize, Time)>> = BTreeMap::new();
         for (place, id) in line.iter().enumerate() {
             let one = told.get(id)?;
             places.insert(id, place);
+            beside.insert(&one.parent, place);
             for path in &one.changed {
                 changed.entry(path).or_default().push((place, one.time));
             }
         }
         for one in open.iter_mut() {
-            let Some(own) = places.get(one.commit) else {
+            let own = places.get(one.commit).or_else(|| beside.get(one.parent));
+            let Some(own) = own else {
                 continue;
             };
             let before = |path: &str| {
@@ -176,10 +188,11 @@ fn changes(
         "--always",
         "--root",
         "--diff-merges=first-parent",
+        "--ignore-submodules=none",
         "-r",
         "--no-renames",
         "-z",
-        "--format=tformat:%H %ct",
+        "--format=tformat:%H %ct %P",
         match paths.is_empty() {
             true => "--no-patch",
             false => "--raw",
@@ -199,7 +212,7 @@ fn changes(
     read_changes(&printed)
 }
 
-/// Reads `<id> <time>` for each commit, with `:<modes, IDs and status>` and the path for each file. Each part ends with a
+/// Reads `<id> <time> <parents>` for each commit, with `:<modes, IDs and status>` and the path for each file. Each part ends with a
 /// zero byte, and a line feed can stand before one.
 fn read_changes(printed: &[u8]) -> Option<BTreeMap<CommitId, Told>> {
     let mut told = BTreeMap::new();
@@ -216,11 +229,18 @@ fn read_changes(printed: &[u8]) -> Option<BTreeMap<CommitId, Told>> {
             continue;
         }
         told.extend(last.take());
-        let (id, time) = std::str::from_utf8(part).ok()?.split_once(' ')?;
+        let mut words = std::str::from_utf8(part).ok()?.split(' ');
+        let (id, time) = (words.next()?, words.next()?);
+        // Without a parent there is nothing after the last space.
+        let parent = match words.next()? {
+            "" => None,
+            parent => Some(CommitId::new(parent)?),
+        };
         // Of a time that no record can have, only that it is late matters: no edit comes after it.
         let time = time.parse::<u64>().ok()?.min(MAX_TIME);
         let one = Told {
             time: Time::new(time)?,
+            parent,
             changed: BTreeSet::new(),
         };
         last = Some((CommitId::new(id)?, one));
@@ -240,6 +260,9 @@ fn ask(host: &mut impl Host, args: &[&str], stdin: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
+mod oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -252,21 +275,25 @@ mod tests {
     fn the_answer_of_git_is_read_whole_or_not_at_all() {
         let (a, b) = ("a".repeat(40), "b".repeat(40));
         let printed = format!(
-            "{a} 5\0\n:100644 100644 1 2 M\0x\ny\0:000000 100644 0 2 A\0:z\0{b} 99999999999999\0"
+            "{a} 5 {b} {a}\0\n:100644 100644 1 2 M\0x\ny\0:000000 100644 0 2 A\0:z\0{b} 99999999999999 \0"
         );
         let told = read_changes(printed.as_bytes()).unwrap();
         assert_eq!(told.len(), 2);
         assert_eq!(told[&id("a")].time, Time::new(5).unwrap());
+        assert_eq!(told[&id("a")].parent, Some(id("b")));
+        assert_eq!(told[&id("b")].parent, None);
         let paths: BTreeSet<Vec<u8>> = [b"x\ny".to_vec(), b":z".to_vec()].into();
         assert_eq!(told[&id("a")].changed, paths);
         assert_eq!(told[&id("b")].time, Time::new(MAX_TIME).unwrap());
         assert!(told[&id("b")].changed.is_empty());
         for broken in [
             ":100644 100644 1 2 M\0x\0".to_string(),
-            format!("{a} 5\0\n:100644 100644 1 2 M"),
+            format!("{a} 5 \0\n:100644 100644 1 2 M"),
             format!("{a}\0"),
-            format!("{a} -5\0"),
-            format!("{} 5\0", &a[1..]),
+            format!("{a} 5\0"),
+            format!("{a} 5 x\0"),
+            format!("{a} -5 \0"),
+            format!("{} 5 \0", &a[1..]),
         ] {
             assert!(read_changes(broken.as_bytes()).is_none(), "{broken:?}");
         }
@@ -283,10 +310,11 @@ mod tests {
             "--always",
             "--root",
             "--diff-merges=first-parent",
+            "--ignore-submodules=none",
             "-r",
             "--no-renames",
             "-z",
-            "--format=tformat:%H %ct",
+            "--format=tformat:%H %ct %P",
             "--raw",
         ];
         let commit = id("a");
@@ -299,7 +327,7 @@ mod tests {
             let mut host = FakeHost::new();
             let output = Output {
                 status: 0,
-                stdout: format!("{} 5\0", commit.as_str()).into_bytes(),
+                stdout: format!("{} 5 \0", commit.as_str()).into_bytes(),
                 stderr: Vec::new(),
             };
             let input = format!("{}\n", commit.as_str());

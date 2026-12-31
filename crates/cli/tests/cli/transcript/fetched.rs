@@ -374,3 +374,23 @@ fn a_transcript_that_the_code_repository_has_is_whole_in_the_store() {
     let found = plant::git_with(&two.b.store(), &["fsck", "--connectivity-only"], b"");
     assert!(!found.contains("missing"), "{found}");
 }
+
+// REQ-STORE-007, REQ-SYNC-007, D96 point 10. The fetch of a transcript also
+// writes in the store and must make room for what Git brings.
+// model: Store.ACommandFailsForAReason
+#[test]
+fn a_fetch_beside_an_empty_file_gets_through() {
+    for program in gits() {
+        let two = shared(program);
+        let expected = two.a.ok(&READ);
+        let id = two.session_on_remote(SESSION).unwrap();
+        let empty = format!("{}/objects/{}/{}", two.b.store(), &id[..2], &id[2..]);
+        crate::write(&empty, b"");
+        assert_eq!(prints(&two, &two.b, &FETCH), expected);
+        assert_eq!(
+            git(two.b.store(), &["cat-file", "-t", &id]).trim(),
+            "commit"
+        );
+        assert_eq!(two.b.run(&["verify", "--full"]).status, 0);
+    }
+}

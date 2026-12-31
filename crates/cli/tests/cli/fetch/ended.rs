@@ -19,6 +19,80 @@ fn content(pair: &Pair) -> (String, Vec<Option<Vec<u8>>>, Option<CommitId>) {
     (tree + &sessions, pair.left().1, pair.kept())
 }
 
+/// Count only the two extra walks required by D102 point 6 and M4-8 point 2b. The original
+/// bound still covers the walks before writing each ledger, the removal and all other calls.
+fn additional_checks(machine: &Disturbed, register: &str, start: &str, is_first: bool) -> usize {
+    let commands = |word: &str| {
+        machine
+            .git
+            .iter()
+            .enumerate()
+            .filter(|(_, command)| command.contains(word))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>()
+    };
+    let once = |word: &str| {
+        let found = commands(word);
+        assert_eq!(found.len(), 1, "{word}: {found:?}");
+        found[0]
+    };
+    let fetch = once(" fetch ");
+    let import = once(" fast-import ");
+    let prune = once(" gc ");
+    let asked = once("--batch-all-objects");
+    let updates = commands(" update-ref ");
+    assert_eq!(updates.len(), 3);
+    assert!(fetch < updates[0] && updates[0] < import && import < updates[1]);
+    assert!(updates[2] < prune && prune < asked);
+    assert!(machine.git[prune].contains("--prune=now"));
+    assert_eq!(commands(" ls-remote ").len(), 2);
+
+    // Before Git fetches, look in each directory once, including the loose objects' actual
+    // two-digit directories. The last call of the walk asks Git about temporary refs.
+    let store = format!("{register}/store.git");
+    let refs = format!("{store}/refs/register");
+    let objects = format!("{store}/objects");
+    let packs = format!("{objects}/pack");
+    let root = [store.clone(), refs.clone(), packs, objects.clone()];
+    let mut before = root.to_vec();
+    before.push(format!("{refs}/sessions"));
+    before.push(format!(
+        "{refs}/sessions/{}",
+        &session(1).id().as_str()[..2]
+    ));
+    if !is_first {
+        before.push(format!("{refs}/remotes"));
+        before.push(format!("{refs}/remotes/origin"));
+    }
+    for entry in fs::read_dir(format!("{start}/store.git/objects")).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+        if name.len() == 2 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            before.push(format!("{objects}/{name}"));
+        }
+    }
+    before.push(format!("{register}/signing"));
+    let listed = &machine.listed;
+    let first = listed.iter().position(|path| path == &store).unwrap();
+    let mut seen = listed[first..first + before.len()].to_vec();
+    seen.sort();
+    before.sort();
+    assert_eq!(seen, before);
+    assert!(machine.git[fetch - 1].ends_with(" refs/register/tmp"));
+    let extra = before.len() + 1;
+    assert_eq!(machine.of_git[fetch] - machine.of_git[fetch - 2] - 1, extra);
+
+    // After gc, Git's object list alone cannot reveal a crash report or an unfinished pack.
+    let last = listed.iter().rposition(|path| path == &store).unwrap();
+    assert_eq!(listed[last..last + root.len()], root);
+    // Only those listings and the update of the purge file separate the two Git calls.
+    assert_eq!(
+        machine.of_git[asked + 1] - machine.of_git[asked] - 1,
+        root.len() + 1
+    );
+    extra + root.len()
+}
+
 // REQ-SYNC-006, REQ-STORE-007: whatever call is the last one of a run, also those between the refs, `trusted` and the
 // setting, the next run leaves what one without an interruption leaves.
 fn interrupt_everywhere(is_first: bool, fault: Fault, words: [&str; 2]) {
@@ -47,8 +121,11 @@ fn interrupt_everywhere(is_first: bool, fault: Fault, words: [&str; 2]) {
     let mut machine = Disturbed::new(&pair.here.code);
     let one = pair.fetch_on(&mut machine, 0);
     let calls = machine.calls;
-    // A purge arrives: its file, a removal that asks the store, and a look at the remote after it.
-    assert!((40..280).contains(&calls), "{calls}");
+    let extra = additional_checks(&machine, &register, &start, is_first);
+    assert!(
+        (40..280).contains(&(calls - extra)),
+        "{calls} including {extra} additional checks"
+    );
     // What ends before a call has the disk of what ends after the one before it. So only a call with an input can also
     // end within.
     let every = (1..=calls).map(|at| (at, fault));
@@ -68,6 +145,10 @@ fn interrupt_everywhere(is_first: bool, fault: Fault, words: [&str; 2]) {
         let mut machine = Disturbed::new(&pair.here.code);
         machine.fault = Some((at, fault));
         let ran = run_on(&["fetch", "origin"], &mut machine);
+        assert!(machine.calls >= at, "never reached {fault:?} at {at}");
+        if fault == Fault::EndsWithin {
+            assert!(machine.with_input.contains(&at), "no input at {at}");
+        }
         assert!(
             [0, 2].contains(&ran.status),
             "{fault:?} at {at}: {}",

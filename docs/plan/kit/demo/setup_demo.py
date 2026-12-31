@@ -5,7 +5,7 @@
 #   python3 -I setup_demo.py <gitregister binary> <empty directory>
 #
 # Every transcript here is invented. The token in it is made up, so that the redaction has something to find.
-import datetime, json, os, subprocess, sys, time
+import datetime, json, os, shlex, subprocess, sys, time
 
 binary, world = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 if os.path.exists(world) and os.listdir(world):
@@ -13,16 +13,19 @@ if os.path.exists(world) and os.listdir(world):
 home, repo = os.path.join(world, "home"), os.path.join(world, "tinycache")
 projects = os.path.join(home, ".claude", "projects", "tinycache")
 os.makedirs(projects)
+os.mkdir(os.path.join(world, "tmp"), 0o700)
 open(os.path.join(home, "gitconfig"), "w").close()
 env = {
     "PATH": os.environ["PATH"], "HOME": home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.path.join(home, "gitconfig"),
+    "GIT_ALLOW_PROTOCOL": "file", "TMPDIR": os.path.join(world, "tmp"), "LC_ALL": "C", "TZ": "UTC",
+    "GIT_CEILING_DIRECTORIES": world, "XDG_CONFIG_HOME": os.path.join(home, ".config"),
     "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GIT_AUTHOR_NAME": "Sam Demo", "GIT_AUTHOR_EMAIL": "sam@example.com",
     "GIT_COMMITTER_NAME": "Sam Demo", "GIT_COMMITTER_EMAIL": "sam@example.com",
 }
 
 
 def run(*args, cwd=None, stdin=None, check=True):
-    done = subprocess.run(args, cwd=cwd or repo, env=env, input=stdin, capture_output=True, text=True)
+    done = subprocess.run(args, cwd=cwd or repo, env=env, input=stdin, capture_output=True, text=True, timeout=180)
     if check and done.returncode != 0:
         sys.exit("failed: %s\n%s%s" % (" ".join(args), done.stdout, done.stderr))
     return done.stdout.strip()
@@ -115,12 +118,20 @@ def hook_command(event):
 def event(name, session, **more):
     d = {"session_id": session.sid, "transcript_path": session.path, "cwd": repo, "hook_event_name": name}
     d.update(more)
-    subprocess.run(["sh", "-c", hook_command(name)], cwd=repo, env=env, input=json.dumps(d), capture_output=True, text=True)
+    run("sh", "-c", hook_command(name), stdin=json.dumps(d))
 
 
 def settle():
-    time.sleep(4)
-    run(binary, "drain", check=False)
+    # Hooks may have started a background drain. Make the next read a barrier,
+    # including after an amend, before writing any more synthetic events.
+    deadline = time.monotonic() + 180
+    while True:
+        run(binary, "drain")
+        if not json.loads(run(binary, "show", "HEAD", "--json"))["queueNotRead"]:
+            return
+        if time.monotonic() >= deadline:
+            sys.exit("the event queue did not settle")
+        time.sleep(0.25)
 
 
 CACHE_1 = '''"""A small cache that forgets the entry used least recently."""
@@ -285,7 +296,7 @@ with open(os.path.join(world, "env.sh"), "w") as f:
     f.write("# source this file: the demo's own HOME and Git settings, so that nothing of yours is read or changed\n")
     for key in sorted(env):
         if key != "PATH":
-            f.write("export %s='%s'\n" % (key, env[key]))
-    f.write("export PATH='%s':\"$PATH\"\n" % os.path.dirname(binary))
-    f.write("cd '%s'\n" % repo)
-print("\nready: . %s" % os.path.join(world, "env.sh"))
+            f.write("export %s=%s\n" % (key, shlex.quote(env[key])))
+    f.write("export PATH=%s:\"$PATH\"\n" % shlex.quote(os.path.dirname(binary)))
+    f.write("cd %s\n" % shlex.quote(repo))
+print("\nready: . %s" % shlex.quote(os.path.join(world, "env.sh")))

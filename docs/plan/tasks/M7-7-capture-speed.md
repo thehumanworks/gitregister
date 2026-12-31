@@ -33,3 +33,23 @@ Must not change: formats, `docs/**` but the report, `crates/cli/src/{sync,drain,
 
 ## Second pass (2026-12-28)
 By an agent with a fresh context, from the committed first pass (DECISIONS D98). `crates/host/src/reader.rs` and its tests are in the list of files now; the patch at the end of the first report is approved in its idea: inside a large answer the reader lets the pipe fill before it reads, never in a small one, never without a bound, and never after Git has ended or failed. `verification/mutants-accepted.txt` stays as it is.
+
+## Remaining capture costs (31 December)
+
+The [full-size Linux trial](../reports/verification-integration.md#an-open-session-in-the-drain-fixture)
+missed the 2 s limit for both capture paths. In addition to the files
+above, the measured work includes the Claude reader in
+`crates/adapters/src`, its tests and its caller
+`crates/cli/src/import/read.rs`. Looking up a session ID alone built a
+complete index of calls and replies. Check the result and every error
+against the existing reader, including line limits, sub-agents,
+compressed input and the other formats. Keep the complete index when
+it supplies evidence. Preserve the detector and provider contracts.
+
+Measure how much Git spends unpacking and compressing the same objects
+again. Check the two supported Git versions, store contents, repeat
+captures, interrupted writes, disk and memory costs. Preserve D102,
+the existing object and ref sequence, the complete input to Git and
+the checks before every write. Any change to Git arguments belongs in
+§5.1 of the architecture with a command test. The timing limits and
+the scope exclusions above still apply.

@@ -8,6 +8,7 @@ use crate::fixture::ids;
 use crate::measure::{Bench, What, Whose, print, time};
 use crate::place::{Error, Place, Programs, read, write};
 use crate::size::{Kind, key};
+use crate::transcript::{Claude, generic};
 
 const SHOW: Duration = Duration::from_millis(100);
 const LINK: Duration = Duration::from_millis(100);
@@ -54,6 +55,17 @@ pub fn run(bench: &mut Bench, dir: &Path, programs: &Programs) -> Result<(), Err
     bench.command("sessions", None, &["sessions"])?;
     bench.command("log -n 10", None, &["log", "-n", "10"])?;
     bench.command("log", None, &["log"])?;
+    bench.command("stats", None, &["stats"])?;
+    bench.command(
+        "export <range of 10>, Agent Trace",
+        None,
+        &["export", &near, "--format", "agent-trace"],
+    )?;
+    bench.command(
+        "check <range of 10>, linked",
+        None,
+        &["check", "--policy", "linked", &near],
+    )?;
     bench.command("transcript, 1 MiB", None, &["transcript", &key(0)])?;
     bench.command("status", None, &["status"])?;
     bench.command("doctor", None, &["doctor"])?;
@@ -68,9 +80,65 @@ pub fn run(bench: &mut Bench, dir: &Path, programs: &Programs) -> Result<(), Err
     bench.command("resolve <commit>", None, &["resolve", &ids[0]])?;
 
     verify(bench, &ids)?;
+    // These measurements change only the disposable copy, after all the runs
+    // whose counts must match the reference fixture.
+    later_commands(bench, &ids[0])?;
     absent(bench, dir, programs)
-    // A command that lands later gets a line here, such as:
-    // bench.command("stats", None, &["stats"])?;
+}
+
+/// The scan sees an actual agent file. Each purge gets its own new capture.
+/// Exclude their preparation from both the clock and the Git process count.
+fn later_commands(bench: &mut Bench, first: &str) -> Result<(), Error> {
+    let place = bench.place.quietly();
+    Claude::new(&place.home(), &place.code, 31, 1024 * 1024)?;
+    bench.command(
+        "scan, one 1 MiB session, dry run",
+        None,
+        &["scan", "--since", "all", "--dry-run"],
+    )?;
+    let file = place.root.join("record.jsonl");
+    let what = What {
+        name: "purge, one new local session, remote on this disk",
+        bound: None,
+        whose: Whose::Foreground,
+    };
+    bench.measure(what, |place, run| {
+        let session = format!("remove-{run}");
+        write(&file, generic("perf-agent", &session, run as u64 + 1, 4096))?;
+        place.quietly().ask(&["import", e2e::text(&file)])?;
+        let key = format!("perf-agent:{session}");
+        time(place, place.register_command(&["purge", &key]))
+    })?;
+
+    // M7-5 item 93. No matching call lets the search stop at the first file.
+    let parent = "family";
+    write(&file, generic("perf-agent", parent, 11, 4096))?;
+    place.ask(&["import", e2e::text(&file)])?;
+    place.ask(&["link", first, "perf-agent:family"])?;
+    for child in 1..=99 {
+        let name = format!("child-{child}");
+        let body = generic("perf-agent", &name, child, 4096);
+        write(&file, body.replacen('}', r#","parent":"family"}"#, 1))?;
+        place.ask(&["import", e2e::text(&file)])?;
+    }
+    let listed = e2e::Json::parse(&place.ask(&["sessions", "--json"])?)?;
+    let family = listed
+        .at("sessions")
+        .items()
+        .iter()
+        .find(|entry| entry.at("key").text() == "perf-agent:family");
+    if family
+        .and_then(|entry| entry.get("started"))
+        .map(|n| n.number())
+        != Some(99)
+    {
+        return Err("the measurement needs a session with 99 children".to_string());
+    }
+    bench.command(
+        "why, one linked family with 99 sub-agents",
+        None,
+        &["why", "part-000/file-00000.txt:1"],
+    )
 }
 
 /// `verify` of what is new and of everything. What it notes about the last good check is put back before each run.

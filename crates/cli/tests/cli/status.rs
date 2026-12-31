@@ -9,7 +9,8 @@ use register_host::{Applied, Host, Locked, Repo, Store};
 use register_kernel::names::LEDGER_REF;
 
 use crate::disturbed::Disturbed;
-use crate::drain::commits::BEGIN;
+use crate::drain::commits::{BEGIN, made};
+use crate::drain::scenarios::of_codex;
 use crate::drain::{CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name, spoke};
 use crate::machines::{fake, layout, printed, watched};
 use crate::make::{adding, entry, link, redacted, session, snapshot, void};
@@ -53,7 +54,7 @@ fn without_a_register_every_row_is_there() {
         ran.out,
         "{\"store\":null,\"isStoreDamaged\":false,\"capture\":{\"isPaused\":false,\"hasAgentHooks\":false},\
          \"recorded\":{\"sessions\":0,\"sessionsWithoutTranscript\":0,\"sessionsWithOlderTranscript\":0,\"links\":0,\"withdrawn\":0,\"newerFormat\":0,\"recordsNotOpened\":0,\"lowerBounds\":[]},\
-         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"sessionEvents\":0,\"commitEvents\":0,\"rewriteEvents\":0,\"triedAgain\":0,\"waitingForTranscript\":0,\"lowerBounds\":[]},\"drain\":null,\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]},\"purgingHere\":0,\"remotes\":[]}\n"
+         \"waiting\":{\"events\":0,\"failed\":0,\"otherEntries\":0,\"sessionEvents\":0,\"commitEvents\":0,\"rewriteEvents\":0,\"pushEvents\":0,\"triedAgain\":0,\"waitingForStateFile\":0,\"waitingForTranscript\":0,\"lowerBounds\":[]},\"drain\":null,\"lastFailure\":null,\"disk\":{\"bytes\":0,\"lowerBounds\":[]},\"purgingHere\":0,\"remotes\":[]}\n"
     );
     assert_eq!(fixture.everything(), before);
 }
@@ -356,6 +357,7 @@ fn entries_that_are_no_events_are_counted_apart() {
         .unwrap();
     let (out, numbers, bounds) = status(&host);
     assert_eq!(row(&out, "waiting"), "at least 1 event, 0 failed");
+    assert!(out.contains(", at least 0 of pushes"), "{out}");
     let line = "(at least 100,000 other entries in the directory of the events are not counted)\n";
     assert!(out.contains(&format!("\n              {line}")), "{out}");
     assert_eq!(numbers, [1, 0, 100_000]);
@@ -365,7 +367,9 @@ fn entries_that_are_no_events_are_counted_apart() {
         "sessionEvents",
         "commitEvents",
         "rewriteEvents",
+        "pushEvents",
         "triedAgain",
+        "waitingForStateFile",
         "waitingForTranscript",
     ];
     let names = names.map(|name| Json::String(name.to_string()));
@@ -504,7 +508,7 @@ fn the_events_that_wait_are_told_apart() {
 
     // What a newer version remembers of the events is not known, and is not told as nothing.
     let tried = format!("{}/state/tried", fixture.register());
-    write(&tried, b"{\"t\":\"tried\",\"v\":2}");
+    write(&tried, b"{\"t\":\"tried\",\"v\":3}");
     let ran = fixture.run(&["status"]);
     let rows = waiting_rows(&ran.out);
     assert_eq!(
@@ -520,9 +524,105 @@ fn the_events_that_wait_are_told_apart() {
     );
 }
 
+// REQ-QUERY-009, REQ-CAPTURE-008 (DECISIONS D102): events that stay because of the state file of their session are told with the
+// reason, until a drain can write the file.
+#[test]
+fn a_state_file_that_cannot_be_written_is_told() {
+    let fixture = Fixture::with_store("sha1");
+    let sessions = [codex(CODEX_ID), claude(CLAUDE_ID)];
+    let transcripts = [
+        fixture.place("c/s.jsonl", CODEX),
+        fixture.of_agent("p/late.jsonl"),
+    ];
+    let told = |number: usize, at: u64, phase| {
+        let (session, transcript) = (&sessions[number], &transcripts[number]);
+        spoke(&fixture.code, BEGIN + at, phase, session, transcript)
+    };
+    let drain = |seconds: u64, unwritten| {
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.now = (BEGIN + seconds) * 1_000_000_000;
+        machine.unwritten = unwritten;
+        fixture.drain_with(&mut machine);
+    };
+    let waits = || {
+        let before = fixture.everything();
+        let json = fixture.run(&["status", "--json"]).json();
+        assert_eq!(member(&json, "waiting.lowerBounds"), &Json::Array(vec![]));
+        let out = fixture.run(&["status"]).out;
+        assert_eq!(fixture.everything(), before);
+        // Nothing of the log but the number and the last failure is shown.
+        assert!(!out.contains(sessions[0].id().as_str()), "{out}");
+        let rows = waiting_rows(&out).into_iter().map(str::to_string);
+        (
+            number(&json, "waiting.waitingForStateFile"),
+            rows.collect::<Vec<_>>(),
+        )
+    };
+    let one = "1 event waits because the state file of its session cannot be written";
+    let two = "2 events wait because the state files of their sessions cannot be written";
+
+    fixture.queue(1, told(0, 12, Phase::Start));
+    // Before a drain has run, nobody knows.
+    assert_eq!(waits().0, 0);
+    drain(60, Some("/state/sessions/"));
+    let (number, rows) = waits();
+    assert_eq!(number, 1);
+    assert_eq!(
+        rows,
+        [
+            "1 event, 0 failed",
+            "1 of sessions, 0 of commits, 0 of rewrites",
+            one
+        ]
+    );
+    // It was not tried and is never set aside, however often that is so.
+    fixture.queue(2, told(1, 61, Phase::Start));
+    for at in [70, 80, 90] {
+        drain(at, Some("/state/sessions/"));
+    }
+    let (number, rows) = waits();
+    assert_eq!((number, rows[2].as_str()), (2, two));
+    assert_eq!(rows.len(), 3, "{rows:?}");
+
+    drain(100, None);
+    let empty = "0 events, 0 failed".to_string();
+    assert_eq!(waits(), (0, vec![empty]));
+    // The next event of the session does not wait for the file that was written since.
+    fixture.queue(3, told(0, 95, Phase::Start));
+    assert_eq!(waits().0, 0);
+}
+
+// REQ-QUERY-009, REQ-CAPTURE-008 (DECISIONS D102): only the marker of a commit names a session, and the state file of that session
+// cannot be written. Then only the commit stays, and it is told with the same reason.
+#[test]
+fn a_commit_that_waits_for_a_state_file_is_told() {
+    let fixture = Fixture::with_store("sha1");
+    let commit = fixture.commit(60, &["x"]);
+    let text = fixture.told(CODEX, &commit);
+    let text = text.replace("/work/garden", &fixture.code);
+    fixture.place(&of_codex(CODEX_ID), text);
+    let marker = [("codex", Some(CODEX_ID))];
+    fixture.queue(1, made(&fixture.code, 60, &commit, &marker));
+    for (seconds, unwritten, expected) in [(3650, Some("/state/sessions/"), 1), (3660, None, 0)] {
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.now = (BEGIN + seconds) * 1_000_000_000;
+        machine.unwritten = unwritten;
+        fixture.drain_with(&mut machine);
+        let json = fixture.run(&["status", "--json"]).json();
+        for key in ["events", "commitEvents", "waitingForStateFile"] {
+            assert_eq!(number(&json, &format!("waiting.{key}")), expected, "{key}");
+        }
+        assert_eq!(number(&json, "waiting.waitingForTranscript"), 0);
+        let out = fixture.run(&["status"]).out;
+        let row = "1 event waits because the state file of its session cannot be written";
+        assert_eq!(waiting_rows(&out).contains(&row), expected == 1, "{out}");
+        assert_eq!(fixture.links(&commit).len(), 1);
+    }
+}
+
 // REQ-QUERY-009: the whole of what is asked when nothing was recorded yet.
 #[test]
-fn an_empty_register_costs_one_question() {
+fn an_empty_register_costs_one_question_per_repository() {
     let mut host = FakeHost::new();
     let store = "/code/.git/register/store.git";
     host.write_file_atomic(&format!("{store}/HEAD"), b"ref: refs/heads/main\n")
@@ -532,6 +632,13 @@ fn an_empty_register_costs_one_question() {
         "--format=%(objectname) %(objecttype)",
         "refs/register/ledge[r]",
     ];
+    let config = [
+        "config",
+        "--get-regexp",
+        "-z",
+        r"^register\..*\.(share|fetch|commits)$",
+    ];
+    host.expect(Call::git(Repo::Code, &config, b""), printed(""));
     host.expect(Call::git(Repo::Store, &args, b""), printed(""));
     let mut machine = fake(host, Ok(layout()));
     let ran = run_on(&["status"], &mut machine);

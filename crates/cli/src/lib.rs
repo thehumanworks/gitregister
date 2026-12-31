@@ -18,6 +18,7 @@
 mod advice;
 mod antigravity;
 mod blame;
+mod check;
 mod code;
 mod config;
 mod content;
@@ -47,6 +48,8 @@ mod real_paths;
 mod redact;
 mod repair;
 mod resolve;
+pub mod scan;
+mod scrub;
 pub mod serve;
 pub mod sessions;
 mod share;
@@ -60,6 +63,7 @@ pub mod table;
 mod transcript;
 mod uninstall;
 mod verify;
+mod version;
 mod view;
 mod why;
 mod words;
@@ -84,8 +88,7 @@ use parse::{Request, UsageError, Value, parse};
 use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
 use words::{repeated, without_login};
 
-/// The version of the program.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use version::VERSION;
 
 /// How the program was started.
 pub struct Start<'a> {
@@ -104,7 +107,9 @@ pub fn runs_in_background(arguments: &[OsString]) -> bool {
         let action = request.command.map(|command| command.action);
         action == Some(Action::Drain) && !request.has(&HELP) && !request.has(&table::VERSION)
     };
-    hook::call(arguments).is_some() || parse(COMMANDS, arguments).as_ref().is_ok_and(is_drain)
+    hook::call(arguments).is_some()
+        || sync::auto::call(arguments).is_some()
+        || parse(COMMANDS, arguments).as_ref().is_ok_and(is_drain)
 }
 
 /// Runs a command and gives the exit status. `open` gives the machine as seen from the working directory, after going
@@ -119,10 +124,19 @@ pub fn run<M: Machine>(
         hook::run(&call, open);
         return Status::Done as u8;
     }
+    if let Some(call) = sync::auto::call(start.arguments) {
+        if let Ok(mut machine) = open(&[]) {
+            sync::auto::after_push(&mut machine, call);
+        }
+        return Status::Done as u8;
+    }
     let program = name_of(start.called);
     let mut out = log::Out::new(out);
     let (answer, request) = match parse(COMMANDS, start.arguments) {
-        Ok(request) => (answer(&request, program, start, open, &mut out), request),
+        Ok(request) => {
+            let answer = answer(&request, program, start, open, &mut out, err);
+            (answer, request)
+        }
         Err(refused) => (refuse(&refused.error, program), refused.request),
     };
     // The help is text whatever else is asked for.
@@ -149,6 +163,7 @@ fn answer<M: Machine>(
     start: &Start<'_>,
     open: impl FnOnce(&[&Path]) -> Result<M, HostError>,
     out: &mut log::Out<'_>,
+    err: &mut dyn Write,
 ) -> Answer {
     let is_whole = request.has(&table::EVERY) || request.has(&table::EVERY_SHORT);
     if request.has(&HELP) {
@@ -158,7 +173,7 @@ fn answer<M: Machine>(
         let version = Json::String(VERSION.to_string());
         return Answer {
             json: vec![("version".to_string(), version)],
-            ..Answer::done(vec![Safe::escape(&format!("gitregister {VERSION}"))])
+            ..Answer::done(vec![Safe::escape(&version::label())])
         };
     }
     let Some(command) = request.command else {
@@ -191,6 +206,15 @@ fn answer<M: Machine>(
             };
             verify::run(machine, &asked, program)
         }),
+        Action::Check => with_register(machine(), program, |machine| {
+            let asked = check::Asked {
+                range: range(request),
+                policies: texts(request.values(&table::POLICY)),
+                fetch: request.has(&table::FETCH),
+                as_json: request.has(&JSON),
+            };
+            check::run(machine, &asked, program)
+        }),
         Action::Repair => with_register(machine(), program, |machine| {
             repair::run(machine, request.has(&table::NOTHING_RUNNING), program)
         }),
@@ -201,6 +225,17 @@ fn answer<M: Machine>(
                 format: text(request.values(&table::FORMAT).next()),
             };
             import::run(machine, &asked, program)
+        }),
+        Action::Scan => with_register(machine(), program, |machine| {
+            let asked = scan::Asked {
+                since: text(request.values(&table::SINCE).next()),
+                is_dry: request.has(&table::DRY_SCAN),
+            };
+            // Whoever waits should know why.
+            let tell = |line: &str| {
+                let _ = writeln!(err, "{}", Safe::escape(&format!("gitregister: {line}")));
+            };
+            scan::run(machine, &asked, tell, program)
         }),
         Action::Link => with_register(machine(), program, |machine| {
             let (commit, session) = pair(request);
@@ -352,9 +387,7 @@ fn answer<M: Machine>(
                 accept: request.has(&table::ACCEPT),
                 restore: request.has(&table::RESTORE),
             };
-            up_to_date(machine, program, false, |machine, _| {
-                sync::command::run(machine, &asked, Limits::default(), program)
-            })
+            sync::command::run(machine, &asked, Limits::default(), program)
         }),
         Action::Forge => with_register(machine(), program, |machine| match forge_asked(request) {
             Ok(OfForge::Sync(asked)) => up_to_date(machine, program, true, |machine, _| {
@@ -365,6 +398,14 @@ fn answer<M: Machine>(
                 forge::comment(machine, &asked, program)
             }),
             Err(problem) => Answer::failed(format!("{problem} Run '{program} help forge'.")),
+        }),
+        Action::Scrub => with_register(machine(), program, |machine| {
+            let is_dry = request.has(&table::DRY_RUN);
+            let scrub = |machine: &mut M| scrub::run(machine, file(request), is_dry, program);
+            match is_dry {
+                true => scrub(machine),
+                false => up_to_date(machine, program, false, |machine, _| scrub(machine)),
+            }
         }),
         Action::Purge => with_register(machine(), program, |machine| {
             let asked = purge::Asked {
@@ -604,9 +645,7 @@ fn up_to_date<M: Machine>(
     let mut answer = command(machine, is_read);
     // Where the register went meanwhile nothing waits.
     if !is_read && place::no_register(machine, program).is_none() {
-        answer.notes.push(format!(
-            "the events that wait could not be handled now, so what they tell of is not in this answer. Run '{program} status' to see what waits."
-        ));
+        answer.notes.push(not_read(program));
     }
     // A command that failed has no document of its own, only an error.
     if has_document && !answer.json.is_empty() {
@@ -614,6 +653,13 @@ fn up_to_date<M: Machine>(
         answer.json.push(member);
     }
     answer
+}
+
+/// The words beside an answer that lacks what waits in the queue.
+fn not_read(program: &str) -> String {
+    format!(
+        "the events that wait could not be handled now, so what they tell of is not in this answer. Run '{program} status' to see what waits."
+    )
 }
 
 /// The answer of `gitregister help`.
