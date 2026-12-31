@@ -34,6 +34,44 @@ had the proposed JSON changes. Run the checked-in tests with
 cargo test --offline --locked -p register-adapters --test claude --test claude_properties
 ```
 
+### Finding line ends and JSON string boundaries
+
+The [line reader](../../../crates/core/src/json/mod.rs) keeps the
+line feed, including in malformed input. Both the adapters and the
+redactor use it. For a JSON string the search still stops at the
+first quote, backslash or control byte. The loop checks the first
+16 bytes individually for short keys. It can then compare whole
+16-byte blocks before locating the exact offset. Formatting, escapes,
+input limits and errors are unchanged.
+
+Twelve alternating passes over the same generated Claude text measured
+97.41 ms of CPU time at the median for splitting and parsing originally
+and 61.96 ms with the new search. A trial with short keys exposed a
+regression in a version that read a whole block first. On batches of
+300,000 short objects it took 324.0 ms against 316.6 ms. Checking
+the first bytes individually brought that to 303.4 ms.
+
+The original and revised readers gave the same digest for 100,000
+generated inputs including malformed bytes, custom literals,
+environment values and small limits. The comparison covered JSON
+values, locations, errors, transcript bytes, findings and line counts.
+It included 37,491 valid inputs, 154,456 findings and 991 refusals.
+Both digests were
+`0cf18f0307e19f34ceb0adea013c01ac4b39698d3f819bf37f8bea4ed675bcfd`.
+
+All 19 [JSON tests](../../../crates/core/tests/json.rs) passed in
+a focused build. A deliberately missed prefix exposed a gap in the
+first test. The revised test covers offsets zero through 64 and
+caught that change, a lost control check and changes to the block
+comparison. The line test also caught a changed separator.
+
+The two `|` to `^` mutations in the string byte predicate are
+equivalent. A byte cannot be both a quote and a backslash and each
+of those values exceeds 31. Checking all 256 possible bytes against
+the scalar predicate gave the same result for each mutation. This
+argument does not apply to the aggregation across a block, which
+can contain several matches.
+
 ## Second pass (2026-12-28)
 
 The search for secrets finds what it found before; I found no place that the one pass misses. Reading the whole ledger now takes 0.50 to 0.53 of the time before the packet (`sessions` 2.68 to 1.41 s, `transcript` 2.65 to 1.34 s, the second with the Git 2.43.0 of the host), because the reader of Git's answers now pauses in large ones. A transcript of 30 MiB is captured in 1.3 to 1.65 s with the Git of the dev shell. **With the Git 2.43.0 of the host (Ubuntu) it takes 1.9 to 2.4 s**, so there the bound of 2 s is met only in part.

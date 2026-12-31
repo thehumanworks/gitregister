@@ -14,6 +14,37 @@ pub use locate::{Located, Member, Shape, locate};
 pub use parse::parse;
 pub use write::{write, write_string};
 
+/// Transcript lines, including their line feeds. A line need not be UTF-8.
+pub fn lines(mut input: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        if input.is_empty() {
+            return None;
+        }
+        let end = before(input, |&byte| byte == b'\n').saturating_add(1);
+        let (line, rest) = input.split_at_checked(end).unwrap_or((input, &[]));
+        input = rest;
+        Some(line)
+    })
+}
+
+/// Number of bytes before the first match. Look byte by byte in the first
+/// block for short keys and values. After that test a whole block at once
+/// so the compiler can use vector comparisons, then locate the first match.
+fn before(input: &[u8], matches: impl Fn(&u8) -> bool) -> usize {
+    let (start, mut rest) = input.split_at_checked(16).unwrap_or((input, &[]));
+    if let Some(at) = start.iter().position(&matches) {
+        return at;
+    }
+    while let Some((block, after)) = rest.split_first_chunk::<16>() {
+        if block.iter().fold(false, |any, byte| any | matches(byte)) {
+            break;
+        }
+        rest = after;
+    }
+    let skipped = input.len().saturating_sub(rest.len());
+    skipped.saturating_add(rest.iter().position(matches).unwrap_or(rest.len()))
+}
+
 /// A JSON value that loses nothing of its input but whitespace and the way strings were escaped.
 ///
 /// Dropping, cloning and comparing a value are recursive. That is safe because `parse` gives no value deeper than
