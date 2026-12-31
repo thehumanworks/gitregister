@@ -22,7 +22,7 @@ release. The [product requirements](../spec/PRODUCT.md) and
 | [x] | M7-2, M7-3, M7-6, INST and TOOL. Manual pages, user guides, version and offline install paths | `aeb7961`, [install guide](../user/getting-started.md), [changelog](../../CHANGELOG.md), [release decisions](reports/M7-6-release.md). |
 | [x] | M7-4, NFR. Linux compatibility and lock inheritance | [Linux report](reports/M7-4-linux.md), `c21e7dc`. Earlier macOS evidence is dated separately. |
 | [x] | V-1 through V-3. Separate proofs and model checking | [Kani harnesses](../../verification/proofs/), [model catalogue](../../verification/models.txt). Unbounded K2 and K3 (VER-006) are a stretch goal. |
-| [ ] | M7-1, M7-7 and M7-8, NFR. Performance measurements and sync | [Performance fixture](../../tests/perf/) expanded in `7362e5d`. [Earlier measurements](../perf/REPORT.md). [One-link sync](reports/M7-8-sync-ledger.md) reuses a matching ledger under lock (`7d419cd`). On both Gits one-link sync read two full trees instead of three. The full-scale target needs measurement on an idle host. |
+| [ ] | M7-1, M7-7 and M7-8, NFR. Performance measurements and sync | [Performance fixture](../../tests/perf/) expanded in `7362e5d`. [Earlier measurements](../perf/REPORT.md). [One-link sync](reports/M7-8-sync-ledger.md) reuses a matching ledger under lock (`7d419cd`). On both Gits one-link sync read two full trees instead of three. The [quiet trials](reports/verification-integration.md#quiet-hook-and-ledger-trials) met the hook and ledger limits. The three 30 MiB timings remain open. |
 | [x] | M7-5. Hardening and drain observations | [All 143 dispositions](reports/M7-5-closeout.md) distinguish fixes from measured costs, retained limits and host trials. [Drain report](reports/M7-5-drain.md) includes grouping, retries, waiting counts and memory cost. |
 
 ## Integration provenance
@@ -240,6 +240,13 @@ targets GitHub `main`. No GitLab branch was pushed.
   and five ledger measurements with bounds all missed them under load.
   The report now identifies the actual sample count and the checkout
   used to collect facts separately from the measured program's version.
+- [x] [Quiet hook and ledger trials](reports/verification-integration.md#quiet-hook-and-ledger-trials).
+  With `1a52120`, all nine Git hook measurements and all five
+  REQ-NFR-005 measurements met their p95 limits on the reference
+  SHA-1 fixture. One-link sync took 6.50 s at the median.
+- [ ] [Large capture and drain timings](reports/verification-integration.md#an-open-session-in-the-drain-fixture).
+  The first full-size attempt missed three bounds before an open
+  synthetic session held up a later marked commit.
 - [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97` and `949a734`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
