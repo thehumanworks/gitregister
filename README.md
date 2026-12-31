@@ -6,11 +6,12 @@ You can work offline without an account because the records stay in a private st
 
 ## Status
 
-gitregister is in development. There is no release and no licence yet.
+gitregister is available as a binary preview. Some [acceptance checks](docs/plan/COMPLETION.md) remain open. There is no licence yet.
 
 - You can record sessions, trace commits and lines, read transcripts in a terminal or browser, share records through Git and remove a session’s content.
 - Earlier trials recorded live Claude Code and Codex sessions. Antigravity has only been tested with synthetic sessions.
-- The [compatibility table](docs/user/compatibility.md) lists the Git versions tried on x86-64 Linux with local remotes. This candidate still needs macOS and live GitHub and GitLab trials. Windows is unsupported.
+- Installation checks passed on macOS and Linux, each on arm64 and x86-64. They cover the extracted commands, manual pages and local setup.
+- The [compatibility table](docs/user/compatibility.md) lists the Git versions tried on x86-64 Linux with local remotes. Full macOS trials and live GitHub and GitLab trials are still pending. Windows is unsupported.
 
 ## What it does
 
@@ -25,7 +26,9 @@ The hooks run quietly and let Git finish even if recording fails. Check `git reg
 
 ## Try it
 
-To build with Nix, enable flakes and put Git on your path. Run these commands in a clone of this repository.
+You can [install the binary preview](docs/user/getting-started.md#install-the-binary-preview) with Packslip, Nix or a download from GitHub. None of these methods needs a project checkout. Use synthetic sessions to try it.
+
+To build from source with Nix, enable flakes and put Git on your path. Run these commands in a clone of this repository.
 
 ```sh
 nix build
