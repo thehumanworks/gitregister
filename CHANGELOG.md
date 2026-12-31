@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-preview.2
+
+- Install prebuilt GitRegister commands and manuals on Linux and macOS, on x86-64 or arm64. The [installation guide](docs/user/getting-started.md#install-the-binary-preview) covers the GitHub archives, signed Packslip manifest and Nix binary flake.
+
 ## 0.1.0 (unreleased)
 
 - Record coding sessions through Git and agent hooks or import existing transcripts. Inspect the evidence for an attribution, including edits, amendments and rebases.

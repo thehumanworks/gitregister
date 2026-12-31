@@ -9,8 +9,11 @@ release. The [product requirements](../spec/PRODUCT.md) and
 
 ## Handoff on 31 December 2026
 
-GATE-BLOCKED: Keep [PR #1](https://github.com/thehumanworks/gitregister/pull/1)
-in draft. D112 remains unresolved. The large-session timings miss
+The owner merged [PR #1](https://github.com/thehumanworks/gitregister/pull/1)
+as `d88c037` after the handoff. The [binary preview](reports/M7-6-release.md#binary-preview)
+adds installation evidence to the pre-merge results below.
+
+GATE-BLOCKED: D112 remains unresolved. The large-session timings miss
 REQ-NFR-004. The workspace, full verification and platform gates lack
 a passing run. Both independent reviews are complete. The second
 blocked draft `7d957d7` (original `5b75be1`). The four corrections
@@ -434,12 +437,12 @@ repository had no alternates and passed `git fsck --full --no-dangling`.
   Strict Nix sandboxing could not start on this host.
   [Linux checks](reports/M7-4-linux.md)
   distinguish evaluation from a build in the sandbox.
+- [x] [Preview packaging](reports/M7-6-release.md#binary-preview) at `ddeb1f5`.
+  Four native archive checks passed, including macOS on both architectures.
+  The distribution includes a signed Packslip bundle and a binary Nix flake.
 - [ ] External checks. The [compatibility table](../user/compatibility.md)
-  separates local evidence from host trials. This environment has no
-  authenticated GitLab scratch project, fresh macOS run or approved live
-  GitHub test repository. Never use real transcripts for the demonstration.
-- [ ] Publication belongs to the owner. A licence, a tag and binary
-  destinations are undecided. No release or deployment was requested.
+  separates installation checks from the outstanding live forge and agent trials.
+- [ ] A stable release and the licence decision remain with the owner.
 
 ## Handoff items outside the repository
 

@@ -4,12 +4,19 @@ Gitregister needs Git 2.34 or later. Tests use isolated repositories, synthetic 
 
 ## Systems
 
+[Preview v0.1.0-preview.2](https://github.com/thehumanworks/gitregister/releases/tag/v0.1.0-preview.2) was built and tested on
+[four GitHub-hosted runners](https://github.com/thehumanworks/gitregister/actions/runs/52983429203). Each runner extracted
+the native archive outside the source tree, checked both command names
+and Git help, and initialized GitRegister in a disposable repository.
+On Linux x86-64 we also [installed the public preview](../plan/reports/M7-6-release.md#published-files-and-installation-checks)
+with Packslip and Nix in clean containers. Live forge trials remain open.
+
 | System | What this run exercised |
 | --- | --- |
 | Linux x86-64, kernel 6.18.64, overlayfs | Local Git 2.34.8 and 2.56.1, process and file-lock trials. The [Linux report](../plan/reports/M7-4-linux.md) separates the package, test and verification results. |
-| Linux arm64 | Flake evaluation only. No build or runtime test. |
-| macOS arm64 | Flake evaluation only. No build or runtime test of this revision. |
-| macOS x86-64 | No build or runtime test. The pinned Nixpkgs no longer supports Intel macOS. The [offline Cargo installation](getting-started.md) is the source route to try on this platform. |
+| Linux arm64 | Native archive and installation checks on Ubuntu 24.04 Arm64. |
+| macOS arm64 | Native archive and installation checks on macOS 15. |
+| macOS x86-64 | Native archive and installation checks on macOS 15 Intel. The binary flake works independently of the pinned Nixpkgs, which no longer supplies an Intel macOS SDK. |
 
 On this Linux filesystem, releasing a lock immediately after starting a child let another file handle acquire it on the first try in all 24,000 trials. This checks lock inheritance on one filesystem. It says nothing about persistence after a power failure or locks on network mounts.
 

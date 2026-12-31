@@ -4,10 +4,10 @@ This record accompanies the [completion checklist](../COMPLETION.md).
 The reference is [the verification layer](../../spec/PRODUCT.md)
 and the exit conditions in the [roadmap](../ROADMAP.md).
 
-GATE-BLOCKED: [PR #1](https://github.com/thehumanworks/gitregister/pull/1)
-remains a draft. D112, the 30 MiB processing limits and the incomplete
-checks below prevent acceptance. The documentation update after these
-checks changes neither the product nor its tests.
+GATE-BLOCKED: D112, the 30 MiB processing limits and the incomplete
+checks below prevent acceptance. The owner subsequently merged
+[PR #1](https://github.com/thehumanworks/gitregister/pull/1).
+For the later native packaging checks see [the binary preview](M7-6-release.md#binary-preview).
 
 ## Checks on 31 December 2026
 

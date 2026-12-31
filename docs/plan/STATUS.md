@@ -1,5 +1,15 @@
 # Status
 
+## Binary preview · 31 December 2026
+
+The owner merged [PR #1](https://github.com/thehumanworks/gitregister/pull/1) as `d88c037`.
+Its tree matches the integration branch and the preserved original history.
+The [preview](https://github.com/thehumanworks/gitregister/releases/tag/v0.1.0-preview.2) at `ddeb1f5` adds packaging to that source.
+Install the commands with [Packslip, Nix or a native archive](../user/getting-started.md#install-the-binary-preview).
+The [native jobs](https://github.com/thehumanworks/gitregister/actions/runs/52983429203) tested the extracted commands,
+manuals and local setup on Linux and macOS, on both x86-64 and arm64.
+The licence decision and [stable release checks](COMPLETION.md) remain open.
+
 ## Integration candidate · 29 December 2026
 
 The [completion checklist](COMPLETION.md) supersedes the older “open” and
