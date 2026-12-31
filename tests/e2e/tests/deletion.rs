@@ -133,6 +133,82 @@ fn a_purged_session_is_gone_everywhere() {
     });
 }
 
+// REQ-PRIV-002, REQ-STORE-007: the fetch itself sweeps a killed writer's temporary ref before it sees the tombstone.
+#[test]
+fn a_purge_reaches_a_killed_writers_draft() {
+    with_each_git(|git| purge_draft(&Scene::new(git), false));
+}
+
+// REQ-PRIV-002, REQ-STORE-007: an unrelated write already swept the ref, leaving the transcript unreachable in a pack.
+#[test]
+fn a_purge_reaches_a_killed_writers_draft_after_an_import() {
+    with_each_git(|git| purge_draft(&Scene::new(git), true));
+}
+
+fn purge_draft(scene: &Scene, import_first: bool) {
+    let (a, b, shared) = (&scene.a, &scene.b, scene.shared());
+    let stays = scene.linked(b, "run_2", &b.head());
+    let gone = scene.linked(a, "run_1", &a.head());
+    share(a, "ledger");
+    sync_well(a);
+    gone.is_not_on(&shared);
+
+    // Copy just the session tree and its commit into B, as after fast-import and before either
+    // ref transaction (§5.1). B never imported this session or fetched a ledger that named it.
+    let store = b.store();
+    let id = e2e::session_id(&gone.key);
+    let draft = format!("refs/register/tmp/1766430000000000000-2-3/{id}");
+    let limit = if import_first { 1 } else { 100 };
+    store.git(&[
+        "-c",
+        &format!("fetch.unpackLimit={limit}"),
+        "fetch",
+        "--no-write-fetch-head",
+        "--no-tags",
+        &e2e::transport::url(&a.store().path),
+        &format!("{}:{draft}", gone.name_of_ref()),
+    ]);
+    assert_eq!(refs_of(&store, &gone), [draft.as_str()]);
+    let (blob, _) = store
+        .objects()
+        .into_iter()
+        .find(|(_, bytes)| String::from_utf8_lossy(bytes).contains(&gone.answer))
+        .expect("the draft's transcript is in B");
+    let loose = store.path.join("objects").join(&blob[..2]).join(&blob[2..]);
+    assert_eq!(loose.is_file(), !import_first);
+    let other = Session::new(&b.dir, "run_3");
+    if import_first {
+        other.import(&scene.sandbox, b);
+        assert!(refs_of(&store, &gone).is_empty());
+    }
+    assert!(store.entries(&gone.key).is_empty());
+    assert!(tombstones(&store, &gone).is_empty());
+    assert_eq!(links(&store), pairs(&[(&b.head(), &stays)]));
+    quiet(a, &["purge", &gone.key]).ok();
+    assert_eq!(tombstones(&shared, &gone), ["whole session"]);
+    assert_nowhere(&gone.marks(), &[&a.store(), &shared]);
+
+    for _ in 0..2 {
+        quiet(b, &["fetch", "origin"]).ok();
+        assert_eq!(tombstones(&store, &gone), ["whole session"]);
+        assert!(refs_of(&store, &gone).is_empty());
+        // Inspect every object before even a reader has a chance to do more cleanup.
+        let remaining = gone.marks().map(|word| store.find(word));
+        let state = document(b, &["transcript", &gone.key], 2);
+        assert_eq!(state.at("transcript.state").text(), "purged");
+        assert!(
+            remaining.iter().all(Vec::is_empty),
+            "fetch left purged content in {remaining:?}"
+        );
+        stays.is_on(&store);
+        assert!(links(&store).contains(&(b.head(), stays.key.clone())));
+        if import_first {
+            other.is_on(&store);
+        }
+        store.assert_sound();
+    }
+}
+
 // REQ-PRIV-002: the agent's file is still on the disk, and the next capture would bring everything back. (Scenario 2.)
 #[test]
 fn a_purged_session_cannot_come_back() {
