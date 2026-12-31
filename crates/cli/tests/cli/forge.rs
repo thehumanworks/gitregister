@@ -425,7 +425,11 @@ fn a_run_says_what_it_did_whatever_stops_it() {
     let older = commenting(&[]).1;
     for (fails, says, did) in [
         (Fails::Commits, "status 502", "created comment 8"),
-        (Fails::Ledger, "git register repair", "created comment 8"),
+        (
+            Fails::Ledger,
+            "Run `gitregister repair`.",
+            "created comment 8",
+        ),
         (
             Fails::Write(8),
             NOT_KNOWN,
