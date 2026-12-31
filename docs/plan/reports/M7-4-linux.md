@@ -94,5 +94,6 @@ At draft `3ca8ec0`, `nix flake check --no-build --all-systems --offline --no-upd
 evaluated the same three platforms in 37.76 seconds. The pinned
 toolchain ran with the disposable checkout explicitly named in a
 temporary Git configuration. All six gate and package derivations
-evaluated and Nix returned status 0. No native test or package build
-is implied by evaluation.
+evaluated and Nix returned status 0. The same command passed again on
+draft `8984099` in 46.44 seconds. These checks only evaluate the build
+instructions for the three platforms.
