@@ -599,6 +599,28 @@ cases and then all 66 unfinished cases in 1,390.66 s. The final
 selection covered purge, repair, scrub, status, sync, transcript and
 verification. It included the previously interrupted case.
 
+### The lock warning in doctor
+
+In the fast gate at `65a5c81` the [doctor fixture](../../../crates/cli/tests/cli/doctor.rs)
+got the expected warning and advice on the simulated filesystem without
+locks. The command exited with status 1. Repeating that case on its own
+with the same CLI test binary reproduced the failure.
+
+The fake host had no reply to the combined query for remote and
+signing settings. It reported that Git was missing. The fixture now
+answers the version and configuration queries and checks that every
+expected call was made and that there was no other call. The warning,
+advice and status checks are unchanged.
+
+A focused build against the gate’s libraries passed. Removing just
+the combined reply reproduced the failure of the remote check and
+status 1. The Cargo command for this case is
+
+```sh
+cargo test --locked --offline -p gitregister --test cli -- \
+  --exact doctor::the_lock_is_free_or_held_or_not_supported
+```
+
 ### A capture note during an interrupted scan
 
 At `92e03ee`, 90 of 94 scan tests passed together in 11,747.20 s.
