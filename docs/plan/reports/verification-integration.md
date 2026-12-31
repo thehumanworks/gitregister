@@ -5,8 +5,9 @@ The reference is [the verification layer](../../spec/PRODUCT.md)
 and the exit conditions in the [roadmap](../ROADMAP.md).
 
 GATE-BLOCKED: The full, Nix and fast gates timed out on small protocol models.
-Kani verified 10 of 82 required harnesses. The checks below give
-the scope and revision of each result.
+All 49 fast configurations passed in a separate run after the host
+restarted. The first Kani run verified 10 of 82 required harnesses.
+The checks below give the scope and revision of each result.
 
 ## Two clones on Linux
 
@@ -1871,6 +1872,23 @@ GATE_TAIL=150 RUST_TEST_THREADS=1 CARGO_BUILD_JOBS=1 \
   CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 \
   _JAVA_OPTIONS=-Xmx1280m scripts/gate fast
 ```
+
+### All 49 fast configurations at the original limit
+
+On 31 December, at `67bdfbe`, the standalone model step passed in
+20 min 10.754 s on the restarted Linux host. The model sources, catalogue
+and runner were unchanged. The runner matched all 49 configurations
+to their required properties and state minima.
+
+```sh
+unset TLA_FAST_TIMEOUT TLA_TIMEOUT TLA_NO_CACHE GATE_ALLOW_SKIP
+TLA_WORKERS=2 _JAVA_OPTIONS=-Xmx2048m scripts/qa/tla.sh fast
+```
+
+Thirty fresh runs checked 6,619,374 distinct states across their separate
+searches. The slowest, `Drain.news.cfg`, took 112 s of the 180 s allowed.
+The other 19 results came from the runner's cache and accounted for
+225,377 states. Full mode checks every configuration afresh.
 
 ### Changed full configurations
 
