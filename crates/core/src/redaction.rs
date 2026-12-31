@@ -82,7 +82,7 @@ pub fn redact_transcript(input: &[u8], options: &Options<'_>) -> Result<Outcome,
     let mut transcript = Assembler::new(options.max_bytes);
     let mut found = Vec::new();
     let mut lines: u64 = 0;
-    for line in input.split_inclusive(|byte| *byte == b'\n') {
+    for line in json::lines(input) {
         lines = lines.saturating_add(1);
         let mut redaction = Line {
             options,
