@@ -6,6 +6,7 @@
 use std::fmt;
 
 use super::Refusal;
+use crate::mcp::Mirrors;
 
 /// How large a request can be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +37,7 @@ pub enum Parsed<'a> {
     Refused(Refusal),
 }
 
-/// A request, with the headers that the viewer looks at.
+/// A request, with the headers used by the viewer and MCP.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Request<'a> {
     /// As it was sent: `get` is another method than `GET`.
@@ -47,6 +48,9 @@ pub struct Request<'a> {
     pub origin: Option<&'a str>,
     pub sec_fetch_site: Option<&'a str>,
     pub authorization: Option<&'a str>,
+    /// Exactly one JSON content type was supplied.
+    pub json: bool,
+    pub mirrors: Mirrors<'a>,
     pub content_length: Option<usize>,
     pub body: &'a [u8],
 }
@@ -120,6 +124,8 @@ fn read<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Option<Request<'a>>, Ref
         origin: headers.origin,
         sec_fetch_site: headers.sec_fetch_site,
         authorization: headers.authorization,
+        json: headers.json == Some(true),
+        mirrors: headers.mirrors,
         content_length: headers.content_length,
         body,
     }))
@@ -155,18 +161,20 @@ fn is_token(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(is_part)
 }
 
-/// The headers that the viewer looks at.
+/// The headers used by the viewer and MCP.
 #[derive(Default)]
 struct Headers<'a> {
     host: Option<&'a str>,
     origin: Option<&'a str>,
     sec_fetch_site: Option<&'a str>,
     authorization: Option<&'a str>,
+    json: Option<bool>,
+    mirrors: Mirrors<'a>,
     content_length: Option<usize>,
 }
 
 impl<'a> Headers<'a> {
-    /// Adds a line, unless it is not a header or one that the viewer does not take.
+    /// Adds a header, rejecting malformed or ambiguous framing.
     fn add(&mut self, line: &'a str) -> Option<()> {
         let (name, value) = line.split_once(':')?;
         // A folded line begins with a space, so it has no name either.
@@ -174,16 +182,39 @@ impl<'a> Headers<'a> {
             return None;
         }
         let value = value.trim_matches([' ', '\t']);
-        match name.to_ascii_lowercase().as_str() {
-            "host" => once(&mut self.host, value),
-            "origin" => once(&mut self.origin, value),
-            "sec-fetch-site" => once(&mut self.sec_fetch_site, value),
-            "authorization" => once(&mut self.authorization, value),
-            "content-length" => once(&mut self.content_length, decimal(value)?),
-            "transfer-encoding" => None,
-            _ => Some(()),
-        }
+        let mirror = match name.to_ascii_lowercase().as_str() {
+            "host" => return once(&mut self.host, value),
+            "origin" => return once(&mut self.origin, value),
+            "sec-fetch-site" => return once(&mut self.sec_fetch_site, value),
+            "authorization" => return once(&mut self.authorization, value),
+            "content-length" => return once(&mut self.content_length, decimal(value)?),
+            "transfer-encoding" => return None,
+            // A repeated Content-Type invalidates MCP admission only. Viewer routes ignore it.
+            "content-type" => {
+                self.json = Some(self.json.is_none() && json_type(value));
+                return Some(());
+            }
+            "mcp-protocol-version" => &mut self.mirrors.version,
+            "mcp-method" => &mut self.mirrors.method,
+            "mcp-name" => &mut self.mirrors.name,
+            _ => return Some(()),
+        };
+        // Keep duplicate mirrors for the protocol's specific error with the request ID.
+        self.mirrors.duplicate |= once(mirror, value).is_none();
+        Some(())
     }
+}
+
+fn json_type(value: &str) -> bool {
+    let Some((media, parameter)) = value.split_once(';') else {
+        return value.eq_ignore_ascii_case("application/json");
+    };
+    let parameter = parameter.trim_start_matches([' ', '\t']);
+    media
+        .trim_end_matches([' ', '\t'])
+        .eq_ignore_ascii_case("application/json")
+        && (parameter.eq_ignore_ascii_case("charset=utf-8")
+            || parameter.eq_ignore_ascii_case("charset=\"utf-8\""))
 }
 
 /// Fills a place that is empty. Of two values nobody could say which one counts.

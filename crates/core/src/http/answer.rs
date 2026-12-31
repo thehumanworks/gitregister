@@ -5,7 +5,7 @@
 pub enum Methods {
     /// Those of every path but one.
     Read,
-    /// The one of the lookup.
+    /// POST alone, for the viewer's lookup or the MCP endpoint.
     Lookup,
 }
 
@@ -13,6 +13,7 @@ pub enum Methods {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ok,
+    Accepted,
     BadRequest,
     Unauthorized,
     Forbidden,
@@ -21,6 +22,7 @@ pub enum Status {
     MethodNotAllowed(Methods),
     RequestTimeout,
     ContentTooLarge,
+    UnsupportedMediaType,
     HeaderFieldsTooLarge,
     ServiceUnavailable,
 }
@@ -34,6 +36,7 @@ impl Status {
     fn words(self) -> (u16, &'static str) {
         match self {
             Status::Ok => (200, "OK"),
+            Status::Accepted => (202, "Accepted"),
             Status::BadRequest => (400, "Bad Request"),
             Status::Unauthorized => (401, "Unauthorized"),
             Status::Forbidden => (403, "Forbidden"),
@@ -41,6 +44,7 @@ impl Status {
             Status::MethodNotAllowed(_) => (405, "Method Not Allowed"),
             Status::RequestTimeout => (408, "Request Timeout"),
             Status::ContentTooLarge => (413, "Content Too Large"),
+            Status::UnsupportedMediaType => (415, "Unsupported Media Type"),
             Status::HeaderFieldsTooLarge => (431, "Request Header Fields Too Large"),
             Status::ServiceUnavailable => (503, "Service Unavailable"),
         }

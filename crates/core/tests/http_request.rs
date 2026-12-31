@@ -54,6 +54,8 @@ fn a_request_has_the_parts_that_the_viewer_looks_at() {
         origin: Some("http://localhost:7788"),
         sec_fetch_site: Some("same-origin"),
         authorization: Some("Bearer  x"),
+        json: false,
+        mirrors: Default::default(),
         content_length: Some(5),
         body: "ab\0\u{e9}".as_bytes(),
     };
@@ -67,6 +69,8 @@ fn a_request_has_the_parts_that_the_viewer_looks_at() {
         origin: None,
         sec_fetch_site: None,
         authorization: None,
+        json: false,
+        mirrors: Default::default(),
         content_length: None,
         body: b"",
     };
@@ -315,6 +319,7 @@ fn an_answer_does_not_change_when_more_bytes_come() {
 #[test]
 fn a_request_does_not_show_itself() {
     let bytes = "POST /view?find=made-up HTTP/1.1\r\nHost: made-up\r\nOrigin: made-up\r\n\
+        Mcp-Name: made-up\r\nMcp-Method: made-up\r\nMCP-Protocol-Version: made-up\r\n\
         Sec-Fetch-Site: made-up\r\nCookie: made-up\r\nAuthorization: made-up\r\nContent-Length: 7\r\n\r\nmade-up";
     let shown = format!("{:?}", read(bytes.as_bytes()));
     assert!(!shown.contains("made-up"), "{shown}");
@@ -326,6 +331,7 @@ fn a_request_does_not_show_itself() {
 fn every_answer_has_the_same_headers() {
     let statuses = [
         (Status::Ok, "200 OK"),
+        (Status::Accepted, "202 Accepted"),
         (Status::BadRequest, "400 Bad Request"),
         (Status::Unauthorized, "401 Unauthorized"),
         (Status::Forbidden, "403 Forbidden"),
@@ -340,6 +346,7 @@ fn every_answer_has_the_same_headers() {
         ),
         (Status::RequestTimeout, "408 Request Timeout"),
         (Status::ContentTooLarge, "413 Content Too Large"),
+        (Status::UnsupportedMediaType, "415 Unsupported Media Type"),
         (
             Status::HeaderFieldsTooLarge,
             "431 Request Header Fields Too Large",

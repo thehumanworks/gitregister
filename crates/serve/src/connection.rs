@@ -5,12 +5,9 @@ use std::net::{Shutdown, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use register_core::http::{
-    ContentType, Parsed, Route, Status, read_request, refusing_answer, response_head,
-};
-use register_render::html::viewer::STYLE;
+use register_core::http::{Parsed, Refusal, Request, read_request, response_head};
 
-use crate::{Answer, Key, Limits, admitted};
+use crate::{Answer, Limits};
 
 /// How much is read at once.
 const PIECE: usize = 16 * 1024;
@@ -18,8 +15,6 @@ const PIECE: usize = 16 * 1024;
 /// The shortest and the longest time between two looks whether the client has taken something.
 const FIRST_PAUSE: Duration = Duration::from_millis(1);
 const LONGEST_PAUSE: Duration = Duration::from_millis(20);
-
-const TOO_SLOW: &str = "The request did not arrive in the time that the viewer waits for one.";
 
 /// How the reading of a request ended.
 enum End {
@@ -34,53 +29,27 @@ enum End {
 /// Reads the request and answers it.
 pub fn answer(
     stream: &TcpStream,
-    port: u16,
-    key: &Key,
     limits: &Limits,
-    handler: &mut impl FnMut(Route, &[u8]) -> Answer,
+    handler: impl FnOnce(Result<Request<'_>, Refusal>) -> Answer,
 ) -> io::Result<()> {
     let mut bytes = Vec::new();
     let end = read(stream, limits, &mut bytes)?;
     // As much as is known of the method of a request that is not whole.
     let has_body = !bytes.starts_with(b"HEAD ");
-    let (answer, has_more) = match (end, read_request(&bytes, &limits.request)) {
+    let (request, has_more) = match (end, read_request(&bytes, &limits.request)) {
         (End::Gone, _) => return Ok(()),
-        (_, Parsed::Request(request)) => (
-            match admitted(&request, port, key) {
-                Ok(route) => whole(&answer_to(route, request.body, handler), has_body),
-                Err(refusal) => refusal.answer(has_body),
-            },
-            false,
-        ),
-        (_, Parsed::Refused(refusal)) => (refusal.answer(has_body), true),
+        (_, Parsed::Request(request)) => (Ok(request), false),
+        (_, Parsed::Refused(refusal)) => (Err(refusal), true),
         // Whoever was silent until the deadline is not waited for again.
-        (_, Parsed::Incomplete) => (
-            refusing_answer(Status::RequestTimeout, TOO_SLOW, has_body),
-            false,
-        ),
+        (_, Parsed::Incomplete) => (Err(Refusal::Timeout), false),
     };
+    let answer = whole(&handler(request), has_body);
     write(stream, &answer, Instant::now() + limits.take)?;
     if has_more {
         stream.shutdown(Shutdown::Write)?;
         discard(stream, Instant::now() + limits.discard)?;
     }
     Ok(())
-}
-
-fn answer_to(
-    route: Route,
-    body: &[u8],
-    handler: &mut impl FnMut(Route, &[u8]) -> Answer,
-) -> Answer {
-    match route {
-        Route::Liveness => Answer::sentence(Status::Ok, "ok"),
-        Route::StyleSheet => Answer {
-            status: Status::Ok,
-            content_type: ContentType::Css,
-            body: STYLE.as_bytes().to_vec(),
-        },
-        route => handler(route, body),
-    }
 }
 
 /// The bytes of an answer. One to `HEAD` has the head that the one to `GET` has.

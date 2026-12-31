@@ -24,9 +24,17 @@ impl Key {
         format!("http://127.0.0.1:{port}/{}/", self.digits)
     }
 
+    /// The MCP endpoint and its separate bearer header, for the launcher alone.
+    pub fn mcp_address(&self, port: u16) -> String {
+        format!(
+            "http://127.0.0.1:{port}/mcp Authorization: Bearer {}",
+            self.digits
+        )
+    }
+
     /// Whether this is the key, in a time that says neither where the two differ nor how long the given one is: it looks at
     /// each digit of the own key and at nothing more.
-    fn is(&self, given: &str) -> bool {
+    pub(super) fn is(&self, given: &str) -> bool {
         let (own, given) = (self.digits.as_bytes(), given.as_bytes());
         let of_length = own.len() ^ given.len();
         // The compiler is kept from ending the loop at the first difference.

@@ -38,6 +38,8 @@ fn asking<'a>(method: &'a str, target: &'a str) -> Request<'a> {
         origin: None,
         sec_fetch_site: None,
         authorization: Some("Bearer 0123456789abcdef0123456789abcdef"),
+        json: false,
+        mirrors: Default::default(),
         content_length: None,
         body: b"",
     }

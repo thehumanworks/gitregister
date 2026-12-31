@@ -5,7 +5,8 @@ use std::cell::Cell;
 use std::fs;
 use std::io::{self, Read, repeat};
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use register_core::event::{self, Body, Parsed, Phase};
 use register_host::fake::{Call, FakeHost};
@@ -292,7 +293,7 @@ fn the_trailer_reads_the_message_and_one_setting() {
 /// Gives the lines of a rebase one after another, and counts what was taken.
 struct Lines {
     left: usize,
-    taken: Rc<Cell<usize>>,
+    taken: Arc<AtomicUsize>,
 }
 
 const LINE: usize = 82;
@@ -304,7 +305,7 @@ impl Read for Lines {
         let line = format!("{} {}\n", "a".repeat(40), "b".repeat(40));
         to[..lines * LINE].copy_from_slice(line.repeat(lines).as_bytes());
         self.left -= lines;
-        self.taken.set(self.taken.get() + lines);
+        self.taken.fetch_add(lines, Ordering::Relaxed);
         Ok(lines * LINE)
     }
 }
@@ -312,7 +313,7 @@ impl Read for Lines {
 // REQ-CAPTURE-009: the pairs of one event are held at once, however many come.
 #[test]
 fn pairs_are_not_kept_in_memory() {
-    let taken = Rc::new(Cell::new(0));
+    let taken = Arc::new(AtomicUsize::new(0));
     let mut machine = machine(Writes::Kept);
     machine.input = Box::new(Lines {
         left: 20_000,
@@ -324,7 +325,8 @@ fn pairs_are_not_kept_in_memory() {
         .write_file_atomic("/code/.git/register/events", b"")
         .unwrap();
     run(&mut machine, &["post-rewrite", "rebase"]);
-    assert!((256..=512).contains(&taken.get()), "{}", taken.get());
+    let taken = taken.load(Ordering::Relaxed);
+    assert!((256..=512).contains(&taken), "{taken}");
     assert_eq!(log(&machine), "1800000000 hook-post-rewrite io\n");
 
     // A line without an end is passed over and not kept.
