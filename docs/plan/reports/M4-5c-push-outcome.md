@@ -125,6 +125,34 @@ cargo test --locked --offline -p gitregister --test cli -- sync::auto::
 cargo test --locked --offline -p e2e --test reach --test hooks
 ```
 
+### Checking the whole advertisement
+
+At `cfd2aaf` all seven listing tests passed before mutation.
+cargo-mutants 27.1.0 changed `advertises_update` in 14 ways.
+The tests caught 12 changes. Replacing `||` with `&&` at 251:13 or
+252:13 in [listing.rs](../../../crates/core/src/sync/transport/listing.rs)
+survived. Both changes could let a malformed line pass alongside
+a valid witness. No mutation timed out or failed to compile.
+
+At `f54a4b2` the new [regression](../../../crates/core/tests/sync/transport/listing.rs)
+supplies a matching ref with an invalid companion before and after
+it. The companion has a different object ID width, a non-hex digit,
+an invalid ref name or a duplicate name. A valid pair is the positive
+control. The new case caught both changes in a focused harness.
+The unchanged implementation passed all eight listing tests and
+all 51 core transport cases under Cargo. The transport run took 21.47 s.
+
+Use a clean, disposable checkout for the following command.
+`--in-place` temporarily edits the file under test.
+
+```sh
+export CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_OPT_LEVEL=0
+export GITREGISTER_TESTS=whole RUST_TEST_THREADS=1
+scripts/qa/mutants.sh --in-place \
+  --file crates/core/src/sync/transport/listing.rs \
+  --re advertises_update --cargo-arg=--test=sync -- -- transport::listing
+```
+
 ## Not done / known gaps
 
 The result of each combined check belongs in the [integration record](verification-integration.md).

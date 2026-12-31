@@ -86,7 +86,9 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Mutation result checks](reports/verification-integration.md) at
   `6c7da97`. Twelve controlled cases and two real kernel mutations passed
   the result checks. The corrected draft lists 7,326 mutations. All
-  seven exceptions matched. The full run is still due.
+  seven exceptions matched. Of 14 targeted [advertisement changes](reports/M4-5c-push-outcome.md#checking-the-whole-advertisement),
+  two survived. A new regression caught both in isolation. It passed
+  with all 50 earlier transport cases at `f54a4b2`. The full run is still due.
 - [x] [D109](reports/MODEL-real-source.md) checked 378 and 4,286 distinct
   states. Twelve negative controls failed as expected. [M3-25](reports/M3-25-real-source.md)
   lists 14 focused core checks and two CLI checks. They use a focused
@@ -283,7 +285,8 @@ targets GitHub `main`. No GitLab branch was pushed.
 - [x] [Pause and work in another worktree](reviews/integration-2026-12-30.md#pause-and-work-in-another-worktree).
   The four new cases and two drain properties passed together under
   Cargo at `d7aa756`. The remaining 319 cases passed in a second run,
-  covering the entire 325-test drain target before D110.
+  covering the entire 325-test drain target before D110. All 12 queue,
+  worktree and scope cases selected at `cfd2aaf` passed with D110.
 - [x] [Concurrent readers](reports/verification-integration.md#two-readers-of-a-transcript).
   M7-5 item 121 has a correction at `97e727d` for a false cleanup
   warning. At `bd99338` both the late reader case and the control
@@ -304,8 +307,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   from the [push model](reports/MODEL-push-witness.md).
 - [ ] [Eight changed full configurations](reports/verification-integration.md#changed-full-configurations).
   Both lockless on-demand checks passed. The three scan and three drain
-  checks reached the one-hour limit on this run. `Scan.full.cfg` and
-  `Scan.anew.cfg` passed on repeat at the same limit.
+  checks reached the one-hour limit on this run. All three scan checks
+  passed on repeat at the same limit.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small

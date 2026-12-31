@@ -1776,3 +1776,4 @@ states left in the queue. The table uses TLC's elapsed time.
 |---|---:|---:|---:|
 | `Scan.full.cfg` | 931,237 | 48 | 21 min 47 s |
 | `Scan.anew.cfg` | 1,420,829 | 37 | 25 min 28 s |
+| `Scan.ends.cfg` | 268,287 | 34 | 14 min 24 s |
