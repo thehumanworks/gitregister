@@ -329,10 +329,12 @@ targets GitHub `main`. No GitLab branch was pushed.
   All 23 have a result without errors. Thirteen came from the Nix
   check, nine from separate diagnostics with longer limits and one
   from the [push model](reports/MODEL-push-witness.md).
-- [ ] [Eight changed full configurations](reports/verification-integration.md#changed-full-configurations).
+- [x] [Eight changed full configurations](reports/verification-integration.md#changed-full-configurations).
   Both lockless on-demand checks passed. The three scan and three drain
-  checks reached the one-hour limit on this run. All three scan checks
-  passed on repeat at the same limit.
+  checks reached the one-hour limit on this run. All six passed on
+  [repeat at the same limit](reports/verification-integration.md#repeating-the-full-drain-configurations).
+  The eight checks account for 17,618,064 states across their separate
+  state spaces. They cover eight of the 33 full configurations.
 - [ ] Milestone checks, including `scripts/gate full` and `nix flake check`.
   In the first full run 36 of the 47 small model configurations exceeded
   the 180-second limit. At `a3f2700` the Nix gate ran all 48 small
