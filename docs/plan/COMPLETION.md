@@ -150,6 +150,14 @@ The original commit list matched its source and `git fsck --full` passed.
   cases, a second squash case and both full packing and counting files
   passed in focused harnesses. The CLI also confirmed the one-minute
   wait and original commit ID.
+- [x] [Fetch interruptions](reports/verification-integration.md#interruption-checks-during-fetch).
+  With `2cd2d69` test sources and the gate libraries, both Git
+  versions recovered from 286 first-fetch cuts, 309 later cuts,
+  partial inputs and 309 failed calls.
+- [ ] [An abandoned session draft](reports/verification-integration.md#an-abandoned-draft-in-a-receiving-clone).
+  D112 covers a purge that arrives after a temporary session ref
+  was cleaned up. The loose and packed cases both failed on both
+  Git versions at `3ca8ec0`.
 - [x] [Combined recovery and sharing checks](reports/verification-integration.md#combined-checks-of-recovery-and-sharing).
   All 41 selected CLI cases passed under Cargo at `1fadf49`. At
   `92e03ee` the same cases and fifteen additional tests passed,
