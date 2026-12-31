@@ -62,7 +62,7 @@ targets GitHub `main`. No GitLab branch was pushed.
   format checks and `nixfmt --check flake.nix` passed on `5205e35`,
   `d7aa756`, `873a09b`, `9c14e9c`, `f54a4b2` and `85235f4`.
   [All-system flake evaluation](reports/M7-4-linux.md#platform-checks-on-the-integration-branch)
-  passed on `6ee3c98` and `8ae5e4f`.
+  passed on `6ee3c98`, `8ae5e4f` and `3d04787`.
 - [x] `cargo check --workspace --all-targets --locked --offline --keep-going`
   passed in a separate checkout at `9c14e9c`. Cargo 1.99.0 checked all
   targets without optimisation in 89 min 14 s. The repeat at
@@ -199,11 +199,20 @@ targets GitHub `main`. No GitLab branch was pushed.
   test. Two fixtures were corrected later. Six cases timed out.
   The release reruns of scan, viewer and the second worktree passed.
   The three other timeouts were in `messages`.
+- [x] [Rerun after review](reports/verification-integration.md#the-712-case-suite-after-the-review-fixes).
+  At draft `45bdfe0` the unoptimised run covered all 712 cases across
+  a host restart. It had 708 passes and four timeouts. The documentation
+  test passed. All four timeouts and three controls passed with normal
+  optimisation and the original deadlines.
+- [x] [Timing-sensitive repeats](reports/verification-integration.md#timing-sensitive-tests).
+  After the restart all 86 kernel tests passed at `6c7da97`.
+  At `c596b24` the 20,000-session test passed in 12.45 s.
 - [x] [Large-message diagnostic](reports/verification-integration.md#large-messages-on-both-gits).
   All 32 measured commands returned the expected output on both Git
   versions. The largest memory reading was 15,988 KiB against 62,500 KiB.
   Both Gits also passed the separate oversized-message check. These
-  runs used a longer process limit and leave the three timeouts open.
+  runs used a longer process limit. The subsequent normal-profile run
+  above passed with the original limits.
 - [x] [Small fixtures](reports/verification-integration.md#performance-fixture-on-linux).
   All three built. The hooks and ledger commands finished.
   The drain sequence timed out. The earlier release executable, load
@@ -292,7 +301,8 @@ targets GitHub `main`. No GitLab branch was pushed.
   A wider CLI run at `bd99338` caught a stale assumption about a
   [second worktree during a pause](reviews/integration-2026-12-30.md#a-paused-drain-with-an-unwritable-state-file).
   The original case failed and the revised one passed against the same
-  libraries in a focused harness at `85235f4`.
+  libraries in a focused harness. All 13 pause and failed-write cases
+  then passed together under Cargo at `85235f4`.
 - [x] [Concurrent readers](reports/verification-integration.md#two-readers-of-a-transcript).
   M7-5 item 121 has a correction at `97e727d` for a false cleanup
   warning. At `bd99338` both the late reader case and the control
