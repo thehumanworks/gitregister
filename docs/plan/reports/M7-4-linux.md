@@ -79,3 +79,13 @@ On this cloud kernel Nix could not create the namespaces needed by
 preceded compilation and was reproducible outside the command sandbox.
 An ordinary Nix run with fallback enabled cannot certify the strict
 sandbox condition of REQ-TOOL-002.
+
+After the Linux host restarted, `3d04787` passed flake evaluation
+for all three declared systems again. The following offline build
+failed before compilation with the same missing namespace support,
+including on a repeat outside the command sandbox.
+
+```sh
+nix flake check --offline --no-update-lock-file --option sandbox true \
+  --option sandbox-fallback false --max-jobs 1 --cores 2 -L
+```

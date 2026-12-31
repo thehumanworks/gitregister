@@ -118,12 +118,17 @@ commit between rounds.
 
 A focused Rust harness against the same `bd99338` libraries reproduced
 the previous failure and passed the revised case in 3.62 s. Only the
-test changed. To repeat the case as an unprivileged user, run
+test changed. At `85235f4` the unoptimised Cargo target passed all
+13 drain tests with `paused` or `unwritten` in their names in 41.51 s.
+The target still registered the same 1,758 CLI tests. Run as an
+unprivileged user so that removing write access takes effect.
 
 ```sh
 GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
-  cargo test --locked --offline -p gitregister --test cli -- --exact \
-  drain::scenarios::unwritten_paused
+  cargo test --locked --offline -p gitregister --test cli -- \
+  drain::refused::while_capture_is_paused drain::scenarios::a_paused \
+  drain::scenarios::unwritten drain::waiting::a_commit_waits_while_capture_is_paused \
+  drain::waiting::a_paused
 ```
 
 ## Unavailable stored evidence

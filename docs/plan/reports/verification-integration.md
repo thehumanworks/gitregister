@@ -1107,6 +1107,52 @@ whole test includes setup and multiple commands.
 | `viewer` | `a_large_transcript_is_shown_in_parts_that_are_named` | 133.98 s |
 | `drain_ends` | `a_commit_in_a_second_worktree_is_linked_and_commands_answer` | 215.68 s |
 
+### The 712-case suite after the review fixes
+
+At draft `45bdfe03b896a68ed3fd1aaf11ca4741175760db` the first
+27 integration targets passed 472 cases and timed out on four.
+A host restart interrupted the next target, `scan`. The resumed
+run repeated that target from the start and passed all 236 cases
+in the remaining ten targets in 9 min 44 s. The documentation
+test passed separately. The 29 partial results from `scan` did
+not count. Together the 37 integration targets account for 708
+passes and four timeouts, with no ignored or filtered cases.
+
+The unoptimised command had the [same digest](#repeat-on-the-corrected-draft)
+before the interruption and on both sides of the repeat. The
+checkout was clean. To run the complete suite in the pinned shell
+at this revision, use
+
+```sh
+export GITREGISTER_REV="$(git rev-parse HEAD)"
+export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 GITREGISTER_TESTS=whole
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0
+cargo build --locked --offline -p gitregister --bins
+RUST_TEST_THREADS=2 cargo test --locked --offline --no-fail-fast -p e2e
+```
+
+All four timeouts passed under the repository's standard optimisation
+at the same revision. The worktree test took 13.90 s. The four
+`messages` tests took 323.10 s together. All individual commands
+finished within their original limits on Git 2.56.1 and 2.34.8.
+The highest of 32 memory readings was 18,036 KiB against a bound
+of 62,500 KiB. Two controls from the earlier run passed as well,
+the 10 MiB scan in 5.36 s and the multipart viewer in 3.96 s.
+The command's SHA-256 before and after these tests was
+`0da1164974164af4c9da1a5f0cc421454ac0c35beb8e7529925cb1e80bfc3653`.
+
+```sh
+unset CARGO_PROFILE_DEV_OPT_LEVEL CARGO_PROFILE_TEST_OPT_LEVEL
+export RUST_TEST_THREADS=1
+cargo build --locked --offline -p gitregister --bins
+cargo test --locked --offline --no-fail-fast -p e2e \
+  --test drain_ends --test viewer --test scan -- --exact \
+  a_commit_in_a_second_worktree_is_linked_and_commands_answer \
+  a_transcript_of_ten_megabytes a_large_transcript_is_shown_in_parts_that_are_named
+cargo test --locked --offline -p e2e --test messages -- --nocapture
+```
+
 ### Waiting for a worktree on the corrected draft
 
 The rerun on [the corrected draft](#repeat-on-the-corrected-draft)
@@ -1212,8 +1258,12 @@ profile also missed this bound while compilations were active.
 | Unoptimised, one test | 399.863 µs | 1.402 s | Failed |
 | Standard test profile | 51.015 µs | 163.460 ms | Failed |
 | Same test binary with five compilers paused | 54.137 µs | 73.287 ms | Passed |
+| Standard profile after the host restarted | 37.787 µs | 6.150 ms | Passed |
 
-The last run passed all 16 tests in that target. The kernel, test
+The run with compilers paused passed all 16 tests in that target.
+After restart all 86 kernel tests passed at `6c7da97` with the
+standard profile. Omit `--test prop` to include every target.
+The kernel, test
 inputs, sample count and threshold are unchanged from the base.
 Run the standard profile without competing builds.
 
@@ -1316,6 +1366,10 @@ selected 40,000 records, held 40,000 records when the root was private
 and held 20,001 when the root had pending work. The final assertion at
 line 376 measured 387.299 s for the selections on this loaded host.
 The bound is 60 s.
+
+After the host restarted the same test executable at `c596b24`
+passed the single-case repeat. The entire test took 12.45 s
+including setup. The 60 s bound was unchanged.
 
 ```sh
 export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 GITREGISTER_TESTS=whole RUST_TEST_THREADS=1
