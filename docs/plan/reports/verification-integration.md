@@ -681,6 +681,49 @@ cargo test --locked --offline -p gitregister --test cli -- --exact \
   hook::git::the_address_of_a_push_goes_nowhere
 ```
 
+The two hook cases failed when the expected tip of `main` was
+replaced by `HEAD` and the expected destination `two` by `one`.
+Restoring the older repair spelling also failed. In that run
+only these three cases failed and the other two controls passed.
+
+### Interruption checks during fetch
+
+In the fast gate at `65a5c81` the three [fetch interruption tests](../../../crates/cli/tests/cli/fetch/ended.rs)
+stopped before fault injection. The fixture expected 40 through
+279 host calls. A first fetch made 286 and a later fetch 309.
+Those counts repeated on both Git versions. They include two
+traversals added after the fixture was written.
+
+| Fetch | Before fetch, D102 point 6 | After collection, M4-8 point 2b | Remaining calls |
+|---|---:|---:|---:|
+| First | 26 | 4 | 256 |
+| Later | 31 | 4 | 274 |
+
+The test checks the exact set of directories in the first traversal
+against the saved store, including the loose object directories.
+There is also a query for temporary refs. After collection, four
+directories must be checked for signs of an interrupted write.
+The test checks the order of operations and separately applies the
+original range to all other calls. On both versions a trace replay
+rejected a missing or repeated traversal, substitution of a duplicate
+object directory and 280 other calls. A change in the order of
+loose object directories passed.
+
+Every call still receives a fault. Each interruption and each
+partial input must now be reached. On Git 2.56.1 the focused build
+against the gate libraries passed in 624.24 s, including 286 first
+fetch and 309 later fetch interruptions, all partial inputs, and
+309 one-call failures. Each retry had to restore the expected
+ledger, session refs, files, retained remote ledger and consent.
+
+```sh
+GITREGISTER_TESTS=whole RUST_TEST_THREADS=1 \
+  cargo test --locked --offline -p gitregister --test cli -- --exact \
+  fetch::ended::a_fetch_in_which_one_call_fails_is_completed_by_the_next_one \
+  fetch::ended::a_first_fetch_that_ends_anywhere_is_completed_by_the_next_one \
+  fetch::ended::a_later_fetch_that_ends_anywhere_is_completed_by_the_next_one
+```
+
 ### A capture note during an interrupted scan
 
 At `92e03ee`, 90 of 94 scan tests passed together in 11,747.20 s.
