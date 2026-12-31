@@ -7,6 +7,34 @@ in this tree. The checks and limits below determine whether it is ready to
 release. The [product requirements](../spec/PRODUCT.md) and
 [required IDs](required.txt) give the exact scope.
 
+## Handoff on 31 December 2026
+
+GATE-BLOCKED: Keep [PR #1](https://github.com/thehumanworks/gitregister/pull/1)
+in draft. D112 remains unresolved. The large-session timings miss
+REQ-NFR-004. The workspace, full verification and platform gates lack
+a passing run. Both independent reviews are complete. The second
+blocked draft `7d957d7` (original `5b75be1`). The four corrections
+listed below have focused results, with no independent sign-off on
+subsequent changes.
+
+The last tested draft was `c8cc0a396631975c58f28cd53721c6caf56fcb40`.
+The [verification record](reports/verification-integration.md#checks-on-31-december-2026)
+distinguishes results for this tree from those for earlier builds.
+This handoff changes documentation only.
+
+- [x] Format checks, shell lint, Cargo check and Clippy for libraries
+  and binaries, offline release build and installed help passed on
+  Linux. Both Git 2.56.1 and 2.34.8 found both executable names.
+- [ ] M4-4a and M4-6b. The D112 finding blocks REQ-PRIV-002 and
+  REQ-STORE-007. Related REQ-PRIV-003 and REQ-SYNC-006 lack final
+  verification. Work on the finding stopped at the safety flag.
+- [ ] The updated installed suite at `3ca8ec0` stopped after 170 passes.
+  Neither the full suite nor the two-clone demo ran on `c8cc0a3`.
+- [ ] REQ-VER-003, REQ-VER-004 and REQ-VER-007. See the
+  [incomplete gates](reports/verification-integration.md#incomplete-gates).
+  There is no pass for `scripts/gate fast`, `scripts/gate full` or
+  a strict `nix flake check`.
+
 ## Implementation
 
 | In tree | Requirement or handoff item | Evidence |
@@ -16,13 +44,13 @@ release. The [product requirements](../spec/PRODUCT.md) and
 | [x] | M2, local product and repair. Recover a cut capture, keep the only copy through maintenance | [M2-9](reports/M2-9-store-beside-git.md) `19f424f`, [M2-10](reports/M2-10-session-refs-first.md) `932573c`, [doctor and repair](reports/M7-5g-doctor-repair.md) `dec2f34`. See D90, D96, D101 and D102. |
 | [x] | M3, CAPTURE, LINK, INST, LINEAGE. Hooks, scan and drain termination | Existing `2ca5b33` and `e697efc`, scan `4c6f1b4` and `5b46a8f`. [Real session history](../research/agent-hooks.md) is prior evidence for Claude Code and Codex. |
 | [x] | M3-21 through M3-25, queue order, durable news, crashes, packing and silent growth | `d8a49c0`, `4a43c21`, `82f86f5`, `74a9c5a`, `be38001`, `98cf851` and `d41f80e`. [Drain models](../../verification/models/drain/), [D104–D109](../spec/DECISIONS.md), [inference tests](reports/M7-5-106-107.md). [Real sources across turns](reports/M3-25-real-source.md) and [models](reports/MODEL-real-source.md), `90a8cae`, `2d1ddc2`, `3089180` and `3bcaf0a`. |
-| [x] | M4, SYNC, PRIV, LEDGER. Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [evidence of a push](reports/M4-5c-push-outcome.md) through `cfd2aaf`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2`, [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6` and [reader cleanup](reviews/integration-2026-12-29.md) `f7673f2`. |
+| [ ] | M4, SYNC, PRIV, LEDGER. [D112 remains open](#handoff-on-31-december-2026). Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [evidence of a push](reports/M4-5c-push-outcome.md) through `cfd2aaf`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2`, [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6` and [reader cleanup](reviews/integration-2026-12-29.md) `f7673f2`. |
 | [x] | M5, QUERY, LINEAGE, FORGE. Reading, attribution, export, policy and collaboration | [History](../user/reading-history.md), `0266c92`, `5ec41d6`, `83137c0`, M5-8 and M5-10a on main. [Check](reports/M5-5-check.md) and [acceptance](../../tests/e2e/tests/check.rs) `f76bbcd`. [CI templates](reports/M5-10b-forge-ci.md) `a88d49b`. |
 | [x] | M6, SERVE and additional agent | [Local viewer tests](../../tests/e2e/tests/viewer.rs), [agent setup](../user/agents.md), Antigravity grouped dispatch `6d67bf7` and [import after source removal](../../tests/e2e/tests/capture.rs) `a4d2e3c`. There is no live Antigravity run. |
 | [x] | M7-2, M7-3, M7-6, INST and TOOL. Manual pages, user guides, version and offline install paths | `aeb7961`, [install guide](../user/getting-started.md), [changelog](../../CHANGELOG.md), [release decisions](reports/M7-6-release.md). |
 | [x] | M7-4, NFR. Linux compatibility and lock inheritance | [Linux report](reports/M7-4-linux.md), `c21e7dc`. Earlier macOS evidence is dated separately. |
 | [x] | V-1 through V-3. Separate proofs and model checking | [Kani harnesses](../../verification/proofs/), [model catalogue](../../verification/models.txt). Unbounded K2 and K3 (VER-006) are a stretch goal. |
-| [ ] | M7-1, M7-7 and M7-8, NFR. Performance measurements and sync | [Performance fixture](../../tests/perf/) expanded in `7362e5d`. [Earlier measurements](../perf/REPORT.md). [One-link sync](reports/M7-8-sync-ledger.md) reuses a matching ledger under lock (`7d419cd`). On both Gits one-link sync read two full trees instead of three. The [quiet trials](reports/verification-integration.md#quiet-hook-and-ledger-trials) met the hook and ledger limits. The three 30 MiB timings remain open. |
+| [ ] | M7-1, M7-7 and M7-8, NFR. Performance measurements and sync | [Performance fixture](../../tests/perf/) expanded in `7362e5d`. [Earlier measurements](../perf/REPORT.md). [One-link sync](reports/M7-8-sync-ledger.md) reuses a matching ledger under lock (`7d419cd`). On both Gits one-link sync read two full trees instead of three. The [quiet trials](reports/verification-integration.md#quiet-hook-and-ledger-trials) met the hook and ledger limits. [Full-size 30 MiB results](reports/verification-integration.md#large-session-timings) miss two limits with Git 2.56.1 and all three with Git 2.34.8. |
 | [x] | M7-5. Hardening and drain observations | [All 143 dispositions](reports/M7-5-closeout.md) distinguish fixes from measured costs, retained limits and host trials. [Drain report](reports/M7-5-drain.md) includes grouping, retries, waiting counts and memory cost. |
 
 ## Integration provenance
@@ -51,6 +79,13 @@ passed `git fsck --full` and matched the draft at `3ca8ec0` (tree
 all 233 original commits through `2cd2d69` and the tree of draft
 `8984099` (`a238b982d373f97ec86a0606b7bc3a27008db4f7`).
 The original commit list matched its source and `git fsck --full` passed.
+
+Before this documentation update, an independent bare fetch of both
+GitHub branches verified all 236 original commits through `2e8a0f7`
+and 115 draft commits through `c8cc0a3` after the same base `c90b674`.
+Both tips had tree `d46a2458eb7386c8ebf18247f80d5fe5074bf08c`.
+The list of original commit IDs matched the local sequence. The bare
+repository had no alternates and passed `git fsck --full --no-dangling`.
 
 ## Verification and release boundaries
 
@@ -277,6 +312,9 @@ The original commit list matched its source and `git fsck --full` passed.
   synthetic session held up a later marked commit. With [the session
   teardown](reports/verification-integration.md#closing-a-synthetic-session-between-measurements)
   corrected, all 11 measurements completed on the reduced fixture.
+  On the [full fixture](reports/verification-integration.md#large-session-timings)
+  at `c8cc0a3` both Git versions finished all 11 rows. Only the growing
+  import with Git 2.56.1 met its bound among the six 30 MiB comparisons.
 - [x] [Synthetic two-clone demonstration](kit/demo/DEMO.md) on `6c7da97` and `949a734`
   with both Git 2.34.8 and 2.56.1. Attribution, private refusal, explicit
   consent, 14,998 matching redacted bytes, loopback viewer, offline comment
@@ -360,8 +398,9 @@ The original commit list matched its source and `git fsck --full` passed.
   The independent verdict applies to the earlier version.
 - [ ] [Kernel proofs](reports/verification-integration.md#kernel-proofs-req-ver-003).
   The initial run verified 10 of 82 harnesses. Two individual cases
-  that timed out passed after the host restarted. The complete suite
-  still needs a pass.
+  that timed out passed after the host restarted. A separate run at
+  `251353c` recorded 22 successes and one timeout before it stopped.
+  The complete suite still needs a pass.
 - [x] [Extended drain diagnostic](reports/verification-integration.md#drain-runs-with-a-longer-diagnostic-limit).
   `Drain.news.cfg`, `Drain.cfg` and `Drain.files.cfg` completed all three
   temporal branches with 61,819, 78,591 and 121,480 distinct states.
@@ -374,6 +413,8 @@ The original commit list matched its source and `git fsck --full` passed.
   At `67bdfbe` the standalone model step passed in 20 min 11 s with
   the original 180 s limit. Thirty ran afresh and 19 came from the cache.
   Together they accounted for 6,844,751 states across separate searches.
+- [x] At `2e8a0f7` the standalone `scripts/qa/tla.sh fast` passed
+  all 50 small configurations in 81.675 s, eight fresh and 42 cached.
 - [x] [Eight changed full configurations](reports/verification-integration.md#changed-full-configurations).
   Both lockless on-demand checks passed. The three scan and three drain
   checks reached the one-hour limit on this run. All six passed on
@@ -387,6 +428,9 @@ The original commit list matched its source and `git fsck --full` passed.
   [49-configuration fast run](reports/verification-integration.md#repeat-with-all-49-fast-configurations)
   at `873a09b`, 19 passed including six cached results and 30 timed out.
   The standalone repeat above passed after the host restarted.
+  The fast gate at `65a5c81` reached workspace tests and recorded nine
+  failed cases before it stopped. Focused checks on later revisions
+  do not establish a passing gate.
   Strict Nix sandboxing could not start on this host.
   [Linux checks](reports/M7-4-linux.md)
   distinguish evaluation from a build in the sandbox.
