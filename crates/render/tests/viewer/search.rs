@@ -374,7 +374,7 @@ fn a_part_without_marks_stays_folded() {
         let case = case(Some(vec![text(before), call("x"), call("x")]));
         let page = session(&case, "find=x");
         assert_eq!(page.matches("<details open>").count(), open, "{before}");
-        assert_eq!(page.matches("<details").count(), 2);
+        assert_eq!(articles(&page).matches("<details").count(), 2);
     }
 }
 

@@ -62,11 +62,16 @@ fn a_session_that_is_not_here_has_a_summary() {
         (Content::Damaged, "damaged: run 'git register doctor'"),
     ] {
         let page = page_of(&case, &known, content, Links::Whole(&case.links));
+        let summary = between(&page, "<div class=\"reader summary\">", "<details>");
         assert!(
-            page.contains(&format!("<dt>Transcript</dt><dd>{state}</dd>")),
+            summary.contains(&format!("<dt>Transcript</dt><dd>{state}</dd>")),
             "{page}"
         );
         assert!(page.contains(&format!("<title>{key}</title>")));
+        assert!(page.contains(&format!(
+            "<h1><bdi>Session {}</bdi></h1>",
+            &known.key.id().as_str()[..12]
+        )));
         for name in [
             "Agent",
             "Ended",
@@ -134,7 +139,7 @@ fn a_session_that_was_removed_shows_nothing_of_it() {
             "{page}"
         );
         assert!(!page.contains("--fetch"));
-        let mut expected = vec!["Linked commits", "Session", "Session ID", "Transcript"];
+        let mut expected = vec!["Linked commits", "Transcript", "Session key", "Session ID"];
         if let Standing::NoSnapshot { .. } = standing {
             expected.push("Scrubbed snapshots");
             let list = ids
@@ -205,8 +210,15 @@ fn a_session_that_diverged_names_its_snapshots() {
         panic!("no current snapshot");
     };
     let page = page_of(&case, &facts, Content::NotHere, Links::Whole(&[]));
+    let summary = between(&page, "<div class=\"reader summary\">", "<details>");
+    assert!(summary.contains("<dt>Diverged</dt><dd>2 current captures"));
+    assert!(summary.contains(&current.shown.as_str()[..12]));
+    let details = between(&page, "<summary>Session details</summary>", "</details>");
+    assert!(details.contains(&format!(
+        "<dt>Snapshot</dt><dd><code dir=\"auto\">{}</code><span>Identifies this capture</span></dd>",
+        current.shown.as_str()
+    )));
     for (name, id) in [
-        ("Snapshot", &current.shown),
         ("Other current snapshots (diverged)", &current.others[0]),
         ("Scrubbed snapshots", scrubbed),
     ] {
@@ -214,7 +226,7 @@ fn a_session_that_diverged_names_its_snapshots() {
             "<dt>{name}</dt><dd><ul><li><code dir=\"auto\">{}</code></li></ul></dd>",
             id.as_str()
         );
-        assert!(page.contains(&fact), "{name}: {page}");
+        assert!(details.contains(&fact), "{name}: {page}");
     }
     assert!(HEADER.contains(key.native()));
 }

@@ -1615,3 +1615,11 @@ Deferring cleanup just during fetch would still lose it on an earlier
 write. Checking for any unreachable object would also count a ledger
 just fetched and still without a ref. Neither a transcript nor a
 sharing decision can be recovered from the marker.
+
+## D113. Reading commits and sessions in the local viewer
+
+The design circle voted **4/4** for a commit list with branches to its sessions and a transcript with a separate column of facts (REQ-SERVE-001). No dissent. A compact key index made people open each session to learn its purpose. Putting all metadata first pushed the conversation below the fold. A continuous graph would imply ancestry across filtered commits, so each branch ends at its own commit's last session. Counts describe the whole session. They cannot tell us the order of events. The circle also voted **4/4** to let readers select a count to see those entries. A zero or a count from an unavailable transcript stays plain text.
+
+Use Blood for headlines, Blood Sans for reading and Blood Mono for identifiers and code. Embed the released WOFF2 files in the single stylesheet (REQ-SERVE-003). This costs about 90 KiB per page load. A local installation is unreliable and fetching fonts would introduce extra requests. Allow data URLs for fonts only. Keep the stylesheet constant and test the embedded fonts and absence of external resources.
+
+Verify with a commit with several sessions, a missing transcript, a search hit in a folded tool result and a narrow screen in both colour schemes.

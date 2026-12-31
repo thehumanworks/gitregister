@@ -367,7 +367,7 @@ fn every_answer_has_the_same_headers() {
                     Content-Type: {name}\r\n\
                     Content-Length: {length}\r\n\
                     {allow}\
-                    Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\
+                    Content-Security-Policy: default-src 'none'; style-src 'self'; font-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\
                     X-Content-Type-Options: nosniff\r\n\
                     Referrer-Policy: no-referrer\r\n\
                     Cross-Origin-Resource-Policy: same-origin\r\n\

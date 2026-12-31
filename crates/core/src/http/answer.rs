@@ -78,8 +78,8 @@ impl ContentType {
     }
 }
 
-/// The headers that every answer has beside those about its body. The policy lets no script run and nothing load but the style sheet of the viewer.
-const FIXED: &str = "Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\
+/// Every answer forbids script. The only resources are the viewer's stylesheet and the fonts embedded in it.
+const FIXED: &str = "Content-Security-Policy: default-src 'none'; style-src 'self'; font-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\
     X-Content-Type-Options: nosniff\r\n\
     Referrer-Policy: no-referrer\r\n\
     Cross-Origin-Resource-Policy: same-origin\r\n\

@@ -5,8 +5,8 @@ use register_core::http::List;
 use register_core::ids::{CommitId, SessionId, SessionKey, Time};
 use register_core::query::{CommitAnswer, NamedSession, commit_sessions};
 use register_core::record::{
-    Evidence, Link, LinkKind, Provider, SessionBody, SessionParts, Stats, StatsParts, Void,
-    derive_prompt, derive_title,
+    Evidence, Link, LinkKind, Provider, SessionBody, SessionParts, Stats, StatsParts,
+    TranscriptInfo, Void, derive_prompt, derive_title,
 };
 use register_render::html::viewer::{
     Author, Commit, Commits, Known, Linked, commit_page, commits_page,
@@ -18,6 +18,8 @@ use super::*;
 const KEY: &str = "claude-code:run_1";
 const AT: u64 = 1_766_430_000;
 const TIME: &str = "<time datetime=\"2025-12-22T19:00:00Z\">2025-12-22 19:00:00 UTC</time>";
+const AGENT: &str = "<p class=\"agent\"><bdi>some-agent</bdi> · <bdi>model-1</bdi> · <span>1 min 5 s elapsed</span></p>\n";
+const COUNTS: &str = "<p class=\"counts\"><span>1 prompt</span> <span>3 tool calls</span> <span>2 responses</span></p>\n";
 
 fn id(digit: char) -> CommitId {
     CommitId::new(&digit.to_string().repeat(40)).unwrap()
@@ -33,6 +35,15 @@ fn at(seconds: u64) -> Time {
 
 /// A session of 65 seconds that began with this prompt.
 fn manifest(session: &str, title: Option<&str>, prompt: &str) -> Manifest {
+    with_counts(session, title, prompt, [1, 3, 2])
+}
+
+fn with_counts(session: &str, title: Option<&str>, prompt: &str, counts: [u64; 3]) -> Manifest {
+    let body = SessionBody::new(parts(session, counts)).unwrap();
+    Manifest::with_prompt(body, title.map(str::to_string), derive_prompt(prompt)).unwrap()
+}
+
+fn parts(session: &str, [prompts, tools, responses]: [u64; 3]) -> SessionParts {
     let session = key(session);
     let header = register_adapters::facts(
         register_adapters::Format::GenericJsonl,
@@ -40,7 +51,7 @@ fn manifest(session: &str, title: Option<&str>, prompt: &str) -> Manifest {
         register_adapters::Limits::TRANSCRIPT,
     );
     let some = adapters::manifest(&header.unwrap()).body().clone();
-    let body = SessionBody::new(SessionParts {
+    SessionParts {
         parent: None,
         provider: Provider::new(
             session.provider(),
@@ -54,9 +65,9 @@ fn manifest(session: &str, title: Option<&str>, prompt: &str) -> Manifest {
         started: Some(at(AT - 65)),
         ended: at(AT),
         stats: Stats::new(StatsParts {
-            prompts: 1,
-            responses: 2,
-            tools: 3,
+            prompts,
+            responses,
+            tools,
             redactions: 0,
             tokens: None,
         })
@@ -64,9 +75,7 @@ fn manifest(session: &str, title: Option<&str>, prompt: &str) -> Manifest {
         transcript: some.transcript().clone(),
         replaces: Vec::new(),
         scope: some.scope(),
-    });
-    let prompt = derive_prompt(prompt);
-    Manifest::with_prompt(body.unwrap(), title.map(str::to_string), prompt).unwrap()
+    }
 }
 
 fn link(session: &str, kind: LinkKind, tags: &[&str], origin: Option<CommitId>) -> Body {
@@ -164,23 +173,22 @@ fn a_commit_has_its_sessions() {
     ] {
         assert!(page.contains(&fact(name, &says)), "{name}: {page}");
     }
+    let address = format!("../../view/session/{}", key(KEY).id().as_str());
     let session = [
         format!(
-            "<section>\n<h3><a href=\"../../view/session/{}\">{KEY}</a></h3>\n",
+            "<section>\n<h3><a href=\"../../view/session/{}\"><bdi>A &lt;title&gt;</bdi></a></h3>\n",
             key(KEY).id().as_str()
         ),
-        format!(
-            "<p class=\"about\"><code dir=\"auto\">some-agent</code> <code dir=\"auto\">model-1</code>, ended {TIME}, steps: 6 (1 prompt, 3 tool calls, 2 responses) in 1 min 5 s</p>\n<dl>\n"
-        ),
+        "<div class=\"opening\"><span>Opening prompt</span><pre dir=\"auto\">\nthe\nfirst &amp; only\nprompt</pre>\n(14 bytes left out)</div>\n".to_string(),
+        AGENT.to_string(),
+        format!("<p class=\"counts\"><span><a href=\"{address}?kind=prompt\">1 prompt</a></span> <span><a href=\"{address}?kind=tool\">3 tool calls</a></span> <span><a href=\"{address}?kind=response\">2 responses</a></span></p>\n"),
+        "<details><summary>Why linked · agent</summary>\n<dl>\n".to_string(),
+        fact("Session key", &format!("<code dir=\"auto\">{KEY}</code>")),
+        fact("Ended", TIME),
         fact("Link", "agent: the committing process had the agent's marker (env:claude-code)"),
         fact("Link", "agent: the session edited 2 files of the commit (files:2)"),
         fact("Transcript", "here"),
-        fact("Title", "<code dir=\"auto\">A &lt;title&gt;</code>"),
-        fact(
-            "Prompt",
-            "<pre dir=\"auto\">\nthe\nfirst &amp; only\nprompt</pre>\n(14 bytes left out)",
-        ),
-        "</dl>\n</section>\n</main>\n".to_string(),
+        "</dl>\n</details>\n</section>\n</main>\n".to_string(),
     ]
     .concat();
     assert!(page.contains(&session), "{page}\n\n{session}");
@@ -189,15 +197,127 @@ fn a_commit_has_its_sessions() {
     let session = session.replace("href=\"../../", "href=\"./");
     assert!(commits.contains(session.trim_end_matches("</main>\n")));
     // Every address of the list starts at the first page, which is the list itself.
-    assert_eq!(commits.matches("=\"./").count(), 5, "{commits}");
+    assert_eq!(commits.matches("=\"./").count(), 8, "{commits}");
     assert!(!commits.contains("=\"../") && !commits.contains("=\"/"));
     assert!(commits.contains("<link rel=\"stylesheet\" href=\"./-/assets/viewer.css\">\n"));
     let heading = format!(
-        "<article class=\"commit\">\n<h2><a href=\"./view/commit/{}\">{}</a> <bdi>Fix a &lt; b</bdi></h2>\n",
+        "<article class=\"commit\">\n<div class=\"byline\"><time datetime=\"2025-12-22T19:00:00Z\">2025-12-22</time><bdi>A Person</bdi></div>\n<h2><a href=\"./view/commit/{}\"><bdi>Fix a &lt; b</bdi> <code>{}</code></a></h2>\n",
         "1".repeat(40),
         "1".repeat(12)
     );
     assert!(commits.contains(&heading), "{commits}");
+    assert!(!commits.contains("a@b.example"));
+}
+
+// REQ-SERVE-001: the counts lead directly to each nonempty kind of an available session.
+#[test]
+fn counts_only_link_to_readable_entries() {
+    let first = with_counts(KEY, Some("A task"), "", [0, 1, 1]);
+    let answer = answer(vec![
+        link(KEY, LinkKind::Manual, &[], None),
+        Body::Session(first.entry().clone()),
+    ]);
+    let page = |content| one(&commit(&answer, here("x"), content), Register::default());
+    let available = page(Content::Here(&first));
+    assert!(available.contains("<span>0 prompts</span>"));
+    assert!(available.contains("?kind=tool\">1 tool call</a>"));
+    assert!(available.contains("?kind=response\">1 response</a>"));
+    assert_eq!(available.matches("?kind=").count(), 2);
+    for missing in [
+        Content::NotHere,
+        Content::Older(&first),
+        Content::Newer,
+        Content::Damaged,
+    ] {
+        let unavailable = page(missing);
+        assert!(unavailable.contains("<span>1 tool call</span>"));
+        assert!(!unavailable.contains("?kind="));
+    }
+}
+
+// REQ-SERVE-001: a known manifest can describe a transcript that this version cannot decode.
+#[test]
+fn unknown_transcript_formats_offer_no_log_filters() {
+    let mut parts = parts(KEY, [1, 3, 2]);
+    let info = &parts.transcript;
+    parts.transcript = TranscriptInfo::new(info.bytes(), "future-format", info.sha256()).unwrap();
+    let future = Manifest::with_prompt(
+        SessionBody::new(parts).unwrap(),
+        Some("Local title".to_string()),
+        derive_prompt("Local prompt"),
+    )
+    .unwrap();
+    let answer = answer(vec![
+        link(KEY, LinkKind::Manual, &[], None),
+        Body::Session(future.entry().clone()),
+    ]);
+    let commit = commit(&answer, here("x"), Content::Here(&future));
+    for page in [
+        one(&commit, Register::default()),
+        list("", &[commit], false),
+    ] {
+        assert!(page.contains(AGENT) && page.contains(COUNTS));
+        assert!(!page.contains("?kind="));
+        assert!(!page.contains("Local title") && !page.contains("Local prompt"));
+        let (_, warning) = page.split_once("</details>").unwrap();
+        assert!(warning.contains(&fact(
+            "Transcript",
+            "newer format: update gitregister to read it"
+        )));
+    }
+}
+
+// REQ-SERVE-001, REQ-NFR-008: a link leads to the session that supplied the preview. A stale
+// manifest beside it supplies no text, and its warning is visible without opening the disclosure.
+#[test]
+fn each_session_has_its_own_preview_and_evidence() {
+    let first = manifest(KEY, None, "Restore <focus>");
+    let other = "codex:second";
+    let older = manifest(other, Some("Old title"), "Old prompt");
+    let answer = answer(vec![
+        link(KEY, LinkKind::Assisted, &["files:1"], None),
+        Body::Session(first.entry().clone()),
+        link(other, LinkKind::Manual, &[], None),
+        Body::Session(older.entry().clone()),
+    ]);
+    let mut commit = commit(&answer, here("Focus"), Content::NotHere);
+    for one in &mut commit.sessions {
+        one.content = if one.session.facts.key.as_str() == KEY {
+            Content::Here(&first)
+        } else {
+            Content::Older(&older)
+        };
+    }
+    for (root, page) in [
+        ("../../", one(&commit, Register::default())),
+        ("./", list("", &[commit], false)),
+    ] {
+        let sections: Vec<_> = page
+            .split("<section>")
+            .skip(1)
+            .map(|text| text.split_once("</section>").unwrap().0)
+            .collect();
+        assert_eq!(sections.len(), 2);
+        for (session, heading, kind) in [
+            (KEY, "Restore &lt;focus&gt;", "assisted"),
+            (other, other, "manual"),
+        ] {
+            let id = key(session).id().as_str().to_string();
+            let link =
+                format!("<h3><a href=\"{root}view/session/{id}\"><bdi>{heading}</bdi></a></h3>");
+            let section = sections.iter().find(|s| s.contains(&link)).unwrap();
+            assert_eq!(section.matches(heading).count(), 1);
+            assert_eq!(section.matches(session).count(), 1);
+            let (details, notices) = section.split_once("</details>").unwrap();
+            assert!(details.contains(&format!("<summary>Why linked · {kind}</summary>")));
+            assert!(details.contains(&format!("<dt>Link</dt><dd>{kind}: ")));
+            assert_eq!(
+                notices.contains("older: this clone has an older state"),
+                session == other
+            );
+        }
+        assert!(!page.contains("Old title") && !page.contains("Old prompt"));
+    }
 }
 
 // REQ-SERVE-001: the start of the prompt is that of `show`, and a title that was made from it is left out.
@@ -230,12 +350,16 @@ fn a_prompt_is_cut_as_in_show() {
             1 => "(1 byte left out)".to_string(),
             more => format!("({} bytes left out)", support::grouped(more)),
         };
-        let wanted = fact(
-            "Prompt",
-            &format!("<pre dir=\"auto\">\n{text}</pre>\n{cut}"),
-        );
+        let mut wanted = format!("\"><bdi>{text}</bdi></a></h3>\n");
+        if !cut.is_empty() {
+            wanted.push_str(&format!("<div class=\"opening\">{cut}</div>\n"));
+        }
         assert!(page.contains(&wanted), "{prompt:?}: {page}");
-        assert!(!page.contains("<dt>Title</dt>"));
+        assert_eq!(
+            page.matches("class=\"opening\"").count(),
+            usize::from(left_out > 0)
+        );
+        assert!(!page.contains("<dt>Title</dt>") && !page.contains("<pre"));
     }
     // Without a prompt there is a title alone.
     let first = manifest(KEY, Some("By hand"), "");
@@ -247,8 +371,29 @@ fn a_prompt_is_cut_as_in_show() {
         &commit(&answer, here("x"), Content::Here(&first)),
         Register::default(),
     );
-    assert!(page.contains(&fact("Title", "<code dir=\"auto\">By hand</code>")));
-    assert!(!page.contains("<dt>Prompt</dt>"));
+    assert!(page.contains("<bdi>By hand</bdi></a></h3>"));
+    assert!(!page.contains("class=\"opening\""));
+}
+
+// REQ-SERVE-001: leading blank lines are discarded by capture. A whitespace-only title
+// supplies no readable link even when the manifest format permits it.
+#[test]
+fn blank_titles_leave_a_readable_session_link() {
+    for (prompt, heading) in [
+        ("\n  \n\t\n  Restore focus", "Restore focus"),
+        (" \n  \n\t\n", KEY),
+    ] {
+        let first = manifest(KEY, Some("\u{3000}"), prompt);
+        let answer = answer(vec![
+            link(KEY, LinkKind::Manual, &[], None),
+            Body::Session(first.entry().clone()),
+        ]);
+        let page = one(
+            &commit(&answer, here("x"), Content::Here(&first)),
+            Register::default(),
+        );
+        assert!(page.contains(&format!("<bdi>{heading}</bdi></a></h3>")));
+    }
 }
 
 // REQ-SERVE-001, REQ-LINK-006: each tag of FORMATS section 3.1 has the words that `show` has for it.
@@ -358,7 +503,7 @@ fn a_session_without_a_transcript_is_listed() {
         Register::default(),
     );
     assert!(page.contains(&fact("Transcript", "never captured")));
-    assert!(!page.contains("class=\"about\""));
+    assert!(!page.contains("class=\"agent\"") && !page.contains("class=\"counts\""));
 
     let first = manifest(KEY, Some("made-up"), "made-up");
     let known = answer(vec![
@@ -370,7 +515,7 @@ fn a_session_without_a_transcript_is_listed() {
         Register::default(),
     );
     assert!(page.contains(&fact("Transcript", "not here: this clone does not have it")));
-    assert!(page.contains("steps: 6 (1 prompt, 3 tool calls, 2 responses) in 1 min 5 s"));
+    assert!(page.contains(AGENT) && page.contains(COUNTS));
     assert!(!page.contains("made-up"));
 }
 
@@ -573,8 +718,8 @@ fn the_list_of_commits_has_links() {
     let commits = answers
         .each_ref()
         .map(|answer| commit(answer, here("x"), Content::NotHere));
-    let more = "Show the commits without sessions too";
-    let fewer = "Leave out the commits without sessions";
+    let more = "All commits";
+    let fewer = "With sessions";
     let last = "2".repeat(40);
     let after = "3".repeat(40);
     let cases = [
@@ -610,8 +755,14 @@ fn the_list_of_commits_has_links() {
         let page = list(&query, &commits, has_more);
         let place = [1, 2].map(|digit| page.find(&digit.to_string().repeat(40)));
         assert!(place[0].is_some() && place[0] < place[1]);
+        let target = format!("<a href=\"{head}\">{words}</a>");
+        let scope = if query.contains("all=1") {
+            format!("{target} / <span>All commits</span>")
+        } else {
+            format!("<span>With sessions</span> / {target}")
+        };
         assert!(
-            page.contains(&format!("<p><a href=\"{head}\">{words}</a></p>")),
+            page.contains(&format!("<p class=\"scope\">{scope}</p>")),
             "{page}"
         );
         let link = |href: &str, words: &str| format!("<a href=\"{href}\">{words}</a>\n");
@@ -630,7 +781,7 @@ fn the_list_of_commits_has_links() {
             "Commits with sessions"
         };
         assert!(page.contains(&format!("<title>{heading}</title>")));
-        assert!(page.contains(&format!("<h1>{heading}</h1>")));
+        assert!(page.contains("<header class=\"history\">\n<h1>Commits</h1>"));
         let from = "<p>From <code dir=\"auto\">a\"b</code></p>";
         assert_eq!(page.contains(from), query.contains("rev"));
     }
@@ -642,16 +793,23 @@ fn the_list_of_commits_has_links() {
 #[test]
 fn a_list_without_commits_says_so() {
     let after = format!("after={}", "3".repeat(40));
+    let next = "<p>Run <code>git register sessions</code> to see recordings, including those without a commit.</p>\n";
     for (query, words) in [
         ("", "No commit has a session."),
+        ("rev=main", "No commit has a session."),
         ("all=1", "No commits."),
         (&after, "No more commits."),
     ] {
         // There is no commit after which more could come.
         for has_more in [false, true] {
             let page = list(query, &[], has_more);
+            let hint = if query.is_empty() || query == "rev=main" {
+                next
+            } else {
+                ""
+            };
             assert!(
-                page.contains(&format!("<main>\n<p>{words}</p>\n</main>")),
+                page.contains(&format!("<main>\n<p>{words}</p>\n{hint}</main>")),
                 "{page}"
             );
             assert!(!page.contains("Older commits"));
@@ -660,6 +818,7 @@ fn a_list_without_commits_says_so() {
     let answer = answer(Vec::new());
     let page = list("", &[commit(&answer, here("x"), Content::NotHere)], false);
     assert!(!page.contains("<p>No "));
+    assert!(!page.contains(next));
 }
 
 // REQ-SERVE-001, REQ-NFR-007, REQ-NFR-009: each page says what waits, and that something is unknown.
@@ -739,7 +898,7 @@ fn a_hostile_commit_is_text() {
     let page = one(&commit, Register::default());
     let commits = list("", &[commit], false);
     let shown = format!("text {}", visible(hostile));
-    for (page, times) in [(&page, 3), (&commits, 1)] {
+    for (page, times) in [(&page, 3), (&commits, 2)] {
         let events = events(page);
         assert_eq!(
             events.iter().filter(|event| **event == shown).count(),

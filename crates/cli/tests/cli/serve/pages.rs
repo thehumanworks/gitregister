@@ -45,17 +45,18 @@ fn the_commits_with_their_sessions() {
         assert_in_order(
             &text,
             &[
-                &last[..12],
                 "The last one",
+                &last[..12],
                 "codex:other",
                 "assisted: the session edited 3 files of the commit (files:3)",
                 "Transcript never captured",
-                &first[..12],
                 "Pick <it> up",
+                &first[..12],
+                "Pick up issue 1.",
+                "1 prompt 2 tool calls 1 response",
                 KEY,
                 "linked by hand",
                 "Transcript here",
-                "Prompt Pick up issue 1.",
             ],
         );
         assert!(
@@ -70,8 +71,8 @@ fn the_commits_with_their_sessions() {
             &all,
             &[
                 "The last one",
-                &without[..12],
                 "Nobody's",
+                &without[..12],
                 "no sessions linked",
                 &first[..12],
             ],
@@ -254,7 +255,17 @@ fn the_page_of_a_session() {
     let page = get(&fixture, &format!("/view/session/{}", id_of(KEY))).page();
     assert_eq!(get(&fixture, &format!("/view/session/{KEY}")).page(), page);
     let text = read_aloud(&page);
-    assert_in_order(&text, &["Linked commits", &head, "Pick up issue 1."]);
+    assert_in_order(
+        &text,
+        &[
+            "Linked commits",
+            &head[..12],
+            "Session details",
+            KEY,
+            "Pick up issue 1.",
+        ],
+    );
+    assert!(page.contains(&format!("href=\"../../view/commit/{head}\"")));
     assert!(page.contains("maxlength=\"200\""), "{page}");
     assert!(!page.contains("Unread links"), "{page}");
 
@@ -314,12 +325,22 @@ fn a_session_without_a_transcript() {
         ("codex:purged", "purged at"),
         ("codex:never", "never captured"),
     ] {
-        let text = read_aloud(&get(&fixture, &format!("/view/session/{session}")).page());
-        assert_in_order(&text, &[session, words]);
+        let page = get(&fixture, &format!("/view/session/{session}")).page();
+        let text = read_aloud(&page);
+        let title = format!("Session {}", &id_of(session)[..12]);
+        assert_in_order(&text, &[&title, words, "Session details", session]);
         assert!(!text.contains("A secret prompt"), "{text}");
         let is_elsewhere = text.contains(&format!("run git register transcript --fetch {session}"));
         assert_eq!(is_elsewhere, session == "codex:gone", "{text}");
-        assert_eq!(text.contains(&head), session == "codex:never", "{text}");
+        assert_eq!(
+            text.contains(&head[..12]),
+            session == "codex:never",
+            "{text}"
+        );
+        assert_eq!(
+            page.contains(&format!("href=\"../../view/commit/{head}\"")),
+            session == "codex:never"
+        );
     }
     for name in ["codex:nobody", &"a".repeat(64)] {
         let sentence = get(&fixture, &format!("/view/session/{name}")).of(404, TEXT);
@@ -476,7 +497,7 @@ fn messages_that_are_too_large() {
     let long = commit(&fixture, &"x".repeat(5_000));
     let shown = format!("{}\u{2026}", "x".repeat(4_096));
     let page = read_aloud(&get(&fixture, "/?all=1").page());
-    assert_in_order(&page, &[&long[..12], &shown]);
+    assert_in_order(&page, &[&shown, &long[..12]]);
     let page = read_aloud(&get(&fixture, &format!("/view/commit/{long}")).page());
     assert!(page.contains(&shown) && !page.contains(&"x".repeat(4_097)));
 
@@ -486,5 +507,5 @@ fn messages_that_are_too_large() {
     let mut site = Site::new(&mut machine);
     let page = read_aloud(&site.get("/").page());
     let unread = "(its message is too large to be read)";
-    assert_in_order(&page, &[&long[..12], unread]);
+    assert_in_order(&page, &[unread, &long[..12]]);
 }
