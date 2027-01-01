@@ -1,0 +1,26 @@
+# Envfile (safe to commit)
+# ------------------------
+
+strict true
+
+env "CACHIX_AUTH_TOKEN", redact: true, encrypt: true
+
+# additionally found in code
+env "BODY", optional: true
+env "DEPTH", optional: true
+env "GITREGISTER_ANNOUNCE_CASES", optional: true
+env "GITREGISTER_BEFORE", optional: true
+env "GITREGISTER_DEVSHELL", optional: true
+env "GITREGISTER_E2E_KEEP", optional: true
+env "GITREGISTER_MEASURE", optional: true
+env "GITREGISTER_OLD_GIT", optional: true
+env "GITREGISTER_PROTOCOL_RUNS", optional: true
+env "GITREGISTER_TESTS", optional: true
+env "GITREGISTER_TEST_OLD_GIT", optional: true
+env "GIT_EXEC_PATH", optional: true
+env "MAXFILES", optional: true
+env "MIN", optional: true
+env "PATH", optional: true
+env "TRIAL_DIR", optional: true
+env "TRIAL_FIRST", optional: true
+env "TRIAL_OFFSET_NS", optional: true

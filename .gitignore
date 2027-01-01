@@ -10,3 +10,4 @@ mutants.out*/
 /verification/models/**/states/
 /verification/models/**/*_TTrace_*
 /verification/models/**/*.out
+.env.*

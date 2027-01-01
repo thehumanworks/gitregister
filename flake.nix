@@ -210,6 +210,7 @@
             inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
             packages = toolsFor pkgs ++ [
               (kaniFor pkgs)
+              pkgs.dotenvx
               self.formatter.${system}
             ];
             # scripts/lib/devshell.sh looks for this to know it is inside the shell.
