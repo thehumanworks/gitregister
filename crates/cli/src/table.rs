@@ -446,7 +446,7 @@ pub const AGENT: Opt = Opt {
         kind: Kind::Text,
     }),
     repeats: true,
-    summary: "Only this one, found or not: claude-code, codex, antigravity, pi",
+    summary: "Only these, found or not: claude-code, codex, antigravity, pi",
 };
 
 pub const SKILL_AGENT: Opt = Opt {
