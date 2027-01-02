@@ -198,6 +198,7 @@ pub(super) fn sync(
         })
         .collect();
     let mut done = publish(machine, layout, remote, signatures, released, asking);
+    let before = waited.as_ref().map_or(0, Vec::len);
     // It can bring a purge, or cross one of this clone. In a dry run nothing new is noted.
     let is_after = match is_plain {
         true => !asking.is_dry,
@@ -214,9 +215,13 @@ pub(super) fn sync(
         }
     }
     match waited {
-        Ok(waited) => {
-            for one in &waited {
+        Ok(mut waited) => {
+            for (at, one) in waited.iter_mut().enumerate() {
                 if let Waited::Tried(removed) = one {
+                    // A deletion takes in the ledger of the remote as the rest of the run does.
+                    if let Some(merge) = removed.take_merged() {
+                        done.received.add_merged(merge, at < before);
+                    }
                     if removed.done.published == Published::LeftToAnother {
                         done.published = Published::LeftToAnother;
                     }

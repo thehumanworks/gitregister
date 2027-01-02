@@ -1653,10 +1653,20 @@ fn after_a_killed_gc_the_store_is_packed_again() {
             let opened = fs::File::options().write(true).open(&file).unwrap();
             opened.set_modified(old).unwrap();
             let ran = run(&["repair"]);
-            assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
             assert!(says(&ran, "packing").starts_with("packed "), "{}", ran.out);
+            if has_locks {
+                assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+            } else {
+                // The refused run has removed nothing else (D94), and without locks a plain one leaves what is young.
+                assert_eq!((ran.status, remains(&ran).len()), (2, 1), "{}", ran.out);
+                assert!(remains(&ran)[0].starts_with("1 unfinished file from"));
+                let ran = run(&["repair", "--nothing-running"]);
+                assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+                assert_eq!(says(&ran, "leftovers"), "removed 1 unfinished file");
+            }
         }
         assert!(!fs::exists(&file).unwrap());
+        assert!(!fs::exists(format!("{}/{part}", planted.store)).unwrap());
         assert_eq!(run(&["repair"]).out, NOTHING);
     }
 }
@@ -2958,14 +2968,14 @@ fn without_an_answer_about_the_single_files_a_repair_ends() {
         let mut planted = Planted::new("sha1");
         half_done(&mut planted, 1);
         put(&file_of(&planted.store, &"12".repeat(20)), b"garbage");
-        let aside = format!("{}/events/failed/{}", planted.fixture.register(), name(1));
-        write(&aside, b"{}");
         let before = everything(&planted.fixture.register());
         let mut machine = Disturbed::new(&planted.fixture.code);
         machine.refuses = Some(refused);
         let ran = run_on(&["repair"], &mut machine);
         assert_eq!(ran.status, 2, "{}", ran.out);
-        for step in ["captures", "caches", "sessions", "events", "packing"] {
+        // The events come first, before the look that fails (ARCHITECTURE section 5.1, "The order of `repair`").
+        assert_eq!(says(&ran, "events"), "none had failed");
+        for step in ["captures", "caches", "sessions", "packing"] {
             assert!(says(&ran, step).starts_with("not looked at"), "{}", ran.out);
         }
         let [remains] = remains(&ran)[..] else {

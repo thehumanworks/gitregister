@@ -513,12 +513,11 @@ fn a_purge_finishes_while_a_key_waits() {
                 // The refs are gone, and the purge has the lock until it knows that the objects are too.
                 assert_eq!(real(&code).try_lock(&held), Ok(register_host::Locked::Busy));
                 answers(1, Says::Yes);
-                // The run has its commit, and waits for the lock to bring it in.
-                crate::install::drained::wait_until("the signature", || {
-                    fs::read_dir(format!("{register}/signing"))
-                        .unwrap()
-                        .next()
-                        .is_none()
+                // The run has its commit, and waits for the lock to bring it in. Its directory stays until then (D103), so
+                // the sign of a command that waits says it.
+                let sign = format!("{register}/lock.wait");
+                crate::install::drained::wait_until("the run with its signature", || {
+                    real(&code).probe_lock(&sign) == Ok(Some(register_host::Locked::Busy))
                 });
             }));
             let ran = run_on(&["purge", "codex:2", "--json"], &mut purge);

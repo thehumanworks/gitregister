@@ -12,7 +12,7 @@ use crate::disturbed::Disturbed;
 use crate::drain::commits::{BEGIN, made};
 use crate::drain::scenarios::of_codex;
 use crate::drain::{CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name, spoke};
-use crate::machines::{fake, layout, printed, watched};
+use crate::machines::{With, fake, layout, printed, watched};
 use crate::make::{adding, entry, link, redacted, session, snapshot, void};
 use crate::{Fixture, git, plant, real, row, run_on, write};
 
@@ -30,6 +30,13 @@ fn member<'a>(json: &'a Json, path: &str) -> &'a Json {
 
 fn number(json: &Json, path: &str) -> u64 {
     member(json, path).as_u64().unwrap()
+}
+
+/// A machine in memory whose Git has no setting of any remote, which is the one thing that `status` asks it without a store.
+fn without_remotes(host: FakeHost) -> With<FakeHost> {
+    let mut machine = fake(host, Ok(layout()));
+    machine.instead = vec![("git config --get-regexp", printed("").unwrap())];
+    machine
 }
 
 // REQ-QUERY-009: a repository that was never used with gitregister. Nothing is created.
@@ -317,7 +324,7 @@ fn a_directory_with_too_many_events_is_a_lower_bound() {
         host.write_file_atomic(&format!("{register}/events/{}", event(number)), b"")
             .unwrap();
     }
-    let ran = run_on(&["status"], &mut fake(host, Ok(layout())));
+    let ran = run_on(&["status"], &mut without_remotes(host));
     assert_eq!(
         row(&ran.out, "waiting"),
         "at least 100,000 events, 0 failed"
@@ -338,7 +345,7 @@ fn entries_that_are_no_events_are_counted_apart() {
             .unwrap();
     }
     let status = |host: &FakeHost| {
-        let mut machine = fake(host.clone(), Ok(layout()));
+        let mut machine = without_remotes(host.clone());
         let out = run_on(&["status"], &mut machine).out;
         let json = run_on(&["status", "--json"], &mut machine).json();
         let numbers = ["waiting.events", "waiting.failed", "waiting.otherEntries"];

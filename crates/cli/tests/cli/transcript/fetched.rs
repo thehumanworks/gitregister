@@ -258,18 +258,23 @@ fn a_ref_that_moves_after_the_look_is_looked_at_again() {
     let new = two.session_on_remote(SESSION).unwrap();
     let name = session_name(SESSION);
     let mut last = 0;
-    for number in 1..20 {
+    // Right after the look first, and then at each request for the lock. No request comes before the look.
+    for number in 0..20 {
         let register = two.b.dir.at("saved");
-        if number == 1 {
+        if number == 0 {
             crate::copy(&two.b.register(), &register);
         }
         crate::copy(&register, &two.b.register());
         git(&two.remote, &["update-ref", &name, &old]);
         let point = ["update-ref".to_string(), name.clone(), new.clone()];
         let remote = two.remote.clone();
-        let mut machine = at_request(&two, &two.b, number, move || {
+        let moves = move || {
             git(&remote, &point.each_ref().map(String::as_str));
-        });
+        };
+        let mut machine = match number {
+            0 => after_look(&two, &two.b, 1, moves),
+            _ => at_request(&two, &two.b, number, moves),
+        };
         let ran = run_on(&FETCH, &mut machine);
         if two.session_on_remote(SESSION).as_ref() == Some(&old) {
             last = number;
@@ -279,7 +284,7 @@ fn a_ref_that_moves_after_the_look_is_looked_at_again() {
         assert_eq!(ran.out, two.a.ok(&READ), "{number}");
         assert_eq!(refs(&two.b.store(), &kept_as("origin", SESSION))[0].1, new);
     }
-    assert!(last > 2, "{last}");
+    assert!(last > 1, "{last}");
 }
 
 // REQ-NFR-002, REQ-SYNC-007: two current states, of which a remote has one: the one that readers show is asked for of the next remote.

@@ -43,31 +43,29 @@ impl World {
         self.told.push(format!("a syncs state {}", self.minutes));
     }
 
-    /// Runs a command of the second clone, while the first one works on at one of its requests for the lock.
+    /// Runs a command of the second clone, while the first one works on: before its first look at a remote, or right after the
+    /// first or the second one.
     fn runs(&mut self, arguments: &[&str], crossed_at: usize) -> crate::Ran {
         self.told
             .push(format!("b {arguments:?}, crossed at {crossed_at}"));
-        let mut machine = self.two.machine(&self.two.b);
-        if crossed_at > 0 {
-            self.minutes += 1;
-            let (code, minutes) = (self.two.a.code.clone(), self.minutes);
-            let mut requests = 0;
-            machine.before_lock = Some(Box::new(move || {
-                requests += 1;
-                if requests == crossed_at {
-                    works_on(&code, minutes);
-                }
-            }));
-        }
+        self.minutes += u64::from(crossed_at > 0);
+        let (code, minutes) = (self.two.a.code.clone(), self.minutes);
+        let act = move || works_on(&code, minutes);
+        let (two, of) = (&self.two, &self.two.b);
+        let mut machine = match crossed_at {
+            0 => two.machine(of),
+            1 => before_look(two, of, act),
+            _ => after_look(two, of, crossed_at - 1, act),
+        };
         run_on(arguments, &mut machine)
     }
 
     /// The first clone works on and shares it, and the second one asks after the tree came to the remote and before its entry did.
-    /// That comes at the first request for the lock after the look. Says how often the remote was looked at.
+    /// That comes right after the look. Says how often the remote was looked at.
     fn runs_between_tree_and_entry(&mut self) -> (crate::Ran, usize) {
         const LEDGER: &str = "refs/register/ledger";
         let ledger = |remote: &str| git(remote, &["rev-parse", LEDGER]).trim().to_string();
-        // It knows of a state that it lacks, or it would ask nobody, and has all of that ledger, so the look at it takes no lock.
+        // It knows of a state that it lacks, or it would ask nobody, and has all of that ledger.
         self.goes_on();
         let before = ledger(&self.two.remote);
         let ran = self.runs(&["fetch"], 0);
@@ -77,7 +75,7 @@ impl World {
         git(&remote, &["update-ref", LEDGER, &before]);
         self.told
             .push("b asks before the entry is there".to_string());
-        let mut machine = at_request(&self.two, &self.two.b, 2, move || {
+        let mut machine = after_look(&self.two, &self.two.b, 1, move || {
             git(&remote, &["update-ref", LEDGER, &after]);
         });
         let ran = run_on(&FETCH, &mut machine);

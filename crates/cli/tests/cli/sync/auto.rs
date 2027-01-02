@@ -70,7 +70,8 @@ fn note(a: &Fixture, n: u64, remote: &str, at: u64, pusher: Option<u32>, updates
     );
 }
 
-fn over(a: &Fixture, n: u64) {
+/// The marker of a push to `origin` whose Git has ended.
+pub(super) fn over(a: &Fixture, n: u64) {
     marker(a, n, "origin", 0, Some(99_999_999));
 }
 

@@ -237,7 +237,7 @@ fn locked(
             events.done.push_str(&format!(", removed {markers}"));
         }
     }
-    let mut leftovers = leftovers::step(machine, place, Some(retired));
+    let mut leftovers = leftovers::step(machine, place, Some(retired), false);
     if let Some(first) = first {
         leftovers = leftovers.after(first);
     }

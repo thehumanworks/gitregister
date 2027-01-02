@@ -229,6 +229,38 @@ pub fn at_request(
     machine
 }
 
+/// A machine that lets another program act once, just before the first look at a remote.
+pub fn before_look(two: &Two, of: &Fixture, act: impl FnOnce() + 'static) -> Disturbed {
+    let (mut machine, mut act) = (two.machine(of), Some(act));
+    machine.before_git = Some(Box::new(move |args| {
+        if args.contains(&"ls-remote")
+            && let Some(act) = act.take()
+        {
+            act();
+        }
+    }));
+    machine
+}
+
+/// The same just after the look with this number was answered, from 1 on. What the first one saw is used in the lock that comes
+/// after it, and the second one follows a fetch.
+pub fn after_look(
+    two: &Two,
+    of: &Fixture,
+    number: usize,
+    mut act: impl FnMut() + 'static,
+) -> Disturbed {
+    let mut machine = two.machine(of);
+    let mut looks = 0;
+    machine.after_look = Some(Box::new(move || {
+        looks += 1;
+        if looks == number {
+            act();
+        }
+    }));
+    machine
+}
+
 /// A member of a member of a document.
 #[track_caller]
 pub fn below<'j>(json: &'j Json, names: &[&str]) -> Option<&'j Json> {

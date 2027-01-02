@@ -190,6 +190,19 @@ impl Received {
         }
     }
 
+    /// Adds what a deletion at this remote merged in the same command. The user is told what the command brought, whichever
+    /// step of it that was, and everything else is as this run found it.
+    pub(super) fn add_merged(&mut self, merge: Merge, is_first: bool) {
+        if self.outcome == Outcome::Unchanged {
+            self.outcome = Outcome::Merged;
+        }
+        self.merge = Some(match self.merge.take() {
+            Some(own) if is_first => merge.then(own),
+            Some(own) => own.then(merge),
+            None => merge,
+        });
+    }
+
     /// Whether the remote was done.
     pub fn is_done(&self) -> bool {
         self.problem.is_none()

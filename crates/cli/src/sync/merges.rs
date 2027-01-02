@@ -3,7 +3,7 @@
 
 use register_core::event::RemoteName;
 use register_core::sync::receive::is_cut_short;
-use register_host::{Host, Layout, Limits, Locked, StoreError};
+use register_host::{Host, HostError, Layout, Limits, Locked, StoreError};
 
 use super::receive::{Asked, Run};
 use super::state::Files;
@@ -24,11 +24,15 @@ pub fn pending(host: &mut impl Host, layout: &Layout) -> Result<Vec<RemoteName>,
         let Some(remote) = RemoteName::new(&name) else {
             continue;
         };
-        // As for fetch: a copy whose objects are gone has nothing to give.
-        // The check of what each ref needs names it independently.
+        // As for fetch: a copy that Git cannot list, or that is no ledger, has nothing to give.
+        // The check of what each ref needs names one whose objects are gone, and says what helps.
         let copy = match store.ledger_paths(&commit) {
             Ok(paths) => paths,
-            Err(StoreError::Damaged { .. }) => continue,
+            Err(
+                StoreError::Damaged { .. }
+                | StoreError::Ledger { .. }
+                | StoreError::Host(HostError::GitFailed { .. }),
+            ) => continue,
             Err(error) => return Err(error),
         };
         if own.is_none() {

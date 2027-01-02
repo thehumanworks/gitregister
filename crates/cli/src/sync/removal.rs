@@ -22,7 +22,7 @@ use super::gate::{Answer, Ordered, Rests};
 use super::leaving;
 use super::publish::TRIES;
 use super::purging::{self, Look};
-use super::receive::{Asked, Outcome, Received, Run, receive};
+use super::receive::{Asked, Merge, Outcome, Received, Run, receive};
 use super::sent::Sent;
 use super::sessions::decide;
 use super::state::Files;
@@ -178,6 +178,14 @@ pub(super) fn finish(
                 }
                 session.clone()
             }
+            // Never the advice to purge: that deletes the whole session, and somebody asked for less.
+            (None, Kind::Scrub, None) => {
+                waited.push(Waited::Not(format!(
+                    "a scrub of the session {} waits there, and nothing here says which session that is. Run '{program} scrub <session>' with its whole key.",
+                    short(&id)
+                )));
+                continue;
+            }
             _ => {
                 waited.push(Waited::Not(format!(
                     "a deletion of the session {} waits there, and the register does not say yet that it is purged. '{program} purge {}' goes on with it.",
@@ -328,6 +336,13 @@ fn run_of<'a>(
 }
 
 impl Removed {
+    /// What the looks at the remote merged into this clone, if that was anything.
+    pub(super) fn take_merged(&mut self) -> Option<Merge> {
+        let received = &mut self.done.received;
+        let is_merged = received.outcome == Outcome::Merged;
+        received.merge.take_if(|_| is_merged)
+    }
+
     /// Adds to what a sync came to why this is not finished, unless the sync has a problem of its own. That one is the same
     /// then, or has to be solved first.
     pub(super) fn pass_on(&self, done: &mut Synced) {

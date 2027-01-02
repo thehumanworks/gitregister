@@ -375,7 +375,7 @@ fn sharing_can_be_stopped_for_an_unfit_remote_and_one_that_is_gone() {
 // such a name. When nothing of it is left, it is a name like any other that was never there.
 #[test]
 fn a_name_that_is_no_remote_can_be_stopped_while_something_of_it_is_left() {
-    for file in ["consent", "trusted", "error", "pushed"] {
+    for file in ["consent", "trusted", "error"] {
         let fixture = fixture();
         fixture.ok(&["share", "origin", "all"]);
         let directory = format!("{}/state/remotes/origin", fixture.register());

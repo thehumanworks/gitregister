@@ -38,7 +38,13 @@ const KINDS: [(&str, &[Leftover]); 6] = [
 
 /// The step. The place knows then whether there is a pack without its index.
 /// `retired` counts announcements that went before we drained. None while the caller's own directory must stay.
-pub fn step(machine: &mut impl Machine, place: &mut Place<'_>, retired: Option<u64>) -> Step {
+/// `had_gc_lock` is whether the caller has removed a `gc.pid.lock` already, which counts as removed here.
+pub fn step(
+    machine: &mut impl Machine,
+    place: &mut Place<'_>,
+    retired: Option<u64>,
+    had_gc_lock: bool,
+) -> Step {
     let mut step = Step {
         name: "leftovers",
         done: String::new(),
@@ -71,7 +77,11 @@ pub fn step(machine: &mut impl Machine, place: &mut Place<'_>, retired: Option<u
     // As if nobody else were at work: what is too young to be removed without locks is named too.
     let left = store.leftovers(Locked::Held);
 
-    let mut removed = list(&tidied.removed, &KINDS, unfinished);
+    let more = [
+        ("unfinished file", unfinished),
+        ("lock", u64::from(had_gc_lock)),
+    ];
+    let mut removed = list(&tidied.removed, &KINDS, &more);
     removed.extend(drains.removed());
     step.done = match removed.is_empty() {
         true => "none to remove".to_string(),
@@ -210,7 +220,7 @@ fn remaining(
             .without(Leftover::GcLock)
             .without(Leftover::ConfigLock),
     };
-    let own = list(&left, own, 0);
+    let own = list(&left, own, &[]);
     if !own.is_empty() {
         let what = own.join(", ");
         if left.of(Leftover::RefLock) + left.of(Leftover::PackedRefsLock) > 0 {
@@ -230,21 +240,14 @@ fn remaining(
     }
 }
 
-/// How many there are of each kind that has any.
-fn list(of: &Leftovers, kinds: &[(&str, &[Leftover])], unfinished: u64) -> Vec<String> {
+/// How many there are of each kind that has any. `more` is what was found elsewhere, by the name of its kind.
+fn list(of: &Leftovers, kinds: &[(&str, &[Leftover])], more: &[(&str, u64)]) -> Vec<String> {
     let counts = kinds.iter().map(|(name, kinds)| {
         let count: usize = kinds.iter().map(|kind| of.of(*kind)).sum();
-        let extra = if *name == "unfinished file" {
-            unfinished
-        } else {
-            0
-        };
-        (
-            u64::try_from(count)
-                .unwrap_or(u64::MAX)
-                .saturating_add(extra),
-            name,
-        )
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
+        let more = more.iter().filter(|(kind, _)| kind == name);
+        let count = more.fold(count, |sum, (_, more)| sum.saturating_add(*more));
+        (count, name)
     });
     let found = counts.filter(|(count, _)| *count > 0);
     found.map(|(count, name)| things(count, name)).collect()
@@ -261,7 +264,7 @@ pub fn last(machine: &mut impl Machine, place: &Place<'_>, step: &mut Step) {
             place.program,
         )),
         Ok(left) => {
-            let files = list(&left, &KINDS, 0);
+            let files = list(&left, &KINDS, &[]);
             if !files.is_empty() {
                 let command = format!(
                     "run '{} repair' again when no command is at work in the store",

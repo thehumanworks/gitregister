@@ -122,7 +122,7 @@ fn doctor_reports_a_link_in_the_register() {
             assert_eq!(json.status, 1);
             let checks = json.json();
             let checks = checks.get("checks").and_then(Json::as_array).unwrap();
-            assert_eq!(checks.len(), 14);
+            assert_eq!(checks.len(), crate::doctor::NAMES.len());
             assert_eq!(all(&fixture), before, "{link}, {leads:?}");
         }
     }

@@ -249,11 +249,11 @@ fn what_was_taken_counts_when_the_rest_is_stopped() {
 fn the_marker_of_a_push_goes_when_the_remote_is_done() {
     let two = Two::sharing("all", gits()[0].clone());
     two.sync(&two.a, &[], 0);
-    let marker = format!("{}/state/remotes/origin/pushed", two.a.register());
-    let is_there = || fs::exists(&marker).unwrap();
-    fs::write(&marker, "x").unwrap();
+    let is_there = || two.a.queued().contains(&crate::drain::name(7));
+    super::auto::over(&two.a, 7);
     two.a.did("codex:1", "one", 1, "HEAD");
     two.sync(&two.a, &["--dry-run"], 0);
+    assert!(is_there());
     two.hook("pre-receive", "exit 1");
     two.sync(&two.a, &[], 2);
     assert!(is_there());

@@ -100,17 +100,18 @@ impl<H: Host> Store<'_, H> {
 
     /// A gc can outlive its parent. Git alone takes over its file if the process is gone.
     /// It can also fail later (a needed pack without its index), so it is the file we ask for afterwards.
-    pub fn probe_gc(&mut self) -> Result<(), StoreError> {
+    /// Says whether a `gc.pid.lock` was in the way and went.
+    pub fn probe_gc(&mut self) -> Result<bool, StoreError> {
         match self.host.metadata(&self.path(GC_PID)) {
             Ok(_) => {}
-            Err(error) if error.is_not_found() => return Ok(()),
+            Err(error) if error.is_not_found() => return Ok(false),
             Err(error) => return Err(error.into()),
         }
-        if let Err(error) = self.host.remove_file(&self.path(GC_LOCK))
-            && !error.is_not_found()
-        {
-            return Err(error.into());
-        }
+        let had_lock = match self.host.remove_file(&self.path(GC_LOCK)) {
+            Ok(()) => true,
+            Err(error) if error.is_not_found() => false,
+            Err(error) => return Err(error.into()),
+        };
         let _ = self.gc_with_refs(
             "gc.pruneExpire=never",
             "--prune=never",
@@ -120,7 +121,7 @@ impl<H: Host> Store<'_, H> {
         if let Some(file) = self.file_of_gc()? {
             return Err(StoreError::GcAtWork { file });
         }
-        Ok(())
+        Ok(had_lock)
     }
 
     /// Runs `git gc`. `cruft` is the setting that says whether what nothing reaches gets a pack of its own. When Git refuses

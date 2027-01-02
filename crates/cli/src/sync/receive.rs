@@ -627,7 +627,11 @@ impl Run<'_> {
                     }
                     let has_moved = moves.ledger.is_some();
                     let merge = Merge {
-                        head: moves.ledger.or(head),
+                        // A dry run moved nothing, and what it says rests on the ledger that is here.
+                        head: match self.asked.is_dry {
+                            true => head,
+                            false => moves.ledger.or(head),
+                        },
                         arrived: arrived(before, &merged),
                         conflicts: new_conflicts(before, &merged),
                         removed_here: cleaned.removed(&merged, &left),

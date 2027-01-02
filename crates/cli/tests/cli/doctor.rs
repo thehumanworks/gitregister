@@ -18,7 +18,7 @@ use crate::processes::{Counted, gits};
 use crate::support::put_program;
 use crate::{Fixture, Ran, TempDir, git, make_repository, plain_env, real, run_on, take, write};
 
-const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 15] = [
     "git",
     "repository",
     "store",

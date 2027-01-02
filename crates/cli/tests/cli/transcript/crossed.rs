@@ -46,9 +46,9 @@ fn behind(two: &Two, is_own: bool) -> [String; 2] {
     [old, new]
 }
 
-// REQ-SYNC-006, REQ-SYNC-007, DECISIONS D93: the ref of the session moves at each request of the command for the lock, the last of
-// which is behind the look. What the look sees is what is judged: the new state is printed and kept, and with the look at the old one,
-// which the store has whole, the remote has only that. The next run gives the new one then.
+// REQ-SYNC-006, REQ-SYNC-007, DECISIONS D93: the ref of the session moves before the look, and at each request of the command for the
+// lock, the last of which is behind the look. What the look sees is what is judged: the new state is printed and kept, and with the
+// look at the old one, which the store has whole, the remote has only that. The next run gives the new one then.
 #[test]
 fn a_state_that_moves_on_is_not_judged_by_the_look_at_the_old_one() {
     for git_program in gits() {
@@ -64,14 +64,18 @@ fn a_state_that_moves_on_is_not_judged_by_the_look_at_the_old_one() {
             assert!(ran.err.contains("origin: has only an older state."));
             let requests = machine.locked;
             drop(machine);
-            assert!(requests >= 2);
-            for number in 1..=requests {
+            assert!(requests >= 1);
+            for number in 0..=requests {
                 crate::copy(&saved, &two.b.register());
                 points(&two, &old);
                 let (remote, name, to) = (two.remote.clone(), session_name(SESSION), new.clone());
-                let mut machine = at_request(&two, &two.b, number, move || {
+                let moves = move || {
                     git(&remote, &["update-ref", &name, &to]);
-                });
+                };
+                let mut machine = match number {
+                    0 => before_look(&two, &two.b, moves),
+                    _ => at_request(&two, &two.b, number, moves),
+                };
                 let mut ran = run_on(&FETCH, &mut machine);
                 drop(machine);
                 if number == requests {

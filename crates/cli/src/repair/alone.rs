@@ -18,24 +18,27 @@ pub(super) fn settle(
     place: &mut Place<'_>,
     announcement: &str,
 ) -> Result<Step, String> {
-    if let Err(error) = place.open(machine).probe_gc() {
-        let mut step = Step::new("packing", "not done");
-        let problem = match &error {
-            StoreError::GcAtWork { file } => {
-                let path = format!("{}/{file}", place.layout.store());
-                Remaining::new(
-                    format!(
-                        "the store cannot be packed while the file {path:?} is there, which a `git gc` at work has"
-                    ),
-                    "try again when it has ended. Git also respects the file of one on another machine for 12 hours",
-                )
-            }
-            other => Remaining::failed("the store cannot be packed", other, place.program),
-        };
-        step.remaining.push(problem);
-        return Ok(step);
-    }
-    let mut step = leftovers::step(machine, place, None);
+    let had_gc_lock = match place.open(machine).probe_gc() {
+        Ok(had_lock) => had_lock,
+        Err(error) => {
+            let mut step = Step::new("packing", "not done");
+            let problem = match &error {
+                StoreError::GcAtWork { file } => {
+                    let path = format!("{}/{file}", place.layout.store());
+                    Remaining::new(
+                        format!(
+                            "the store cannot be packed while the file {path:?} is there, which a `git gc` at work has"
+                        ),
+                        "try again when it has ended. Git also respects the file of one on another machine for 12 hours",
+                    )
+                }
+                other => Remaining::failed("the store cannot be packed", other, place.program),
+            };
+            step.remaining.push(problem);
+            return Ok(step);
+        }
+    };
+    let mut step = leftovers::step(machine, place, None, had_gc_lock);
     if !step.remaining.is_empty() {
         return Ok(step);
     }
