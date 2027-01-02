@@ -185,7 +185,7 @@ fn given(hook: &str, input: &[u8]) -> Given {
 /// What our program is given of the input in a hook file.
 fn passed_on(hook: Hook, input: &[u8]) -> &[u8] {
     match hook {
-        Hook::PostRewrite => input,
+        Hook::PostRewrite | Hook::PrePush => input,
         _ => b"",
     }
 }

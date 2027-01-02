@@ -170,7 +170,7 @@ impl World {
         let ours = expected.iter().map(|(hook, arguments, input)| Given {
             arguments: format!("hook\n{}\n{}", hook.name(), lines(arguments)),
             input: match hook {
-                Hook::PostRewrite => input.clone().into_bytes(),
+                Hook::PostRewrite | Hook::PrePush => input.clone().into_bytes(),
                 _ => Vec::new(),
             },
         });
