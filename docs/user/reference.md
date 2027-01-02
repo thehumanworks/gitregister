@@ -2,6 +2,18 @@
 
 `git register help --all` lists every command. Use `git register help show` for one command. Most queries support `--json`. A session can be named by its key or a unique prefix of at least eight characters of its ID. Prefer the full key in scripts.
 
+## Bundled agent skills
+
+List the available skills without installing anything:
+
+```console
+$ git register skills list
+gitregister        Recover intent behind a line or commit from local sessions
+gitregister-setup  Diagnose capture and preview setup
+```
+
+Use `git register skills load <name>` to read a skill before installing it. Installing a skill does not enable capture.
+
 ## Exit status
 
 | Status | Meaning |
@@ -59,6 +71,7 @@ The root is `register/` under the common Git directory. In a normal checkout thi
 | `state/sharing/` | Per-session decisions made by `private` and `allow`. |
 | `state/remotes/<remote>/` | Last trusted ledger head, consented destinations and the last remote error. |
 | `state/purging/` | Outstanding deletion and scrub work. |
+| `state/drafts/` | Empty markers for interrupted writes, so a later purge or scrub can finish cleanup. |
 | `state/tried`, `state/packed` | Retry counts and packing state. |
 | `state/index/`, `state/verified` | Lookup data and the last successful verification. |
 | `state/paused`, `state/since` | Capture pause and the default start time of a scan. |
