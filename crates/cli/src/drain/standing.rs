@@ -8,6 +8,7 @@ use register_core::event::EventName;
 use register_core::ids::CommitId;
 use register_host::{EntryKind, Host, HostError, Layout, Repo};
 
+use super::folders::answers;
 use crate::code::can_fetch;
 use crate::machine::Machine;
 use crate::place::there;
@@ -158,6 +159,12 @@ pub fn git_directory(
 ) -> Result<Option<String>, HostError> {
     let worktree = worktree.trim_end_matches('/');
     let git = format!("{worktree}/.git");
+    // The worktree of an event can be in a file system that is gone since. In that of the command it has found the repository.
+    let own = layout.worktree.as_deref();
+    let is_own = own.is_some_and(|own| own.trim_end_matches('/') == worktree);
+    if !is_own {
+        answers(host, &git)?;
+    }
     let kind = there(host.target_metadata(&git))?.map(|found| found.kind);
     if kind == Some(EntryKind::Dir) {
         return Ok(Some(git));
@@ -167,14 +174,16 @@ pub fn git_directory(
         let text = String::from_utf8(bytes).unwrap_or_default();
         let path = text.strip_prefix("gitdir: ");
         let path = path.map(|path| path.trim_end_matches(['\n', '\r']));
-        return Ok(path.map(|path| match path.starts_with('/') {
+        let path = path.map(|path| match path.starts_with('/') {
             true => path.to_string(),
             false => format!("{worktree}/{path}"),
-        }));
+        });
+        if let Some(path) = path.as_ref().filter(|_| !is_own) {
+            answers(host, path)?;
+        }
+        return Ok(path);
     }
     // The environment can name a worktree that says nothing itself.
-    let own = layout.worktree.as_deref();
-    let is_own = own.is_some_and(|own| own.trim_end_matches('/') == worktree);
     Ok(is_own.then(|| layout.git_dir.clone()))
 }
 

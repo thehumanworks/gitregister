@@ -5,17 +5,22 @@
 
 use std::env::{args_os, set_current_dir};
 use std::ffi::OsString;
-use std::io::{IsTerminal, stderr, stdout};
+use std::io::{IsTerminal, stderr, stdin, stdout};
 use std::path::Path;
 use std::process::ExitCode;
 
 use register_cli::{Start, end_quietly, run, runs_in_background};
-use register_host::{HostError, Mode, RealHost};
+use register_host::{HostError, LOOK_AT_PATHS, Mode, RealHost, answer_looks};
 
 fn main() -> ExitCode {
     let mut arguments = args_os();
     let called = arguments.next().unwrap_or_default();
     let arguments: Vec<OsString> = arguments.collect();
+    if arguments == [LOOK_AT_PATHS] {
+        // Another process of this program has started this one and reads its answers. When that is gone nobody needs them.
+        let _ = answer_looks(stdin(), stdout());
+        return ExitCode::SUCCESS;
+    }
     let mode = if runs_in_background(&arguments) {
         end_quietly();
         Mode::Background

@@ -16,6 +16,7 @@ mod files;
 pub mod forge;
 mod host;
 pub mod log;
+mod looks;
 mod process;
 mod random;
 mod reader;
@@ -30,8 +31,9 @@ pub use environment::{LOCAL_ENV_VARS, Mode, OWN_GIT};
 pub use error::HostError;
 pub use files::{MAX_DIR_ENTRIES, TEMPORARY};
 pub use host::{
-    DirEntry, EntryKind, Host, Listing, Locked, Metadata, Output, PATIENCE, Repo, Waits,
+    DirEntry, EntryKind, Host, Listing, Locked, Look, Metadata, Output, PATIENCE, Repo, Waits,
 };
+pub use looks::{LOOK_AT_PATHS, answer_looks};
 pub use process::MAX_OUTPUT_BYTES;
 pub use random::random_bytes;
 pub use real::RealHost;

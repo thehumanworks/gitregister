@@ -5,7 +5,7 @@ use register_adapters::{Candidate, Format, Moment, Name, claude_transcripts, cod
 use register_core::ids::SessionKey;
 use register_host::{EntryKind, Host, HostError};
 
-use super::folders::Folder;
+use super::folders::{Folder, answers, silent};
 use super::places::{PACKED, Places, STARTS, directories, format_of, is_file, started};
 use crate::place::{list, there};
 
@@ -14,7 +14,8 @@ pub const MAX_LOOKED: usize = 50_000;
 
 /// The first file that says that it is of the session, the likely places first and then every folder. When there is none it
 /// can be a file that has the right name and leads out of the folders: that one was not read. At most `most` entries of
-/// directories are looked at, beside those of the likely places.
+/// directories are looked at, beside those of the likely places. When there is none and a place did not answer, that is an
+/// error, because the file can be there.
 pub fn find(
     places: &mut Places,
     host: &mut impl Host,
@@ -32,6 +33,7 @@ pub fn find(
         session,
         looked: 0,
         outside: None,
+        silent: places.folders.silent(host, format),
     };
     let today = Moment::from_seconds(host.now() / 1_000_000_000);
     for candidate in likely(session, &folders, worktree, today) {
@@ -46,12 +48,21 @@ pub fn find(
             found => found?.map_or(Vec::new(), |listing| listing.entries),
         };
         search.looked += entries.len();
-        let is_dir = |kind| matches!(kind, EntryKind::Dir | EntryKind::Link);
-        let names = entries.into_iter().filter(|entry| is_dir(entry.kind));
-        let names: Vec<String> = names.map(|entry| entry.name).collect();
+        let mut names = Vec::new();
+        for entry in entries {
+            // A link can lead into another file system.
+            let is_dir = match entry.kind {
+                EntryKind::Dir => true,
+                EntryKind::Link => search.answers(host, &format!("{}/{}", folder.path, entry.name)),
+                _ => false,
+            };
+            if is_dir {
+                names.push(entry.name);
+            }
+        }
         for candidate in everywhere(host, session, &folder, names) {
             if search.looked >= most {
-                return Ok(search.outside);
+                return search.end();
             }
             match search.at(places, host, candidate) {
                 Ok(Some(found)) => return Ok(Some(found)),
@@ -61,7 +72,7 @@ pub fn find(
             }
         }
     }
-    Ok(search.outside)
+    search.end()
 }
 
 /// Where the first file of a session lies as a rule.
@@ -131,9 +142,28 @@ struct Search<'s> {
     looked: usize,
     /// A file with the right name that leads out of the folders.
     outside: Option<String>,
+    /// A place in the folders that did not answer.
+    silent: Option<String>,
 }
 
 impl Search<'_> {
+    /// What is said when no file is of the session.
+    fn end(self) -> Result<Option<String>, HostError> {
+        match self.silent {
+            Some(path) => Err(silent(&path)),
+            None => Ok(self.outside),
+        }
+    }
+
+    /// Whether a place can be looked at. One that does not answer is noted, and the search goes on elsewhere.
+    fn answers(&mut self, host: &mut impl Host, path: &str) -> bool {
+        let answers = answers(host, path).is_ok();
+        if !answers {
+            self.silent = Some(path.to_string());
+        }
+        answers
+    }
+
     /// The first file at a candidate that says that it is of the session.
     fn at(
         &mut self,
@@ -143,9 +173,16 @@ impl Search<'_> {
     ) -> Result<Option<String>, HostError> {
         let format = format_of(self.session);
         for path in self.files(places, host, candidate)? {
-            if !places.folders.have(host, format, &path) {
-                self.outside.get_or_insert(path);
-                continue;
+            match places.folders.have(host, format, &path) {
+                Some(true) => {}
+                Some(false) => {
+                    self.outside.get_or_insert(path);
+                    continue;
+                }
+                None => {
+                    self.silent = Some(path);
+                    continue;
+                }
             }
             match started(host, format, &path, STARTS[1]) {
                 Ok(Some(started)) if started.session == *self.session => return Ok(Some(path)),
@@ -168,6 +205,9 @@ impl Search<'_> {
             let mut found = Vec::new();
             for directory in directories(host, candidate.directory, steps)? {
                 self.looked += 1;
+                if !self.answers(host, &directory) {
+                    continue;
+                }
                 let path = format!("{directory}/{file}");
                 let kind = there(host.metadata(&path))?.map(|metadata| metadata.kind);
                 found.extend(kind.filter(|kind| is_file(*kind)).map(|_| path));
@@ -303,6 +343,6 @@ mod tests {
         assert_eq!(found(&mut host, "claude-code:s", 99).as_deref(), Some(link));
         let places = &mut Places::default();
         let format = Format::ClaudeCodeJsonl;
-        assert!(!places.folders.have(&mut host, format, link));
+        assert_eq!(places.folders.have(&mut host, format, link), Some(false));
     }
 }

@@ -9,8 +9,8 @@ use register_cli::Machine;
 use register_host::fake::FakeHost;
 use register_host::forge::Bounds;
 use register_host::{
-    EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Metadata, Output, RealHost,
-    Removal, Repo, Waits,
+    EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Look, Metadata, Output,
+    RealHost, Removal, Repo, Waits,
 };
 
 use crate::machines::{Writes, busy, fake, layout, unsupported, watched};
@@ -156,6 +156,10 @@ pub struct Disturbed {
     pub opened: Vec<String>,
     /// Each directory that was listed.
     pub listed: Vec<String>,
+    /// Directories in a file system that never answers. They are there, so that a test can let it answer again.
+    pub silent: Vec<String>,
+    /// The path of each call that would have waited for it without an end. Here such a call fails.
+    pub waited: Vec<String>,
     /// What was said on standard error before the end of the command.
     pub said: Said,
     /// How long the command has waited for others, or none when no person typed it.
@@ -245,6 +249,8 @@ impl Disturbed {
             read: Vec::new(),
             opened: Vec::new(),
             listed: Vec::new(),
+            silent: Vec::new(),
+            waited: Vec::new(),
             said: Said::default(),
             waits: Some(Waits::default()),
         }
@@ -290,6 +296,32 @@ impl Disturbed {
             }
             _ => gone,
         }
+    }
+
+    /// Whether a path leads to a place that never answers. Links are followed, a last one only when the call `follows` it.
+    fn is_silent(&self, path: &str, follows: bool) -> bool {
+        let is_there = |path: &Path| self.silent.iter().any(|place| path.starts_with(place));
+        let path = Path::new(path);
+        let from = usize::from(!follows);
+        let there = path
+            .ancestors()
+            .skip(from)
+            .find_map(|one| one.canonicalize().ok());
+        !self.silent.is_empty() && (is_there(path) || there.is_some_and(|there| is_there(&there)))
+    }
+
+    /// Stops a call that would never end.
+    fn go_to(&mut self, path: &str, follows: bool) -> Result<(), HostError> {
+        if !self.is_silent(path, follows) {
+            return Ok(());
+        }
+        self.waited.push(path.to_string());
+        Err(HostError::Io {
+            operation: "look at",
+            path: path.to_string(),
+            kind: std::io::ErrorKind::TimedOut,
+            code: None,
+        })
     }
 
     /// Counts the next call as a write, and disturbs it when it is the one.
@@ -574,6 +606,7 @@ impl Host for &mut Disturbed {
     }
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        self.go_to(path, true)?;
         self.opened.push(path.to_string());
         let read = self.whole(|host| host.read_file(path, limit));
         let bytes = read.as_ref().map_or(0, Vec::len);
@@ -585,6 +618,7 @@ impl Host for &mut Disturbed {
     }
 
     fn read_start(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
+        self.go_to(path, true)?;
         self.opened.push(path.to_string());
         self.whole(|host| host.read_start(path, limit))
     }
@@ -706,6 +740,7 @@ impl Host for &mut Disturbed {
     }
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
+        self.go_to(path, true)?;
         self.listed.push(path.to_string());
         match self.unlisted.filter(|(end, _)| path.ends_with(end)) {
             Some((_, true)) => {
@@ -725,14 +760,17 @@ impl Host for &mut Disturbed {
         path: &str,
         see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
     ) -> Result<(), HostError> {
+        self.go_to(path, true)?;
         self.whole(|host| host.visit_dir(path, see))
     }
 
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        self.go_to(path, false)?;
         self.whole(|host| host.metadata(path))
     }
 
     fn target_metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
+        self.go_to(path, true)?;
         self.whole(|host| host.target_metadata(path))
     }
 
@@ -741,11 +779,21 @@ impl Host for &mut Disturbed {
     }
 
     fn resolve(&mut self, path: &str) -> Result<String, HostError> {
+        self.go_to(path, true)?;
         self.whole(|host| host.resolve(path))
     }
 
     fn read_link(&mut self, path: &str) -> Result<String, HostError> {
+        self.go_to(path, false)?;
         self.whole(|host| host.read_link(path))
+    }
+
+    fn look_each(&mut self, paths: &[&str]) -> Vec<Look> {
+        let look = |path: &&str| match self.is_silent(path, true) {
+            true => vec![Look::Silent],
+            false => self.host.look_each(&[path]),
+        };
+        paths.iter().flat_map(look).collect()
     }
 
     fn probe_lock(&mut self, path: &str) -> Result<Option<Locked>, HostError> {

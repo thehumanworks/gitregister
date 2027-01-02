@@ -17,6 +17,7 @@ use register_core::forge::question::MAX_ANSWER_BYTES;
 use register_core::forge::{Project, name};
 use register_core::record::Forge;
 
+use crate::process::kill_all;
 use crate::{Host, HostError, Output};
 
 /// How long one question may take.
@@ -588,7 +589,10 @@ fn no_answer(program: &'static str, project: &Project, output: &Output) -> Forge
     }
 }
 
-/// Runs `command` and gives what it wrote to standard output. Past one of the bounds it is ended.
+/// Runs `command` and gives what it wrote to standard output. Past one of the bounds it is ended as [`capture_each`] does it:
+/// nobody waits for one that no signal reaches, or for what it started itself.
+///
+/// [`capture_each`]: crate::process::capture_each
 pub(crate) fn capture_within(
     mut command: Command,
     program: &str,
@@ -608,9 +612,7 @@ pub(crate) fn capture_within(
         .map_err(HostError::io("start", program))?;
     let output = converse(&mut child, program, stdin, bounds.bytes, end);
     if output.is_err() {
-        // It may have ended already; then there is nothing to do.
-        let _ = child.kill();
-        let _ = child.wait();
+        kill_all([&mut child].into_iter());
     }
     output
 }

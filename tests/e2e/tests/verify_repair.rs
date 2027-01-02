@@ -210,8 +210,8 @@ fn verify_leaves_out_what_was_published_before_the_team_signed() {
         assert_eq!(result(&run, "signatures"), "not checked");
         assert!(run.err().contains(setting), "{}", run.describe());
         repo.git(&["config", "--local", "--unset", setting]);
-        // That signing is required comes from the same file, so it was read. It is no `git config --global`: the file of the
-        // user is `/dev/null` in the sandbox, and Git would put another file in its place.
+        // That signing is required comes from the same file, so it was read. It is no `git config --global`,
+        // which would say so to every later command of the sandbox too.
         repo.git(&["config", "--local", "--unset", "register.sign"]);
         let last = &line[2];
         let user = format!("[register]\n\tsign\n[register \"origin\"]\n\tsignedFrom = {last}\n");

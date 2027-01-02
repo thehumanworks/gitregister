@@ -1,6 +1,7 @@
 //! The harness checked against the reference vectors and against damage made by hand. A harness that cannot see a
 //! difference would make every other test pass. These tests are about the harness, so they name no requirement.
 
+use std::path::Path;
 use std::process::Command;
 
 use e2e::{
@@ -372,4 +373,34 @@ fn only_a_writer_that_found_the_lock_busy_is_run_again() {
         repo.finish_all(vec![missing]);
     }));
     assert!(result.is_err(), "a failed writer was taken for a busy one");
+}
+
+// Git replaces the file of a configuration that it changes. As root that would put a file in the place of `/dev/null`, for the
+// whole machine, so this looks where Git is sent before it lets Git write anything.
+#[test]
+fn git_writes_no_configuration_outside_the_sandbox() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.path("");
+    let command = sandbox.env.command("git", &root);
+    for (scope, name) in [
+        ("--global", "GIT_CONFIG_GLOBAL"),
+        ("--system", "GIT_CONFIG_SYSTEM"),
+    ] {
+        let mut variables = command.get_envs();
+        let file = variables.find_map(|(one, file)| file.filter(|_| one == name));
+        let file = Path::new(file.expect("Git is sent to a file"));
+        assert!(file.starts_with(&root), "{}", file.display());
+        // It is empty and not missing, so that Git reads it like any other.
+        assert_eq!(std::fs::read(file).expect("a file"), b"");
+        let git = |args: &[&str]| sandbox.env.git_at(&root, 0, args, b"").ok().out();
+        git(&["config", scope, "test.scope", scope]);
+        assert_eq!(
+            git(&["config", "--file", e2e::text(file), "test.scope"]),
+            format!("{scope}\n")
+        );
+        assert_eq!(
+            git(&["config", scope, "--list"]),
+            format!("test.scope={scope}\n")
+        );
+    }
 }

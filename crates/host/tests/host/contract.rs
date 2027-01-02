@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use register_host::fake::{Call, FakeHost};
 use register_host::{
-    DirEntry, EntryKind, Host, HostError, Locked, MAX_DIR_ENTRIES, Metadata, Output, Repo,
+    DirEntry, EntryKind, Host, HostError, Locked, Look, MAX_DIR_ENTRIES, Metadata, Output, Repo,
 };
 
 use crate::support::TempDir;
@@ -407,6 +407,51 @@ fn on_both_with_links(body: fn(&mut dyn Host, &str)) {
     }
     body(&mut host("/"), root);
     body(&mut fake, "/fake");
+}
+
+// REQ-CAPTURE-005, REQ-CAPTURE-008: a path that somebody else wrote is looked at in one call, with the same answers.
+#[test]
+fn what_is_at_many_paths_is_found_at_once() {
+    on_both_with_links(|host, root| {
+        let root = host.resolve(root).unwrap();
+        let there = |name: &str| Look::At(format!("{root}/{name}"));
+        let names = [
+            "real/deep",
+            "link",
+            "link/file",
+            "none",
+            "link/none",
+            "real/file/x",
+        ];
+        let paths = names.map(|name| format!("{root}/{name}"));
+        let looks = host.look_each(&paths.each_ref().map(String::as_str));
+        let missing = [Look::Missing, Look::Missing, Look::Missing];
+        let found = [there("real/deep"), there("real"), there("real/file")];
+        assert_eq!(looks, [found, missing].concat());
+        let broken = format!("{root}/broken");
+        let target = host.read_link(&broken).unwrap();
+        assert_eq!(host.look_each(&[&broken]), [Look::Link(target)]);
+        assert_eq!(host.look_each(&[]), []);
+    });
+    // Everything below a place that never answers, also by a link that leads there. No other call gets an answer either.
+    let mut fake = FakeHost::new();
+    fake.write_file_atomic("/net/x", b"x").unwrap();
+    fake.links.insert("/link".to_string(), "/net/x".to_string());
+    fake.silent.insert("/net".to_string());
+    let paths = ["/net", "/net/x", "/link", "/network"];
+    let silent = [Look::Silent, Look::Silent, Look::Silent, Look::Missing];
+    assert_eq!(fake.look_each(&paths), silent);
+    assert_eq!(fake.waiting, [""; 0]);
+    assert_eq!(fake.read_link("/link").as_deref(), Ok("/net/x"));
+    let late = fake.read_file("/link", 10).unwrap_err();
+    assert!(matches!(
+        late,
+        HostError::Io {
+            kind: ErrorKind::TimedOut,
+            ..
+        }
+    ));
+    assert_eq!(fake.waiting, ["/link"]);
 }
 
 // REQ-CAPTURE-005: two names of one directory are compared by what they lead to.

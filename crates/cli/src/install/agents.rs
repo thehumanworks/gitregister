@@ -235,7 +235,12 @@ fn why_not(host: &mut impl Host, layout: &Layout, path: &str) -> Option<String> 
             ));
         }
     };
-    let real = paths.of(host, path);
+    let Some(real) = paths.place(host, path).answered() else {
+        return Some(
+            "whether it is inside a worktree of this repository cannot be told: its file system does not answer"
+                .to_string(),
+        );
+    };
     let is_inside = trees.iter().any(|tree| {
         let below = real.strip_prefix(tree.trim_end_matches('/'));
         below.is_some_and(|below| below.starts_with('/'))
@@ -259,4 +264,60 @@ fn worktrees_of(
     config.is_core_bare = bare.is_some_and(|bare| bare.trim_end() == "true");
     config.core_worktree = worktree.map(|path| path.trim_end_matches('\0').to_string());
     worktrees::all(host, layout, &config, paths).map_err(of_host)
+}
+
+#[cfg(test)]
+mod tests {
+    use register_host::fake::{Call, FakeHost};
+    use register_host::{GitVersion, ObjectFormat, Output, Repo};
+
+    use super::*;
+
+    // REQ-STORE-004, REQ-CAPTURE-008: a file is changed only when it is known to be outside every worktree, and nobody waits for
+    // a place that does not answer.
+    #[test]
+    fn a_file_that_does_not_answer_is_not_changed() {
+        let layout = Layout {
+            common_dir: "/w/.git".to_string(),
+            git_dir: "/w/.git".to_string(),
+            worktree: Some("/w".to_string()),
+            is_bare: false,
+            object_format: ObjectFormat::Sha1,
+            git_version: GitVersion {
+                major: 2,
+                minor: 50,
+            },
+        };
+        let mut host = FakeHost::new();
+        host.silent.insert("/net".to_string());
+        host.write_file_atomic("/me/x", b"").unwrap();
+        host.links
+            .insert("/me/.claude".to_string(), "/net/claude".to_string());
+        for (path, expected) in [
+            ("/net/settings.json", Some("cannot be told")),
+            ("/me/.claude/settings.json", Some("cannot be told")),
+            ("/w/.claude/settings.json", Some("it is inside")),
+            ("/me/settings.json", None),
+        ] {
+            for args in [
+                &["config", "--get", "--type=bool", "core.bare"][..],
+                &["config", "--get", "-z", "core.worktree"],
+            ] {
+                let nothing = Output {
+                    status: 1,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                };
+                let call = Call::git(Repo::Code, args, b"");
+                host.expect(call, Ok(nothing));
+            }
+            let why = why_not(&mut host, &layout, path);
+            let is_expected = match (&why, expected) {
+                (Some(why), Some(expected)) => why.contains(expected),
+                (why, expected) => why.is_none() && expected.is_none(),
+            };
+            assert!(is_expected, "{path}: {why:?}");
+        }
+        assert_eq!(host.waiting, [""; 0]);
+    }
 }

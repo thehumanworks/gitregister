@@ -202,7 +202,7 @@ pub(crate) fn capture_each(
         Err(error) => Err(error.clone()),
     };
     let answers = started.iter_mut().map(answer).collect();
-    kill_all(started.into_iter().flatten().map(|timed| timed.child));
+    kill_all(started.iter_mut().flatten().map(|timed| &mut timed.child));
     answers
 }
 
@@ -283,16 +283,18 @@ impl Timed {
 
 /// Kills those of the programs that are still at work, and takes their status. One that cannot end is left to the system,
 /// which ends it as soon as it can.
-fn kill_all(children: impl Iterator<Item = Child>) {
-    let mut children: Vec<Child> = children.collect();
+pub(crate) fn kill_all<'c>(children: impl Iterator<Item = &'c mut Child>) {
+    let mut children: Vec<&mut Child> = children.collect();
     children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
     for child in &mut children {
         let _ = child.kill();
     }
     let end = Instant::now() + TIME_TO_END;
+    let mut pause = Duration::from_micros(50);
     for child in &mut children {
         while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
-            sleep(Duration::from_millis(1));
+            sleep(pause);
+            pause = Duration::from_millis(1).min(pause * 2);
         }
     }
 }

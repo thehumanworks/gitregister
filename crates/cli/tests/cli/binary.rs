@@ -1,10 +1,15 @@
 //! The built program itself: its names, `-C`, closed streams, a disk without space, and `git register`.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use register_host::{Host, Look, Mode, RealHost};
+
 use crate::import::{EXAMPLE, word};
-use crate::support::put_program;
+use crate::support::{plain_env, put_program};
 use crate::{Fixture, Footprint, TempDir, assert_is_plain, git};
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_gitregister");
@@ -270,4 +275,45 @@ fn a_relative_path_is_known_again_from_anywhere() {
     // With other rules only the path tells that it is the same file.
     fixture.configure("register.redact.literal", "issue");
     assert!(import("\"$1\" import ../run.jsonl").contains("replaces"));
+}
+
+// REQ-CAPTURE-008, REQ-CAPTURE-007: the program looks at paths for another process of its own, which finds the same as when it
+// looks itself. It says first that it is ready, because no other program that is started in its place says that.
+#[test]
+fn the_program_looks_at_paths_for_itself() {
+    let dir = TempDir::new();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let at = |name: &str| format!("{}/{name}", root.display());
+    let names = ["plain", "two\nlines", "back\\n\\", "gr\u{fc}n", " space "];
+    for name in names {
+        std::fs::write(at(name), "").unwrap();
+    }
+    symlink("two\nlines", at("link")).unwrap();
+    symlink("no\n\\thing", at("broken")).unwrap();
+    std::fs::write(root.join(OsStr::from_bytes(b"\xff")), "").unwrap();
+    symlink(OsStr::from_bytes(b"\xff"), at("odd")).unwrap();
+    let mut paths = names.map(at).to_vec();
+    paths.extend(["link", "broken", "odd", "none", "plain/x"].map(at));
+    paths.extend(["/".to_string(), String::new()]);
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let mut looks = [PROGRAM, "/bin/sh"].map(|program| {
+        let env = plain_env(Path::new("/dev/null"));
+        let mut host = RealHost::new("/".into(), env, program.into(), Mode::Background);
+        host.look_each(&paths)
+    });
+    let itself = std::mem::take(&mut looks[1]);
+    assert_eq!(looks[0], itself);
+    assert_eq!(itself[..5], names.map(|name| Look::At(at(name))));
+    assert_eq!(
+        itself[5..7],
+        [Look::At(at("two\nlines")), Look::Link("no\n\\thing".into())]
+    );
+
+    let script = "printf '/\\n/none/x\\n' | \"$1\" look-at-paths";
+    let output = shell(script, "/", &path());
+    assert_eq!(text(&output.stdout), "gitregister looks 1\n@/\n-\n");
+    assert_eq!((output.status.code(), text(&output.stderr)), (Some(0), ""));
+    // It is nothing that a person is told of, and with anything behind it no such word.
+    let output = shell("\"$1\" look-at-paths x; echo $?", "/", &path());
+    assert_eq!(text(&output.stdout), "2\n");
 }

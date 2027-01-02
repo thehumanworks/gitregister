@@ -5,6 +5,8 @@
 pub mod neutral;
 pub mod read;
 mod show;
+#[cfg(test)]
+mod silent;
 mod store;
 pub mod tree;
 
@@ -135,6 +137,7 @@ fn import(machine: &mut impl Machine, asked: &Asked<'_>, program: &str) -> Resul
         &worktrees,
         &mut paths,
     );
+    let is_excluded = is_excluded.ok_or("a file that the session changed, or a place that register.exclude names, is in a file system that does not answer, so whether the session is excluded cannot be told. Nothing was stored. Run the command again when it answers.")?;
 
     let state = format!(
         "{}/state/captured/{}",

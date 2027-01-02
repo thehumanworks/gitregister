@@ -50,6 +50,15 @@ impl Relatives {
     }
 }
 
+/// What is said of a file that is not known to lie in a folder: it lies outside, or its file system does not answer, and
+/// then it is tried again.
+fn not_inside(is_inside: Option<bool>) -> Looked {
+    match is_inside {
+        Some(_) => Looked::Refused(Refused::Outside),
+        None => Looked::Failed(Fault::Unreadable),
+    }
+}
+
 impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     /// Looks at sessions, each with those that it started.
     pub fn families(&mut self, asks: &[LookAt<'_>]) -> BTreeMap<SessionKey, Family> {
@@ -165,14 +174,15 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
                     let parent = one.parent.as_ref();
                     !members.contains(&one.session) && parent.is_some_and(|of| members.contains(of))
                 };
-                if !self.places.folders.have(self.machine, format, &child.path) {
+                let is_inside = self.places.folders.have(self.machine, format, &child.path);
+                if is_inside != Some(true) {
                     // Whose it is says its place alone, because it is not read.
                     let guess = child.guess.clone();
                     if let Some(session) = guess.filter(|one| !members.contains(one)) {
                         members.insert(session.clone());
                         room.add(level, session.clone(), Looked::Purged);
-                        let outside = Looked::Refused(Refused::Outside);
-                        subs.push((level, Relative::known(session, &child.path, outside)));
+                        let looked = not_inside(is_inside);
+                        subs.push((level, Relative::known(session, &child.path, looked)));
                     }
                     continue;
                 }
@@ -214,16 +224,18 @@ impl<M: Machine> Looker<'_, '_, '_, '_, M> {
     fn relative(&mut self, session: &SessionKey, path: &str) -> (Relative, Vec<Child>) {
         let format = format_of(session);
         let known = |looked| (Relative::known(session.clone(), path, looked), Vec::new());
-        if !self.places.folders.have(self.machine, format, path) {
-            return known(Looked::Refused(Refused::Outside));
+        let is_inside = self.places.folders.have(self.machine, format, path);
+        if is_inside != Some(true) {
+            return known(not_inside(is_inside));
         }
         let files = match self.places.parts(self.machine, session, path) {
             Ok(files) => files,
             Err(fault) => return known(Looked::Failed(fault)),
         };
         for file in &files {
-            if !self.places.folders.have(self.machine, format, file) {
-                return known(Looked::Refused(Refused::Outside));
+            let is_inside = self.places.folders.have(self.machine, format, file);
+            if is_inside != Some(true) {
+                return known(not_inside(is_inside));
             }
         }
         // The sessions that it started began after its first file.

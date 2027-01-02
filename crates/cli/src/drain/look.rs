@@ -286,7 +286,8 @@ impl<'l, 'r, 'p, 's: 'p, M: Machine> Looker<'l, 'r, 'p, 's, M> {
             &self.around.worktrees,
             &mut self.around.paths,
         );
-        if is_excluded {
+        // It waits as one that cannot be read. When the place answers again, or its name is excluded, it is decided.
+        if is_excluded.ok_or(Fault::Unreadable)? {
             return Ok(Looked::Excluded);
         }
 

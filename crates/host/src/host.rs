@@ -50,6 +50,19 @@ pub enum Repo {
     Packs,
 }
 
+/// What is at a path that somebody else wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Look {
+    /// Something, and its absolute name without any symbolic link in it.
+    At(String),
+    /// A symbolic link to nothing, and what it says, as [`Host::read_link`] gives it.
+    Link(String),
+    /// Nothing, or nothing that can be looked at.
+    Missing,
+    /// The file system did not answer in time. Whoever looks there by another call can wait for ever.
+    Silent,
+}
+
 /// What a program that ended by itself gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
@@ -249,6 +262,16 @@ pub trait Host {
     /// What a symbolic link says it leads to, whether that is there or not. It can be a relative path, which starts at the
     /// directory of the link.
     fn read_link(&mut self, path: &str) -> Result<String, HostError>;
+    /// What is at each of these absolute paths, in their order. It is for a path that comes from a transcript or from the input
+    /// of an agent: it can lead into a file system that is gone, where every other call waits until that is back. The machine
+    /// has one limit of time for all calls of this. A path below one that did not answer is not looked at any more.
+    fn look_each(&mut self, paths: &[&str]) -> Vec<Look> {
+        let look = |path: &&str| match self.resolve(path) {
+            Ok(found) => Look::At(found),
+            Err(_) => self.read_link(path).map_or(Look::Missing, Look::Link),
+        };
+        paths.iter().map(look).collect()
+    }
     /// Takes the lock on a file, which it creates in a directory that is there, and which stays. It never waits. The
     /// operating system releases the lock when this process ends, however it ends, and every Git that was given it has
     /// ended too.
