@@ -7,6 +7,12 @@ in this tree. The checks and limits below determine whether it is ready to
 release. The [product requirements](../spec/PRODUCT.md) and
 [required IDs](required.txt) give the exact scope.
 
+## Follow-up on 2 January 2027
+
+The [D112 fix and regression checks](reports/M4-4a-draft-evidence.md)
+supersede the abandoned-draft finding in the December handoff below.
+They are not a sign-off on the other acceptance work.
+
 ## Handoff on 31 December 2026
 
 The owner merged [PR #1](https://github.com/thehumanworks/gitregister/pull/1)
@@ -47,7 +53,7 @@ This handoff changes documentation only.
 | [x] | M2, local product and repair. Recover a cut capture, keep the only copy through maintenance | [M2-9](reports/M2-9-store-beside-git.md) `19f424f`, [M2-10](reports/M2-10-session-refs-first.md) `932573c`, [doctor and repair](reports/M7-5g-doctor-repair.md) `dec2f34`. See D90, D96, D101 and D102. |
 | [x] | M3, CAPTURE, LINK, INST, LINEAGE. Hooks, scan and drain termination | Existing `2ca5b33` and `e697efc`, scan `4c6f1b4` and `5b46a8f`. [Real session history](../research/agent-hooks.md) is prior evidence for Claude Code and Codex. |
 | [x] | M3-21 through M3-25, queue order, durable news, crashes, packing and silent growth | `d8a49c0`, `4a43c21`, `82f86f5`, `74a9c5a`, `be38001`, `98cf851` and `d41f80e`. [Drain models](../../verification/models/drain/), [D104–D109](../spec/DECISIONS.md), [inference tests](reports/M7-5-106-107.md). [Real sources across turns](reports/M3-25-real-source.md) and [models](reports/MODEL-real-source.md), `90a8cae`, `2d1ddc2`, `3089180` and `3bcaf0a`. |
-| [ ] | M4, SYNC, PRIV, LEDGER. [D112 remains open](#handoff-on-31-december-2026). Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [evidence of a push](reports/M4-5c-push-outcome.md) through `cfd2aaf`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2`, [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6` and [reader cleanup](reviews/integration-2026-12-29.md) `f7673f2`. |
+| [ ] | M4, SYNC, PRIV, LEDGER. [D112 follow-up](reports/M4-4a-draft-evidence.md). Two-clone sharing and withdrawal, signing, deletion and on-demand reads | Main already had M4-3, M4-4a, M4-5a, M4-6a, M4-7 and M4-9. Added [scrub](reports/M4-4b-scrub.md) `f418ee9`, [automatic sync](reports/M4-5b-auto-status.md) `c0d9138`, [evidence of a push](reports/M4-5c-push-outcome.md) through `cfd2aaf`, [lockless recovery](reports/M4-8-removal-without-locks.md) `0682544`, trust advice `3ff5bd2`, [deletion tests](../../tests/e2e/tests/deletion.rs) `f4233d6` and [reader cleanup](reviews/integration-2026-12-29.md) `f7673f2`. |
 | [x] | M5, QUERY, LINEAGE, FORGE. Reading, attribution, export, policy and collaboration | [History](../user/reading-history.md), `0266c92`, `5ec41d6`, `83137c0`, M5-8 and M5-10a on main. [Check](reports/M5-5-check.md) and [acceptance](../../tests/e2e/tests/check.rs) `f76bbcd`. [CI templates](reports/M5-10b-forge-ci.md) `a88d49b`. |
 | [x] | M6, SERVE and additional agent | [Local viewer tests](../../tests/e2e/tests/viewer.rs), [agent setup](../user/agents.md), Antigravity grouped dispatch `6d67bf7` and [import after source removal](../../tests/e2e/tests/capture.rs) `a4d2e3c`. There is no live Antigravity run. |
 | [x] | M7-2, M7-3, M7-6, INST and TOOL. Manual pages, user guides, version and offline install paths | `aeb7961`, [install guide](../user/getting-started.md), [changelog](../../CHANGELOG.md), [release decisions](reports/M7-6-release.md). |
@@ -192,10 +198,10 @@ repository had no alternates and passed `git fsck --full --no-dangling`.
   With `2cd2d69` test sources and the gate libraries, both Git
   versions recovered from 286 first-fetch cuts, 309 later cuts,
   partial inputs and 309 failed calls.
-- [ ] [An abandoned session draft](reports/verification-integration.md#an-abandoned-draft-in-a-receiving-clone).
-  D112 covers a purge that arrives after a temporary session ref
-  was cleaned up. The loose and packed cases both failed on both
-  Git versions at `3ca8ec0`.
+- [x] [An abandoned session draft](reports/verification-integration.md#an-abandoned-draft-in-a-receiving-clone).
+  [D112](reports/M4-4a-draft-evidence.md) covers a purge that arrives
+  after a temporary session ref was cleaned up. The loose and packed
+  cases that failed at `3ca8ec0` pass with both pinned Git versions.
 - [x] [Combined recovery and sharing checks](reports/verification-integration.md#combined-checks-of-recovery-and-sharing).
   All 41 selected CLI cases passed under Cargo at `1fadf49`. At
   `92e03ee` the same cases and fifteen additional tests passed,

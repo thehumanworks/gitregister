@@ -6,8 +6,9 @@ use register_cli::drain::{Purpose, drain};
 
 use super::{CLAUDE, CLAUDE_ID, another_prompt, claude};
 use crate::Fixture;
-use crate::disturbed::Disturbed;
+use crate::disturbed::{Disturbed, Fault};
 use crate::plant::{object, point};
+use crate::processes::{Counted, gits};
 
 const WRITERS: [&str; 3] = ["fast-import", "update-ref", " gc "];
 
@@ -52,6 +53,51 @@ fn what_a_killed_writer_left_is_gone_after_a_drain_that_writes() {
     fixture.drain();
     assert!(!fs::exists(&unfinished).unwrap());
     assert!(!fixture.refs().contains("/tmp/"), "{}", fixture.refs());
+}
+
+// REQ-STORE-007, D112: even a drain must sync the marker before dropping the last ref of another session.
+// model: Draft.EvidenceSurvives, Draft.TypeOK
+#[test]
+fn a_drain_syncs_the_marker_before_discarding_a_session_draft() {
+    for git in gits() {
+        let fixture = Fixture::with_store("sha1");
+        let store = fixture.store();
+        let abandoned = crate::make::session(7);
+        let id = abandoned.id().as_str();
+        let manifest = crate::make::manifest(&abandoned, 1, b"old");
+        let files = crate::plant::session_files(&manifest, b"old");
+        let draft = format!("refs/register/tmp/1766430000000000000-2-3/{id}");
+        let commit = crate::plant::commit(&store, &files);
+        point(&store, &draft, commit.as_str());
+        let before = fixture.refs();
+        let session = claude(CLAUDE_ID);
+        fixture.stop(1, &session, &fixture.place("p/s.jsonl", CLAUDE));
+        let counted = Counted::new(&fixture, &git);
+
+        let mut refused = Disturbed::on(counted.host());
+        refused.unwritten = Some("/state/drafts/");
+        fixture.drain_with(&mut refused);
+        assert_eq!(fixture.refs(), before);
+        assert!(fixture.names("state/drafts").is_empty());
+        assert_eq!(fixture.queued(), [super::name(1)]);
+
+        let mut cut = Disturbed::on(counted.host());
+        cut.ends_after_writing = Some("/state/drafts/");
+        fixture.drain_with(&mut cut);
+        assert!(matches!(cut.fault, Some((at, Fault::EndsAfter)) if cut.changes.contains(&at)));
+        drop(cut);
+        assert_eq!(fixture.refs(), before);
+        let marker = format!("{}/state/drafts/{id}", fixture.register());
+        assert!(fs::read(&marker).unwrap().is_empty());
+        assert_eq!(fixture.queued(), [super::name(1)]);
+
+        fixture.drain_with(&mut Disturbed::on(counted.host()));
+        assert!(!fixture.refs().contains("/tmp/"));
+        assert_eq!(fixture.names("state/drafts"), [id]);
+        assert!(fs::read(marker).unwrap().is_empty());
+        assert_eq!(fixture.stored(&session), [CLAUDE]);
+        assert!(fixture.queued().is_empty());
+    }
 }
 
 /// 6,401 small objects weigh just more than the limit (D102).

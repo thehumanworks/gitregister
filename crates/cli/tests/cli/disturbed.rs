@@ -458,6 +458,8 @@ fn without_a_word() -> Output {
     }
 }
 
+const DRAFT_MARKER: &str = "/register/state/drafts/";
+
 impl Host for &mut Disturbed {
     fn git(&mut self, repo: Repo, args: &[&str], stdin: &[u8]) -> Result<Output, HostError> {
         self.git_with_a_person(repo, args, stdin, &mut || panic!("this Git asks nobody"))
@@ -624,15 +626,28 @@ impl Host for &mut Disturbed {
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
         // The second sync can run a drain of its own. Its remote state is still durable.
         let state = self.auto_log && path.contains("/state/remotes/");
+        // Unlike the caches (D39), an abandoned draft's only evidence must reach disk (D112).
+        let draft = path.rsplit_once(DRAFT_MARKER);
+        if let Some((common, id)) = draft {
+            assert_eq!(common, self.host.discover().unwrap().common_dir);
+            assert!(
+                register_kernel::names::is_hash_id(id),
+                "invalid draft marker {path}"
+            );
+            assert!(bytes.is_empty(), "nonempty draft marker {path}");
+        }
         // A drain that upgrades an old store replaces the config under the lock (D76).
         assert!(
-            !self.drains || state || path.ends_with("/store.git/config"),
+            !self.drains || state || path.ends_with("/store.git/config") || draft.is_some(),
             "waited for the disk with {path}"
         );
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
         self.begin_write(path);
+        if draft.is_some() {
+            self.changes.push(self.calls + 1);
+        }
         self.counts_write();
         if self
             .ends_after_writing
@@ -665,6 +680,7 @@ impl Host for &mut Disturbed {
     }
 
     fn write_from(&mut self, directory: &str, path: &str, bytes: &[u8]) -> Result<(), HostError> {
+        assert!(!path.contains(DRAFT_MARKER), "wrote {path} without a sync");
         assert!(
             (self.without_locks || self.without_locks_from.is_some_and(|n| self.locked >= n))
                 && directory.contains("/state/drains/"),
@@ -716,7 +732,10 @@ impl Host for &mut Disturbed {
     }
 
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
-        assert!(self.drains, "wrote {path} without a sync");
+        assert!(
+            self.drains && !path.contains(DRAFT_MARKER),
+            "wrote {path} without a sync"
+        );
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }

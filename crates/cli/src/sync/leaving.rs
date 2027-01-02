@@ -308,8 +308,12 @@ pub fn finish_here(
     open(machine, layout)
         .clear_draft_marker(id)
         .map_err(|error| advice::of_host(&error, program))?;
-    note.finish_here();
-    purging::write(machine, layout, id, note, program)
+    // The caller reports from this note. Keep `here` in it if the final write fails.
+    let mut finished = note.clone();
+    finished.finish_here();
+    purging::write(machine, layout, id, &finished, program)?;
+    *note = finished;
+    Ok(())
 }
 
 /// The key of each of these sessions that the ledger in this commit says is purged.

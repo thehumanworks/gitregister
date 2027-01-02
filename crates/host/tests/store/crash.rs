@@ -126,8 +126,10 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
     let saved = fixture.dir.path().join("saved");
     let saved = saved.to_str().unwrap();
     run("cp", &["-R", &store, saved]);
+    // The draft markers live beside the store. No trial may inherit them from another.
+    let drafts = format!("{}/state/drafts", layout.register());
     let restore = || {
-        run("rm", &["-rf", &store]);
+        run("rm", &["-rf", &store, &drafts]);
         run("cp", &["-R", saved, &store]);
     };
 
@@ -173,6 +175,11 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
                 // Every call after the end of the process fails, so only tidying up can fail without an error.
                 assert!(interrupted.is_err() || fault == Fault::Fails, "{name}");
                 assert_ne!(interrupted, Ok(Applied::Moved), "{name}");
+                if let Some(path) = watched.log[at - 1].strip_prefix("write ") {
+                    assert!(interrupted.is_err(), "{name}");
+                    let written = fs::exists(path).unwrap();
+                    assert_eq!(written, fault == Fault::EndsAfter, "{name}");
+                }
                 // Each call can lose its answer, including that of the first transaction.
                 let refs = real_refs(&fixture);
                 let step = [&refs_before, &between, &refs_after]
@@ -186,6 +193,12 @@ fn interrupt_everywhere(format: &str, start: Start, lock: Locked, calls: usize) 
                     false => first_plan.clone(),
                 };
                 moves(apply(None, &next_plan).0);
+                if start == Start::WithLeftovers {
+                    for number in [1, 2] {
+                        let marker = fixture.store().has_draft_marker(session(number).id());
+                        assert_eq!(marker, Ok(true), "{name}");
+                    }
+                }
                 if lock == Locked::Unsupported {
                     // The next one cannot know that what is left is of no use.
                     assert_eq!(real_refs(&fixture), refs_after, "{name}");
@@ -244,10 +257,12 @@ fn an_interruption_at_any_call_loses_nothing_in_a_sha256_repository() {
 }
 
 // REQ-STORE-007: also while what an earlier interruption left is taken away. Beside the calls above that takes three more
-// listings, reading one `.keep` file, removing seven files, deleting the refs and removing their directory.
+// listings, reading one `.keep` file, removing seven files, syncing two session draft markers (D112),
+// deleting the refs and removing their directory.
+// model: Draft.EvidenceSurvives
 #[test]
 fn an_interruption_while_tidying_up_loses_nothing() {
-    interrupt_everywhere("sha1", Start::WithLeftovers, Locked::Held, 27);
+    interrupt_everywhere("sha1", Start::WithLeftovers, Locked::Held, 29);
 }
 
 // REQ-STORE-007, DECISIONS D35: without locks the next writer works as well, on what the killed one left.

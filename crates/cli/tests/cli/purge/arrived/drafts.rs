@@ -97,6 +97,8 @@ fn a_cut_fetch_and_a_failed_retry_keep_the_evidence() {
     let mut cut = two.machine(b);
     cut.ends_after_writing = Some("/state/purging/");
     assert_eq!(run_on(FETCH, &mut cut).status, 2);
+    // A process cut off before unlock loses its file descriptors on exit.
+    drop(cut);
     assert!(b.led_to().is_empty() && b.is_open_here() && b.holds(MARKER));
     assert!(b.kept().is_empty() && b.ledger().session(&key(SESSION)).is_none());
     assert!(fs::read(marker(b)).unwrap().is_empty());
@@ -108,6 +110,22 @@ fn a_cut_fetch_and_a_failed_retry_keep_the_evidence() {
     git(b.store(), &["update-ref", "-d", mine]);
     assert_eq!(two.run(b, FETCH).status, 0);
     only_other_stays(b);
+}
+
+// REQ-PRIV-002, REQ-STORE-007: losing the final write cannot turn a pending removal into success.
+// model: Draft.RetryFinishes
+#[test]
+fn a_failed_final_note_stays_open_after_the_marker_goes() {
+    let one = Fixture::with_store("sha1");
+    let path = marker(&one);
+    crate::write(&path, b"");
+    let mut machine = Disturbed::new(&one.code);
+    machine.keeps = Some("/state/purging/");
+    let done = purge_on(&mut machine, SESSION, 2);
+    assert!(!fs::exists(path).unwrap());
+    assert!(one.is_open_here() && !super::super::left::is_removed(&done));
+    let done = purge_on(&mut Disturbed::new(&one.code), SESSION, 0);
+    assert!(!one.is_open_here() && super::super::left::is_removed(&done));
 }
 
 /// A second writer sees the draft age past one hour just before the receiver lists

@@ -20,13 +20,6 @@ pub enum Fault {
     EndsAfter,
 }
 
-fn killed() -> HostError {
-    HostError::Killed {
-        program: "test".to_string(),
-        signal: 9,
-    }
-}
-
 /// The error for a path that may not be looked at.
 pub fn denied(path: &str) -> HostError {
     HostError::Io {
@@ -145,7 +138,10 @@ impl Watched {
         if let Some((_, happens)) = self.before_call.take_if(|(at, _)| *at == self.calls) {
             happens();
         }
-        let gone = Err(killed());
+        let gone = Err(HostError::Killed {
+            program: "test".to_string(),
+            signal: 9,
+        });
         let Some((at, fault)) = self.fault else {
             return call(&mut self.inner, true);
         };
@@ -273,16 +269,14 @@ impl Host for Watched {
         if is_of_signing(path) {
             return self.inner.write_file_atomic(path, bytes);
         }
-        // Like signing, the synced marker has its own failure tests, separate from Git's call sequence.
         if let Some((_, id)) = path.rsplit_once("/register/state/drafts/") {
             assert!(register_core::ids::SessionId::new(id).is_some());
             assert!(bytes.is_empty());
-            if matches!(self.fault, Some((at, Fault::EndsWithin | Fault::EndsAfter)) if at <= self.calls)
-            {
-                return Err(killed());
-            }
             self.meets(path)?;
-            return self.inner.write_file_atomic(path, bytes);
+            return self.pass(format!("write {path}"), |host, whole| match whole {
+                true => host.write_file_atomic(path, bytes),
+                false => Ok(()),
+            });
         }
         panic!("the store writes no file itself")
     }
