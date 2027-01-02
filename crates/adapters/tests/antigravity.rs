@@ -1005,7 +1005,7 @@ fn the_format_has_the_name_of_the_specification() {
     assert_eq!(Format::parse("antigravity-jsonl"), Ok(ANTIGRAVITY));
     assert_eq!(ANTIGRAVITY.as_str(), "antigravity-jsonl");
     let words = AdapterError::UnsupportedFormat.to_string();
-    assert!(words.ends_with("codex-jsonl, antigravity-jsonl"));
+    assert!(words.ends_with("codex-jsonl, antigravity-jsonl, pi-jsonl"));
 }
 
 // REQ-CAPTURE-010: none are known.
