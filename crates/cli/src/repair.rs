@@ -170,11 +170,16 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
     let First {
         mut cleared,
         found: earlier,
+        has_skipped,
     } = first;
-    let events = match events {
+    let mut events = match events {
         Ok(events) => events,
         Err((events, problem)) => {
-            let leftovers = cleared.step_unseen(&place);
+            let mut leftovers = cleared.step_unseen(&place);
+            // This run had the lock, and to read needs none.
+            let losses = Losses::look(machine, &place, &[], &mut whole);
+            let losses = losses.ask_packs(machine, &place, false);
+            strangers::name(machine, &place, &losses, &mut leftovers);
             let rest = ["captures", "caches", "sessions"];
             let rest =
                 rest.map(|name| Step::new(name, format!("not looked at, because {problem}")));
@@ -206,6 +211,13 @@ fn repair(machine: &mut impl Machine, is_alone: bool, program: &str) -> Result<V
             return Ok([leftovers].into_iter().chain(rest).collect());
         }
     };
+    if has_skipped && !place.has_unindexed {
+        // What kept this run from them is gone, so nothing else says that something remains.
+        let what = "the events that wait or were set aside were not looked at";
+        events
+            .remaining
+            .push(Remaining::new(what, "run this again"));
+    }
     let keys = place.open(machine).write_keys();
     let mut losses = Losses::look(machine, &place, &stay, &mut whole);
     let mut found = captures::read(machine, &place, at, &losses.ids());
@@ -249,6 +261,8 @@ struct First {
     cleared: Cleared,
     /// What was read of the sessions, if that was asked, and completed.
     found: Option<Found>,
+    /// Whether events were found and nobody looked at them.
+    has_skipped: bool,
 }
 
 impl First {
@@ -264,9 +278,10 @@ impl First {
         whole: &mut BTreeSet<String>,
     ) -> Result<Step, (Step, String)> {
         self.cleared.clear(machine, place);
-        // When Git cannot be asked, the next hold says so. Nothing is written then.
+        // When Git cannot be asked, nothing is written. The next hold asks again.
         let Ok(stay) = damaged::clear(machine, place, &mut self.cleared) else {
-            return Ok(Step::new("events", events::NONE));
+            self.has_skipped = true;
+            return Ok(Step::new("events", damaged::NOT_LOOKED_AT));
         };
         if place.has_unindexed {
             let losses = Losses::look(machine, place, &stay, whole);
@@ -275,6 +290,7 @@ impl First {
             self.found = Some(found);
             // Where sessions cannot be read, an event would fail once more for nothing.
             if !is_whole {
+                self.has_skipped = true;
                 let done = "not looked at, because a pack has no index";
                 return Ok(Step::new("events", done));
             }

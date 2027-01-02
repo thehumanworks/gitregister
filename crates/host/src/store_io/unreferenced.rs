@@ -24,6 +24,10 @@ impl<H: Host> Store<'_, H> {
     /// have found one in the store that it needs, so that it did not write it, and no ref names it yet (DECISIONS D89).
     pub fn remove_unreferenced(&mut self, lock: Locked) -> Result<(), StoreError> {
         let others = Others::with(lock)?;
+        self.beside_gc(|store| store.remove_once(others))
+    }
+
+    fn remove_once(&mut self, others: Others) -> Result<(), StoreError> {
         // A temporary ref leads to objects too, and the files of an unfinished pack have content in them.
         let (_, swept, _) = self.tidy_and_find(others, &[ALL_REFS])?;
         // Git takes away what is in a pack only when it can read it.

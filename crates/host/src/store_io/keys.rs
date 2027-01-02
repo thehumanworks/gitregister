@@ -54,7 +54,7 @@ impl<H: Host> Store<'_, H> {
 }
 
 /// This `config` with the keys that it lacks after its last line, or none when it lacks none. A key with another value counts as
-/// one that it lacks: Git takes the last value that it finds.
+/// one that it lacks, and so does each one before an include: Git takes the last value that it finds, also in such a file.
 pub(crate) fn with_keys(config: &[u8]) -> Option<Vec<u8>> {
     let there = settings(config);
     let is_missing = |(section, name, value): &(&str, &str, &str)| {
@@ -116,7 +116,12 @@ fn settings(config: &[u8]) -> BTreeMap<Vec<u8>, Vec<u8>> {
                     None => (Vec::new(), next_line(after)),
                 };
                 let key = [&section, b".".as_slice(), name].concat();
-                settings.insert(key.to_ascii_lowercase(), value);
+                let key = key.to_ascii_lowercase();
+                if is_include(&key) {
+                    // What the other file says counts from here on, and it is not read.
+                    settings.clear();
+                }
+                settings.insert(key, value);
                 rest = after;
             }
             blank if blank.is_ascii_whitespace() => rest = after,
@@ -125,6 +130,11 @@ fn settings(config: &[u8]) -> BTreeMap<Vec<u8>, Vec<u8>> {
         }
     }
     settings
+}
+
+/// Whether this key names another file that Git reads in its place, always or on a condition.
+fn is_include(key: &[u8]) -> bool {
+    key == b"include.path" || (key.starts_with(b"includeif.") && key.ends_with(b".path"))
 }
 
 /// The name of a section after its first bracket, and what follows the last one. That of a section below another one has a dot

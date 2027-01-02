@@ -34,6 +34,10 @@ impl<H: Host> Store<'_, H> {
     /// and otherwise the error names the file.
     pub fn pack(&mut self, lock: Locked) -> Result<Packed, StoreError> {
         let others = Others::with(lock)?;
+        self.beside_gc(|store| store.pack_once(others))
+    }
+
+    fn pack_once(&mut self, others: Others) -> Result<Packed, StoreError> {
         let printed = self.ask(COUNT_OBJECTS, &[COUNT_OBJECTS, "-v"], b"")?;
         let loose = String::from_utf8_lossy(&printed)
             .lines()
@@ -78,6 +82,25 @@ impl<H: Host> Store<'_, H> {
         match indexed.without_index.into_iter().next() {
             Some(pack) => Err(pack.into()),
             None => Ok(indexed.given),
+        }
+    }
+
+    /// Does `work`, which runs a `git gc`, and does it once more when that failed, the file of another `gc` was there before and none
+    /// is now: Git refused because of that one, and it has ended since. Git's own words are not to be had, because the lock of the
+    /// store is in the place of its errors (DECISIONS D31).
+    pub(super) fn beside_gc<T>(
+        &mut self,
+        work: impl Fn(&mut Self) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let earlier = self.file_of_gc()?;
+        let done = work(self);
+        let has_failed = matches!(
+            &done,
+            Err(StoreError::Host(HostError::GitFailed { operation: GC, .. }))
+        );
+        match has_failed && earlier.is_some() && self.file_of_gc()?.is_none() {
+            true => work(self),
+            false => done,
         }
     }
 

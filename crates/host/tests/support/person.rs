@@ -57,17 +57,23 @@ impl Gc {
                 for word; do shift; [ "$word" = -d ] || set -- "$@" "$word"; done
                 '{git}' "$@" || exit
                 names idx | grep -vxF -f '{at}/old' > '{at}/new'
+                # What nothing reaches is kept when the setting says so, else it is old here and goes. That is settled now, as in the
+                # real one: what loses its last ref later goes with its pack. What is in a pack without an index is not seen.
+                : > '{at}/ids'; : > '{at}/packed'
+                while read -r pack; do '{git}' show-index < '{store}/objects/pack/'"$pack.idx" >> '{at}/packed'; done < '{at}/new'
+                cut -d ' ' -f 2 '{at}/packed' > '{at}/there'
+                [ -z "$is_kept" ] || while read -r pack; do
+                    '{git}' show-index < '{store}/objects/pack/'"$pack.idx" | cut -d ' ' -f 2 | grep -vxF -f '{at}/there' >> '{at}/ids'
+                done < '{at}/indexed'
+                '{git}' pack-objects -q --stdout < '{at}/ids' > '{at}/kept.pack'
                 while read -r pack; do mv '{store}/objects/pack/'"$pack.idx" '{at}/'; done < '{at}/new'
                 place named
                 while read -r pack; do mv '{at}/'"$pack.idx" '{store}/objects/pack/'; done < '{at}/new'
                 place indexed
                 while read -r pack; do
-                    mv '{store}/objects/pack/'"$pack.pack" '{at}/old.pack'
-                    for end in idx rev mtimes; do rm -f '{store}/objects/pack/'"$pack.$end"; done
-                    # What nothing reaches is kept when the setting says so, else it is old here and goes. The real one does not see what
-                    # is in a pack without an index.
-                    [ -z "$is_kept" ] || ! grep -qxF "$pack" '{at}/indexed' || '{git}' unpack-objects -q < '{at}/old.pack'
+                    for end in pack idx rev mtimes; do rm -f '{store}/objects/pack/'"$pack.$end"; done
                 done < '{at}/old'
+                '{git}' unpack-objects -q < '{at}/kept.pack'
                 place deleted;;
             'Refs pack-refs')
                 '{git}' pack-refs --all --no-prune

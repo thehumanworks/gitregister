@@ -7,6 +7,7 @@ use std::process::Command;
 use register_kernel::sha256::hex_digest;
 
 use super::*;
+use crate::disturbed::Lost;
 
 /// The settings, as `git config --file` names and prints them.
 const KEYS: [(&str, &str); 6] = [
@@ -438,7 +439,7 @@ fn a_killed_drain_is_not_in_the_way_when_nothing_is_running() {
 // REQ-INST-006, REQ-STORE-007, DECISIONS D76, D85: everything at once that a killed writer, drain, `git gc` or `git config` leaves. One
 // run on the word of a person, in which nothing is killed, leaves none of it: no event waits or is set aside, no capture is half
 // done, and the store has its settings.
-// model: Store.NoLeftoverStays, Store.TheLedgerCatchesUp
+// model: Store.NoLeftoverStays
 #[test]
 fn one_undisturbed_run_on_the_word_leaves_nothing() {
     for (has_locks, format) in [
@@ -509,4 +510,117 @@ fn events_that_wait_and_cannot_be_handled_are_named() {
     let start = format!("the events that wait cannot be handled: {setting}");
     assert!(remains.starts_with(&start), "{remains}");
     assert_eq!(fixture.queued(), [name(1)]);
+}
+
+// REQ-INST-006, REQ-CAPTURE-008: an event waits, and its try in the drain of `repair` fails, for the third time it is set aside by it.
+// Nothing is called in order over it. One that nobody tries now, because capture is paused, is no failure.
+#[test]
+fn events_that_fail_while_repair_drains_are_named() {
+    let fixture = Fixture::with_store("sha1");
+    let session = claude("gone");
+    fixture.stop(1, &session, &fixture.of_agent("p/gone"));
+    let aside = format!("{}/events/failed", fixture.register());
+    let named = format!(
+        "1 event that waited failed; 'gitregister status' shows what failed last; when it is put right, run this again, and remove from {aside:?} what cannot be"
+    );
+    for tries in 1..=3 {
+        let ran = fixture.run(&["repair"]);
+        assert_eq!((ran.status, says(&ran, "events")), (2, "none had failed"));
+        assert_eq!(remains(&ran), [&*named], "{tries}");
+        assert_eq!(fixture.queued().len(), usize::from(tries < 3));
+    }
+    assert_eq!(fixture.names("events/failed"), [name(1)]);
+    // What was wrong is put right, and that is in order.
+    fixture.place("p/gone", CLAUDE);
+    let ran = repairs(&fixture, &["repair"]);
+    let settled = "put back 1 event: 1 settled, 0 wait, 0 failed again";
+    assert_eq!(says(&ran, "events"), settled);
+
+    fixture.stop(2, &claude("away"), &fixture.of_agent("p/away"));
+    assert_eq!(fixture.run(&["repair"]).status, 2);
+    write(&format!("{}/state/paused", fixture.register()), b"");
+    repairs(&fixture, &["repair"]);
+    assert_eq!(fixture.queued(), [name(2)]);
+}
+
+// REQ-INST-006: Git could not be asked about the single files at the first look, so nothing was drained, and at the second it could.
+// The events are not called handled, and the next run does it.
+#[test]
+fn events_that_were_passed_over_are_named() {
+    for is_set_aside in [true, false] {
+        let fixture = Fixture::with_store("sha1");
+        fixture.imported(EXAMPLE);
+        fixture.stop(1, &claude(CLAUDE_ID), &fixture.place("p/s.jsonl", CLAUDE));
+        if is_set_aside {
+            move_aside(&fixture, 1);
+        }
+        put(&file_of(&fixture.store(), &"12".repeat(20)), b"garbage");
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.drains = true;
+        machine.loses = Some(("Loose: git", 0, Lost::Killed));
+        let ran = run_on(&["repair"], &mut machine);
+        drop(machine);
+        assert_eq!(ran.status, 2, "{}", ran.out);
+        assert!(says(&ran, "events").starts_with("not looked at"));
+        let line = "the events that wait or were set aside were not looked at; run this again";
+        assert_eq!(remains(&ran), [line]);
+        assert!(says(&ran, "packing").starts_with("packed "), "{}", ran.out);
+        let events = [fixture.queued(), fixture.names("events/failed")].concat();
+        assert_eq!(events.len(), 1);
+        repairs(&fixture, &["repair"]);
+        assert_eq!(fixture.stored(&claude(CLAUDE_ID)), [CLAUDE]);
+    }
+}
+
+// REQ-INST-006: a `git gc` of somebody else was at work when ours began, and ended right after Git refused ours. `repair` packs after it,
+// and does not say that memory or the disk is short.
+#[test]
+fn a_gc_that_ends_meanwhile_is_not_in_the_way() {
+    for program in gits() {
+        let planted = Planted::new("sha1");
+        let file = format!("{}/gc.pid", planted.store);
+        write(&file, b"1 another-machine");
+        let ends = planted.fixture.dir.at("ends/git");
+        let script = format!(
+            "#!/bin/sh\n'{}' \"$@\"; status=$?\ncase \" $* \" in *' gc '*) rm -f '{file}';; esac\nexit $status\n",
+            program.display()
+        );
+        crate::support::put_program(&ends, script, 0o755);
+        let (ran, commands) = with_git(&planted, Path::new(&ends), &["repair"]);
+        assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{}", ran.out);
+        assert!(says(&ran, "packing").starts_with("packed "), "{}", ran.out);
+        let is_gc = |command: &&String| command.contains(" gc ");
+        assert_eq!(commands.iter().filter(is_gc).count(), 2);
+        assert_eq!(planted.verify().status, 0);
+    }
+}
+
+// REQ-INST-006, DECISIONS D101: each run that had the lock names a ref that is in the way, also one that did not get it back after its
+// drain.
+#[test]
+fn a_ref_in_the_way_is_named_when_the_lock_stays_away() {
+    let planted = Planted::new("sha1");
+    let fixture = &planted.fixture;
+    let blob = plant::object(&planted.store, "blob", b"x");
+    plant::point(&planted.store, "refs/register/sessions/cd", &blob);
+    fixture.stop(1, &claude(CLAUDE_ID), &fixture.place("p/s.jsonl", CLAUDE));
+    let mut other = crate::real(&fixture.code);
+    let path = fixture.layout().lock();
+    let mut locks = 0;
+    let mut machine = Disturbed::new(&fixture.code);
+    machine.drains = true;
+    machine.contends = true;
+    machine.before_lock = Some(Box::new(move || {
+        locks += 1;
+        if locks == 3 {
+            crate::take(&mut other, &path);
+        }
+    }));
+    let ran = run_on(&["repair"], &mut machine);
+    drop(machine);
+    assert_eq!(ran.status, 2);
+    let remains = remains(&ran);
+    assert_eq!(remains.len(), 2, "{}", ran.out);
+    assert!(remains[0].starts_with("refs/register/sessions/cd is in the way of a ref"));
+    assert!(remains[1].starts_with("the store cannot be looked at"));
 }

@@ -11,9 +11,10 @@ use register_kernel::names::{remote_session_ref, session_ref};
 
 use crate::make::{adding, at, link, manifest, redacted, session, snapshot};
 use crate::plant::{self, file, git_with, session_files};
-use crate::reader::{Noted, gits};
+use crate::reader::{Noted, gits, host_with};
+use crate::support::put_program;
 use crate::watched::{Fault, Watched};
-use crate::{FORMATS, Fixture, host, moves};
+use crate::{FORMATS, Fixture, hold, host, moves};
 
 /// Words that only the transcripts of the session that goes have.
 const MARKER: &str = "zorblax";
@@ -470,6 +471,59 @@ fn a_removal_names_the_file_of_another_gc() {
             assert_eq!(done, expected, "{name} {hours}");
             assert_eq!(of_store.has_commit(&gone), Ok(is_refused));
             assert_eq!(fs::exists(&path).unwrap(), is_refused);
+        }
+    }
+}
+
+// REQ-INST-006, REQ-PRIV-002: the other `git gc` ends right after Git refused ours because of it, and its file is gone when we look. So
+// ours is tried once more, and that try counts, whether it gets through or fails for a reason of its own. The lock is held as in a
+// command, so nobody hears what Git says (DECISIONS D31).
+#[test]
+fn a_gc_is_tried_again_when_the_other_one_has_ended() {
+    for git in gits() {
+        for fails_again in [false, true] {
+            for name in ["gc.pid", "gc.pid.lock"] {
+                for is_removal in [true, false] {
+                    let mut fixture = Fixture::new("sha1");
+                    let store = fixture.layout.store();
+                    let (path, tries) = (format!("{store}/{name}"), fixture.dir.at("tries"));
+                    point(&store, 1, &commit_with(&store, 1, STAYS));
+                    fs::write(&path, "1 another-machine").unwrap();
+                    let script = format!(
+                        "#!/bin/sh
+                        case \" $* \" in *' gc '*) ;; *) exec '{git}' \"$@\";; esac
+                        [ -s '{tries}' ] && {fails_again} && {{ echo again >> '{tries}'; exit 128; }}
+                        '{git}' \"$@\"; status=$?
+                        echo $status >> '{tries}'
+                        rm -f '{path}'
+                        exit $status
+                        ",
+                        git = git.display()
+                    );
+                    let bin = fixture.dir.at("ends");
+                    put_program(format!("{bin}/git"), script, 0o755);
+                    let paths = format!("{bin}:{}", std::env::var("PATH").unwrap());
+                    fixture.host = host_with(&fixture.code, &paths);
+                    let lock = hold(&mut fixture.host, &fixture.layout);
+                    let layout = &fixture.layout;
+                    let mut own = Store::new(&mut fixture.host, layout, Limits::default());
+                    let told = match is_removal {
+                        true => own.remove_unreferenced(lock),
+                        false => own.pack(lock).map(drop),
+                    };
+                    let failed = register_host::HostError::GitFailed {
+                        operation: "gc",
+                        status: 128,
+                    };
+                    let (expected, last) = match fails_again {
+                        true => (Err(StoreError::Host(failed)), "again"),
+                        false => (Ok(()), "0"),
+                    };
+                    assert_eq!(told, expected, "{name} {is_removal}");
+                    let tries = fs::read_to_string(&tries).unwrap();
+                    assert_eq!(tries, format!("128\n{last}\n"));
+                }
+            }
         }
     }
 }

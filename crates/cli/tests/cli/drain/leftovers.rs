@@ -6,11 +6,11 @@ use register_cli::drain::{Purpose, drain};
 use register_kernel::sha256::hex_digest;
 
 use super::{CLAUDE, CLAUDE_ID, another_prompt, claude};
-use crate::Fixture;
-use crate::disturbed::Disturbed;
+use crate::disturbed::{Disturbed, Fault};
 use crate::plant::{git_with, object, point};
 use crate::processes::{Counted, gits};
 use crate::repair::beside_git::{lacking, take_all_out};
+use crate::{Fixture, copy};
 
 const WRITERS: [&str; 3] = ["fast-import", "update-ref", " gc "];
 
@@ -161,6 +161,49 @@ fn a_drain_gives_the_store_the_settings_that_it_lacks() {
         fixture.drain();
         assert_eq!(lacking(&fixture.store()).len(), 6);
     }
+}
+
+// REQ-STORE-007, REQ-CAPTURE-008: the settings are missing, and the drain that writes them ends, or a call of it fails, anywhere. The
+// `config` is the old one or the new one, never a part of one, and the next drain with something to write goes on from there.
+#[test]
+fn a_drain_that_ends_anywhere_leaves_a_whole_config() {
+    let fixture = Fixture::with_store("sha1");
+    let session = claude(CLAUDE_ID);
+    let transcript = fixture.place("p/s.jsonl", CLAUDE);
+    let config = format!("{}/config", fixture.store());
+    take_all_out(&fixture.store());
+    fixture.stop(1, &session, &transcript);
+    let (register, start) = (fixture.register(), fixture.dir.at("start"));
+    copy(&register, &start);
+    let old = fs::read(&config).unwrap();
+    let mut machine = Disturbed::new(&fixture.code);
+    fixture.drain_with(&mut machine);
+    let (calls, changes) = (machine.calls, machine.changes.clone());
+    drop(machine);
+    let new = fs::read(&config).unwrap();
+    assert_ne!(old, new);
+
+    let ends = changes.into_iter().map(|at| (at, Fault::EndsAfter));
+    let faults = ends.chain((1..=calls).map(|at| (at, Fault::Fails)));
+    let mut found = [0, 0];
+    for (at, fault) in faults {
+        copy(&start, &register);
+        let mut machine = Disturbed::new(&fixture.code);
+        machine.fault = Some((at, fault));
+        fixture.drain_with(&mut machine);
+        drop(machine);
+        let now = fs::read(&config).unwrap();
+        assert!(now == old || now == new, "{fault:?} at {at}");
+        found[usize::from(now == new)] += 1;
+
+        fixture.place("p/s.jsonl", [CLAUDE, &another_prompt("x")].concat());
+        fixture.stop(2, &session, &transcript);
+        fixture.drain();
+        assert_eq!(lacking(&fixture.store()), [""; 0], "{fault:?} at {at}");
+        assert_eq!(fixture.queued(), [""; 0], "{fault:?} at {at}");
+        fixture.place("p/s.jsonl", CLAUDE);
+    }
+    assert!(found[0] > 3 && found[1] > 3, "{found:?}");
 }
 
 /// A pack of one object that no ref needs, without its index. Gives its path without its ending.

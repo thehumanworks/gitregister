@@ -25,6 +25,8 @@ enum Start {
     Old,
     /// The same import was killed just now: its temporary refs are there.
     Temporary,
+    /// The same, and a `repair` has packed everything else before.
+    OnePack,
     /// Like the first, and an earlier `git gc` was killed too: that pack has no index.
     WithoutIndex,
 }
@@ -36,6 +38,8 @@ enum Ours {
     Import,
     /// A `repair`, and then that import.
     Repair,
+    /// The same after somebody has removed the `gc.pid`, which none of ours does.
+    RepairWithoutPid,
     /// A drain writes something of its own and packs, and then comes that import.
     Drain,
 }
@@ -114,6 +118,9 @@ impl Beside {
         ask(&["repack", "-q", "-a", "-d"]);
         // Single objects, so that there is something to pack.
         add(&mut host, 3);
+        if start == Start::OnePack {
+            pack(&mut host, true);
+        }
         let before = ask(&["rev-parse", LEDGER_REF]);
         let after = import(&mut host);
 
@@ -144,7 +151,7 @@ impl Beside {
         ask(&["prune-packed"]);
         ask(&["update-ref", LEDGER_REF, &before]);
         ask(&["update-ref", "-d", &refs]);
-        if start == Start::Temporary {
+        if matches!(start, Start::Temporary | Start::OnePack) {
             for (name, id) in [("ledger", after.as_str()), ("session", &there)] {
                 ask(&["update-ref", &format!("refs/register/tmp/5-6-7/{name}"), id]);
             }
@@ -201,6 +208,10 @@ impl Beside {
         match ours {
             Ours::Import => {}
             Ours::Repair => pack(&mut host, true),
+            Ours::RepairWithoutPid => {
+                fs::remove_file(format!("{store}/gc.pid")).unwrap();
+                pack(&mut host, true);
+            }
             Ours::Drain => {
                 add(&mut host, 4);
                 pack(&mut host, false);
@@ -317,9 +328,10 @@ fn what_an_import_finds_again_stays_beside_a_gc() {
     }
 }
 
-// REQ-STORE-007, DECISIONS D72 rule 1: a `git gc` has written its pack and not yet deleted the old ones, one of which has what the
-// temporary refs of a killed import lead to. A `repair` that packed too would delete the new pack, and the `gc` then the old ones.
-// model: Store.RefsNameWhatIsThere
+// REQ-STORE-007, DECISIONS D72 rule 1: a `git gc` has written its pack, with what the temporary refs of a killed import lead to, and not
+// yet deleted the old ones. A `repair` that packed too would remove those refs, and without them its pack is the old one again, name and
+// all. It would delete the new pack, and the `gc` then the old one. So it packs nothing while the `gc.pid` is there.
+// model: Store.RefsNameWhatIsThere, Store.GcPidIsLeftToGit
 #[test]
 fn a_repair_packs_nothing_beside_a_gc() {
     for program in gits() {
@@ -328,6 +340,14 @@ fn a_repair_packs_nothing_beside_a_gc() {
             let (_, lost) = beside.everywhere(kind, Ours::Repair, &[]);
             assert_eq!(lost, [""; 0], "{}", program.display());
         }
+        let beside = Beside::new("sha1", &program, Start::OnePack);
+        for kind in [Kind::Real, Kind::Halfway] {
+            let (_, lost) = beside.everywhere(kind, Ours::Repair, &[]);
+            assert_eq!(lost, [""; 0], "{}", program.display());
+        }
+        // The third place of the script: the new pack has its index, and the old one is there.
+        let lost = beside.round(Kind::Halfway, Ours::RepairWithoutPid, 3, &[]);
+        assert!(lost.is_err(), "{}", program.display());
     }
 }
 

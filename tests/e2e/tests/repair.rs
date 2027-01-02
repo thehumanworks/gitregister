@@ -106,9 +106,18 @@ fn a_gc_of_a_person_costs_nothing_beside_the_commands() {
             let repair = repo.start(&["repair"]);
             import.wait().ok();
             let repair = repair.wait();
-            // Beside a `gc` that is at work it says that the store was not packed.
+            // Beside a `gc` that is at work, or was when ours began, something can remain, and nothing but what that one is the reason
+            // for: a pack or the packing that waits for it, or its files that came while this ran.
             if repair.status != Some(0) {
-                repair.status(2).says("gc.pid");
+                let said = repair.status(2).out();
+                let remains = said.lines().filter(|line| line.starts_with("  remains: "));
+                let remains: Vec<&str> = remains.collect();
+                let is_of_gc = |line: &&str| {
+                    line.contains("`git gc`")
+                        || line.ends_with("that came while this ran; run this again when no other Git is at work in the store")
+                };
+                assert!(!remains.is_empty(), "{said}");
+                assert!(remains.iter().all(is_of_gc), "{said}");
             }
             typed.wait().assert_no_panic();
             at_rest(&repo);

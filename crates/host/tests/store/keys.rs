@@ -166,6 +166,44 @@ fn the_keys_are_read_as_git_reads_them() {
     assert!(counts.iter().all(|count| *count > 20), "{counts:?}");
 }
 
+// REQ-STORE-007: a line of a person can name another file, which Git reads in its place, always or on a condition. What that file says
+// of our keys counts only when it comes before them, so they are written once more after it, and then no more.
+#[test]
+fn the_keys_come_after_every_other_file() {
+    for git in gits() {
+        for (section, is_read) in [
+            ("[include]", true),
+            ("[INCLUDE]", true),
+            ("[includeIf \"gitdir:**/store.git\"]", true),
+            ("[includeIf \"gitdir:/nowhere/\"]", false),
+        ] {
+            let mut fixture = Fixture::new("sha1");
+            let (store, config) = (fixture.layout.store(), config(&fixture));
+            let effective = |key: &str| {
+                let output = Command::new(&git)
+                    .env_clear()
+                    .envs(plain_env(Path::new("/dev/null")))
+                    .args(["-C", &store, "config", "--get", key])
+                    .output()
+                    .unwrap();
+                String::from_utf8(output.stdout).unwrap().trim().to_string()
+            };
+            fs::write(format!("{store}/more"), "[gc]\n\tauto = 1\n").unwrap();
+            let own = fs::read_to_string(&config).unwrap();
+            let old = format!("{own}{section}\n\tPath = more\n");
+            fs::write(&config, &old).unwrap();
+            assert_eq!(effective("gc.auto"), if is_read { "1" } else { "0" });
+
+            assert!(write_keys(&mut fixture), "{section}");
+            assert!(fs::read_to_string(&config).unwrap().starts_with(&old));
+            for (key, value) in KEYS {
+                assert_eq!(effective(key), value, "{section}");
+            }
+            assert!(!write_keys(&mut fixture), "{section}");
+        }
+    }
+}
+
 // REQ-STORE-007: what somebody else writes at that moment stays, and whoever changes the file each time gets it.
 #[test]
 fn a_config_that_changes_meanwhile_is_read_again() {
