@@ -1,3 +1,317 @@
+MODEL: sharing (round 4), with a small change of `announce`
+STATUS: done. The gate is red until `verification/models.txt` has the lines of section 6, and only you may edit that file.
+REQS: modelled, none newly tested: REQ-SYNC-007, REQ-PRIV-002, REQ-STORE-007, REQ-CAPTURE-009
+
+This is round 4: `transcript --fetch` on a file system without locks (M7-5 item 123, for packet M4-8), and drains without locks that pack (D102, for packets M3-22 and M3-23). First pass, 2026-12-28, in the worktree `/home/user/gitregister/.work/m48-model` (branch `local/m48-model`), on `main` at e5e3eff4. The older rounds follow below.
+
+**In short.**
+
+1. **`transcript --fetch` can fetch without locks once M4-8 is built.** `OnDemand.tla` has the round now (`Locks = FALSE`, three new configurations), and every promise holds. The sentence that waited in `MODEL-store.md` is not enough, though. It needs three more rules:
+   - *The look for a lock file of Git comes before the store is asked whether it has the commit, also when nothing will be fetched.* Otherwise a ref gets a commit of which `repair --nothing-running` is taking the content away (9 states).
+   - *What a look saw is merged whenever this clone's ledger lacks something of it,* also when the store's copy of the remote's ledger has it. Another command can have moved the copy a moment before. Otherwise a purged transcript is kept and printed (15 states).
+   - *When Git refuses the transaction that writes the ref, the command reads the ledger again.* "Purged meanwhile" is right only with a tombstone in it (8 states). Without one a drain has moved the ledger, and that is one more try. The try has to count, or the command might never end.
+
+   The text for §5.5 is in section 7.
+2. **D102 needs one rule more for drains without locks.** From about 900 MiB of packs on, a packing takes longer than the 10 seconds for which `repair` waits. `repair --nothing-running` then takes the drain's directory away. When the `git gc` ends right before that command asks for it, both go on, and the drain does a round beside it that nobody sees (24 states, no kill, no wrong word). **A drain without locks that finds something new after its packing has to begin a new turn,** with a new directory, and must not go on in its place. With locks nothing changes. This contradicts one sentence of M3-23, point 3.
+3. **Nothing is lost by such a packing itself.** I tried it on a changed copy of `Store.tla` (section 4). When the wait ends in the instant in which the drain's `gc` has no `gc.pid` yet, two `gc` can be at work, but every ref and every record stays whole.
+4. **M3-22, point 6, is answered** by rounds 6 and 7 of `announce` and by D94, points 1 to 3. D101 changes nothing for `Announce.tla`.
+5. **Both packets have sentences that contradict D94 or the models** (sections 8 to 10, each with new words). The heaviest: M3-22 says in two places that `repair --nothing-running` takes all announcements away first. D94 says that it waits first, and so does a third place of the packet. M4-8 changes a file that is not on `main` (`transcript/bring.rs`, packet M4-5a), and it relies on M2-9 for "no other `gc` drops anything without locks".
+6. **Three decisions are yours** (section 11): the command's status when all that stays is the older state that a newer one has replaced; the new rule for a drain that has packed; and the order of the packets, because HANDOFF has M4-8 before M3-22, which it needs.
+
+## What changed
+
+- `verification/models/sharing/OnDemand.tla`: the round without locks, with three new promises (`WhatIsPurgedHereIsNoted`, `APurgeMeanwhileIsSaid`, `WhatStaysIsSaid`).
+- `OnDemand.cfg`, `OnDemand.ends.cfg`, `OnDemand.full.cfg` beside it: one line each, `Locks = TRUE`.
+- `OnDemand.lockless.cfg`, `OnDemand.lockless.ends.cfg`, `OnDemand.lockless.full.cfg`: new. **Git does not track them yet, so they have to be staged.**
+- `verification/models/drain/Announce.tla`: a drain that packs, with the new promise `WhoWorksHasItsPlace`. `Announce.purge.cfg` and `Announce.purge.full.cfg` check it.
+- `verification/models/README.md`: the rows (section 6).
+- `docs/plan/reports/MODEL-sharing.md` (this section) and `MODEL-announce.md` (a new top that points here).
+
+## 1. `transcript --fetch` without locks: the model
+
+The steps, the remote and its moves are those of round 3. New are `Locks` and, when it is `FALSE`, five variables. With `Locks = TRUE` the model is the one of round 3, to the state (1,270,505, 291,522 and 11,809,351).
+
+- **Nobody is kept out.** Between any two steps of the command another command of the clone can purge the session (its file and the tombstone, then the refs), take the remote's ledger in (first the copy, then the ledger, and stand still or be killed in between), or write a record that has nothing to do with the session.
+- **A `repair --nothing-running` can be at work from the beginning**, with its lock file. Its `git gc` drops what no ref leads to. It can end before it is through, and then it has taken a part of a commit and not the commit. The lock file goes in any case.
+- **The command removes nothing.** It remembers that there can be something, asks the store once at its end, and says so.
+- **The ref is written by a transaction** that names the ledger with the value by which the commit was judged.
+- One start more: a tree that an earlier run brought and refused lies in the store under no ref.
+
+What a purge does needs no new step: its file keeps `here` whatever the store answers (D94, point 1). That is the note for which D93, point 4, asked. `WhatIsPurgedHereIsNoted` says so in every state, and it fails after 9 states when a purge may end itself.
+
+## 2. The three traces that the waiting sentence does not cover
+
+**The store has the commit already (`RefsLeadToWhatIsThere`, 9 states).** An earlier run was killed after its fetch, so the store has the whole commit under no ref.
+1. A `repair --nothing-running` is at work, with its lock file there.
+2. `transcript --fetch` begins. It looks at the remote, asks for the tombstone, and finds that the store has the commit. Nothing is fetched, so nobody looks for a lock file.
+3. It judges the commit: all is well.
+4. The `git gc` of `repair` drops a part of it, and ends or is killed. The lock file goes ("also when that gc failed").
+5. The transaction goes through, because Git asks only whether the commit is there. The ref leads to a tree that is gone.
+
+With the look for the lock file before the question to the store, step 2 ends with status 2.
+
+**Another command has moved the copy (`NothingPurgedIsKept`, 15 states).**
+1. The command looks and fetches the commit. Then another clone's purge puts its tombstone into the remote's ledger.
+2. A `sync` of this clone fetches that ledger and moves the store's copy of it. The ledger of this clone has not moved yet.
+3. The second look finds the tombstone's ledger. The copy has it already, so nothing "moved since it was accepted last".
+4. The commit is judged by a ledger without the tombstone, kept and printed.
+
+With locks this is the cut merge of round 3, and the hold ends it first. Without locks the other command may be alive, and it can move the copy after the hold has begun. So the rule has to ask the ledger and not the copy. `receive` on `main` does that today: it merges what the look saw, moved or not (`crates/cli/src/sync/receive.rs`, `check_and_merge`). It must not get a shortcut for "the copy has this commit already".
+
+**The transaction is refused (8 and 15 states).** The waiting sentence says that the command then "says that the session was purged meanwhile". A hook's drain moves the ledger all the time, and then this is false (`ItSaysWhatIs`, 8 states). If every refusal is one more try, a purge at the last try is called "changed by others" (`APurgeMeanwhileIsSaid`, 15 states).
+
+## 3. A drain that packs, without locks
+
+`Announce.tla` has the packing of D102 now: the first note (`NotesWeight`), the `git gc` (`GcEnds`), the second note (`NotesAgain`), and the question of `repair --nothing-running` whether a `gc` is at work (`AsksForGc`). The new promise is `WhoWorksHasItsPlace`: a drain in a round has its directory, as long as no round takes longer than `repair` waits and no hour passes. It fails after 24 states with the text as it is:
+
+1. A purge has left `here`, so a person types `repair --nothing-running`. A hook's drain has just announced itself. It does its round, finds the store due, writes its note and packs. The event of a second hook comes meanwhile.
+2. `repair` sees the drain's directory and waits. The 10 seconds are over while the `git gc` still works.
+3. The `git gc` ends. The drain looks at the queue, finds the second event, and goes on with a round in its place (`if look(…).is_new { continue; }` in `rounds`, `crates/cli/src/drain.rs`).
+4. `repair` takes the drain's directory away and asks whether a `gc` is at work. None is, so it goes on. It now works in the store beside a round that nobody sees. What that drain has there between its objects and its refs `repair` takes for leftovers, and D94, "Not closed", has the end of it: the ledger names what is gone.
+
+The same happens when the second note finds no directory and the drain goes on, as M3-23 has it ("changes nothing of how the drain ends"). The rule that closes both: **after a packing the drain ends its turn. When there is something new, it takes its directory away and begins a new turn, which announces itself and looks around. When the rename of a note finds nothing to rename, it ends there.** The code has that way already for a drain that gives way (`gave_way`).
+
+To look for the directory before the next round is not enough: `repair` can take it away right after that look. A new announcement is safe because `repair` has its own directory there and the drain gives way to it.
+
+**What was not needed.** D101 is about refs, and `Announce.tla` has none. The other rules of M3-22 hold as they are. That others give way for seconds while a drain packs loses nothing: their events wait, and the next drain takes them (`EveryEventIsTaken` holds with a packing).
+
+## 4. The same in the store: a trial
+
+`Store.tla` ends a drain after its packing, and its `repair --nothing-running` waits until every drain that was there is gone. With D102 that wait can end first. I tried this on changed copies, with all promises of `Store.purge.cfg`, in three or four worlds around its `WordHook`: a hook's drain beside `repair --nothing-running`, with and without a kill, with a pack without its index, with a removal to end and without one. They are not in the gate, and `Store.tla` is unchanged.
+
+| When the wait can end | Result |
+|---|---|
+| At any moment from the drain's keys to the end of its `gc` | Fail: `OnlyLeftoversAreRemoved` (24; the `gc.pid.lock` of the drain's `gc` goes on the person's word), `NoTwoGcAtOnce` (34), `APackWithoutItsIndexStays` (46), `RepairSaysInOrderOnlyWhenItIs` (54, with a kill). **Hold: `RefsNameWhatIsThere`, `WhatIsNeededIsNeverDeleted`, `FinishedHereIsGone`, `ReportedIsThere`, `QueuedIsNeverLost`, `TheStateSaysNoMoreThanTheStore`, `TheLastTraceStays`, `AnEntryHasItsSnapshot`** (190,090 states, depth 101) |
+| Only while that `gc` has its `gc.pid` | Every promise of `Store.purge.cfg` holds (350,054 states, depth 101) |
+| The first, and the drain looks for its directory right before its `gc` | `NoTwoGcAtOnce` still fails (29), in the instant in which there is a `gc.pid.lock` and no `gc.pid`. (`ADrainCanPack` fails too, 20: the drain then ends where the promise says that it can pack.) So this look is not proposed |
+
+So what is left open is an instant in which two `gc` can be at work and nothing is lost. It belongs under "Not closed" in D94 (words in section 7).
+
+## 5. Evidence
+
+Two workers, one TLC at a time, on the cloud machine (four cores, another agent building beside it; about three times as slow as the Mac of round 3). "No error has been found" in each.
+
+| Configuration | Gate | Distinct states | Depth | Time |
+|---|---|---|---|---|
+| `OnDemand.lockless.cfg` (new) | fast | 1,119,824 | 32 | 58 s |
+| `OnDemand.lockless.ends.cfg` (new) | fast | 270,221 | 54 | 31 s |
+| `OnDemand.lockless.full.cfg` (new) | full | 22,043,842 | 31 | 16 min 17 s |
+| `OnDemand.cfg` | fast | 1,270,505, as before | 27 | 43 s |
+| `OnDemand.ends.cfg` | fast | 291,522, as before | 72 | 29 s |
+| `OnDemand.full.cfg` | full | 11,809,351, as before | 72 | 5 min 41 s |
+| `Announce.cfg` | fast | 29,099 (26,845 before, and `Packing`) | 28 | 52 s |
+| `Announce.purge.cfg` | fast | 790,098 (281,344 before, `Packed` and `PackedAside`) | 49 | 56 s |
+| `Announce.ends.cfg` | fast | 23,490 (16,602 before, and two packing worlds) | 40 | 47 s |
+| `Announce.purge.full.cfg` | full | 6,016,896 (3,255,370 before, and two packing worlds) | 80 | 7 min 43 s |
+| `Announce.full.cfg` | full | 367,578, as before | 35 | 15 min 03 s |
+
+The fast ones and `Announce.full.cfg` were run in place. The full ones of `OnDemand` and `Announce.purge.full.cfg` were run on copies of the final models. After these runs only comments changed, which a script compared.
+
+**The new worlds.** `OnDemand` without locks: protocol 2 (the full one: 0 and 2), four starts (seven), a remote whose ref and ledger move, another command of the clone, and a `repair --nothing-running` that is at work or not. `Announce`: `Packing` (two hooks and a reader), `Packed` (two hooks, a purge and `repair`), `PackedAside` (one hook, an event that was set aside, `repair`, one kill), and in the full configuration `Packed` with a kill and `Purged` with a packing and an hour.
+
+**That it bites, `OnDemand` without locks.** Each row is one change on a copy, checked with `OnDemand.lockless.cfg` (the row with `ItEnds` with `OnDemand.lockless.ends.cfg`).
+
+| Taken back, or made wrong | What fails | States |
+|---|---|---|
+| What the look saw is no news when the copy has it | `NothingPurgedIsKept` | 15 |
+| The transaction does not name the ledger, or names it as read once more | `APurgeMeanwhileIsSaid`; alone also `WhatIsPurgedHereIsNoted` | 8; 9 |
+| Nobody looks for a lock file of Git | `RefsLeadToWhatIsThere` | 9 |
+| The command looks for one only when it is about to fetch | `RefsLeadToWhatIsThere` | 9 |
+| Nobody asks for the tombstone before the fetch | `WhatIsPurgedHereIsNoted` | 8 |
+| A purge takes `here` out itself when the store has nothing | `WhatIsPurgedHereIsNoted` | 9 |
+| A tombstone that comes writes no file when the clone has no ref of the session | `WhatIsPurgedHereIsNoted` | 3 |
+| A refused transaction is always one more try | `APurgeMeanwhileIsSaid` | 15 |
+| A refused transaction is always a purge (the waiting sentence) | `ItSaysWhatIs` | 8 |
+| The command does not say what stays | `WhatStaysIsSaid` | 5 |
+| It goes by what it did and does not ask the store | `WhatStaysIsSaid` | 5 |
+| It forgets what a merge or an earlier try left | `WhatStaysIsSaid` | 5 |
+| A refused transaction is a try that does not count | `ItEnds` | 16, back to 12 |
+| The hold does not end a merge that was cut | nothing | |
+
+The last row is no gap: without locks the first rule of section 2 does that work. The step stays in the text, so that there is one order for both.
+
+Seven changes of round 3's table were made without locks too, in the same worlds:
+
+| Made wrong | What fails | States |
+|---|---|---|
+| Nobody asks the remote after the fetch | `WhatIsKeptWasStillThere` | 11 |
+| Only the ref of the session is asked for then | `NothingPurgedIsKept` | 12 |
+| The ledger of the second look is not taken | `NothingPurgedIsKept` | 14 |
+| A tree is kept without the checks of §7.2 | `OnlyWhatWasJudgedIsKept` | 7 |
+| A transcript without an entry is refused at the first look | `NoHonestTranscriptIsRefused` | 8 |
+| One try more than is allowed | `TypeOK` | 16 |
+| A ledger that moved during the fetch means another try | nothing | |
+
+With locks the last one keeps an honest transcript away for as long as others write (`AnHonestTranscriptComes`, 19). Without locks it cannot: what a try brought is still in the store at the next one, which then needs no fetch and no second look. (Checked: with a removal at the end of each try it fails there too, after 21 states.)
+
+**Two things that no configuration without locks has.** I tried both, and everything holds. *Records of other sessions at the remote,* which move its ledger as often as they like: in the worlds of the fast configuration 2,523,042 states (depth 35, 111 s), and in those of the full one, with a clone that has nothing at the start, 8,144,665 (depth 32, 365 s). *The newer state whole in the code repository:* in the worlds of the full one 3,275,297 states. The records are left out because no single change needs them and the fast configuration would take twice as long in every gate. If you want them all the same: `"other"` into the `Events` of `OnDemand.lockless.cfg`, and 2500000 in its line.
+
+**`Announce`.**
+
+| Taken back, or made wrong | What fails | States |
+|---|---|---|
+| A drain goes on in its place after its packing | `WhoWorksHasItsPlace` | 24 |
+| Its second note finds no directory, and it goes on | `WhoWorksHasItsPlace` | 24 |
+| It begins anew, and does not end where the directory is gone | nothing | |
+| It packs although its directory is gone | nothing | |
+
+So neither of the last two is a rule of its own: a drain whose directory is gone ends, because every other rename that finds nothing ends it (D85, point 1).
+
+The older rows of `Announce`'s header were not run again. Its older worlds have the same states as before, to the number.
+
+## 6. Lines for `verification/models.txt`
+
+New, after the three lines of `OnDemand.tla` (these stay as they are):
+
+```
+fast verification/models/sharing/OnDemand.tla OnDemand.lockless.cfg 1110000 TypeOK RefsLeadToWhatIsThere OnlyWhatWasJudgedIsKept WhatStaysIsSaid WhatIsKeptWasStillThere NothingPurgedIsKept WhatIsPurgedHereIsNoted ItSaysWhatIs NoHonestTranscriptIsRefused AnHonestTranscriptComes APurgeMeanwhileIsSaid
+fast verification/models/sharing/OnDemand.tla OnDemand.lockless.ends.cfg 270000 TypeOK ItEnds
+full verification/models/sharing/OnDemand.tla OnDemand.lockless.full.cfg 22000000 TypeOK RefsLeadToWhatIsThere OnlyWhatWasJudgedIsKept WhatStaysIsSaid WhatIsKeptWasStillThere NothingPurgedIsKept WhatIsPurgedHereIsNoted ItSaysWhatIs NoHonestTranscriptIsRefused AnHonestTranscriptComes APurgeMeanwhileIsSaid
+```
+
+Changed, in place of those of the same configurations (`Announce.full.cfg` stays):
+
+```
+fast verification/models/drain/Announce.tla Announce.cfg 29000 TypeOK NoTwoFoldAtOnce WhoWritesHasSeenWhatIsThere NoEventIsLost NoFileWithoutItsDrain WhoGivesWayTouchesNothing AKilledDrainIsInTheWayForAnHour EveryEventIsTaken ADrainEnds
+fast verification/models/drain/Announce.tla Announce.purge.cfg 790000 TypeOK NoTwoFoldAtOnce WhoWritesHasSeenWhatIsThere NoEventIsLost NoFileWithoutItsDrain WhoWorksHasItsPlace FinishedHereIsGoneHere WhoGivesWayTouchesNothing AKilledDrainIsInTheWayForAnHour
+full verification/models/drain/Announce.tla Announce.purge.full.cfg 6000000 TypeOK NoTwoFoldAtOnce WhoWritesHasSeenWhatIsThere NoEventIsLost NoFileWithoutItsDrain WhoWorksHasItsPlace FinishedHereIsGoneHere WhoGivesWayTouchesNothing AKilledDrainIsInTheWayForAnHour
+fast verification/models/drain/Announce.tla Announce.ends.cfg 23400 TypeOK EveryEventIsTaken ADrainEnds ARemovalIsFinished WhatWasSetAsideComesBack
+```
+
+`verification/models/README.md` has its rows already: one for `WhoWorksHasItsPlace`, six for `OnDemand` without locks (after those of round 3, which I did not touch, because the unfinished branch of M4-5a changes them), D102 in the first row of `Announce`, and `purge/unlocked.rs` is `purge/lockless.rs` in six places, as M4-8 says. The new rows name seven new tests and one that runs once more; sections 8 and 9 have them by packet.
+
+## 7. Texts for the specification
+
+**ARCHITECTURE §5.5, "A transcript that is not here".** In place of the sentence "On a file system without locks the command fetches nothing and says so: there a purge can run whole between the question and the fetch, and a run that is killed then leaves the transcript where nothing looks again (DECISIONS D93)." It goes in with point 2c of M4-8 (section 8), and takes the place of the one in `MODEL-store.md`, "The sentences for way 1":
+
+> On a file system without locks nobody is kept out, and four things are different (model `sharing/OnDemand.tla`; DECISIONS D93, D94). (1) After the question for the tombstone, and before the store is asked whether it has the commit, the command looks for a lock file of Git under `refs/register/`, as a writer does before `fast-import`, also when nothing will be fetched. When one stays there, it ends with status 2 and names `repair --nothing-running`: that command can be taking away what the store still has whole, and Git would write the ref all the same, because it asks only whether the commit is there. (2) What a look saw is merged whenever the ledger of this clone lacks something of it, also when the store's copy of that remote's ledger has it already: another command can have moved the copy a moment before, and the ledger not yet. (3) The transaction that writes the ref names `refs/register/ledger` with the value by which the commit was judged. When Git refuses it, the command reads the ledger again. With a tombstone in it the command says that the session was purged meanwhile. Without one that is one more try, one of the five. (4) The command removes no object. What it brought and does not keep stays in the store until `repair --nothing-running` (§5.1, "The order of `repair`"), and after a tree that it refuses it asks the next remote all the same. What it brings after a purge that ran whole between the question and the fetch stays in the same way: the file of that purge has `here` whatever the store answered (§5.6). A tombstone that its own look brings is taken in as a `fetch` does it there: refs, state files and events go, and `here` stays. At its end, when it brought something that it does not keep, the command asks the store once whether an object is there that no ref leads to. If one is, it says that this may still be in the store, names `repair --nothing-running`, and ends with status 2, also when another remote had the transcript. When all that stays is the older state that a newer one has replaced, it says so, and the status does not change.
+
+The last sentence is the decision of section 11.
+
+**ARCHITECTURE §5.5, the paragraph before "For each remote with `fetch` or `share` enabled"** ("On a file system without locks a `sync` and a `fetch` look for a lock file of Git …"). A `purge` does steps 1 to 4 at a remote too, through the same function, so the first words become:
+
+> On a file system without locks every command that fetches into the store (`sync`, `fetch`, `purge` and `scrub` at a remote, `transcript --fetch`) looks for a lock file of Git under `refs/register/` before every `git fetch`, and ends with status 2 when there is one, …
+
+**ARCHITECTURE §5.1, "Leftovers"**, after "(one that gives way at once can lose every time beside an agent whose hooks come one after another).":
+
+> A drain that packs can be at work for longer than that ("Packing"). So a drain there does no further round in its place once its packing has ended. When something new has come, it takes its directory away and begins a new turn, which announces itself and looks around like any other. When the rename of a note in `state/packed` finds nothing to rename, the drain ends there, before the packing or after it. Otherwise it would do a round beside a `repair --nothing-running` that has just taken its directory away, and what it has in the store would count as leftovers (model `drain/Announce.tla`, 24 states).
+
+**ARCHITECTURE §5.1, "Packing"**, after "(6) …; when that fails, the note of (1) stands.":
+
+> (Without locks the note goes by way of the drain's own directory, and one that finds no directory ends the drain: "Leftovers".)
+
+**ARCHITECTURE §5.1, "The order of `repair`"**: "and, where there are no locks, the announcements of others are taken away before it puts events back" reads as if they went at once. Better: "and, where there are no locks, what is left of the announcements of others after its wait (step 1) is taken away before it puts events back".
+
+**DECISIONS D93**: point 4 gets "(Lifted by point 2c of packet `M4-8`: D94, point 6, and round 4 of the model `sharing`.)". "What it costs" is right as it stands ("until M4-8").
+
+**DECISIONS D94, point 6**: the last words of the bracket, "and §5.5 gets its sentence with packet `M4-8`, after the round of `sharing/OnDemand.tla` without locks, M7-5 item 123", become "and §5.5 gets its sentence with packet `M4-8`: round 4 of the model `sharing` has it, with three rules more than round 7b had". **Point 4** becomes: "*Without locks every command that fetches into the store looks for a lock file of Git before every `git fetch`*, as a writer does before `fast-import` (D35), a `purge` at a remote too. `transcript --fetch` looks before it asks the store whether it has the commit, also when it then fetches nothing (model `sharing`, round 4: 9 states)." **"Not closed"**: "and a hook's drain that is still at work after the 10 seconds: a drain then works beside that command in the store (the state files are safe)." becomes:
+
+> and a hook's drain whose round takes longer than the 10 seconds: a drain then works beside that command in the store (the state files are safe). A drain that packs for longer (D102, from about 900 MiB of packs on) is no such case: step 2 ends `repair` while that `git gc` lives, and the drain does no round after it in its place (packet `M3-22`). What stays is the instant in which that `gc` has its `gc.pid.lock` and no `gc.pid`, or in which the drain is about to start it: then two `gc` can be at work. Nothing is lost by it (a trial with the model `store`, 190,090 states, every promise about refs and records holds).
+
+**DECISIONS D102**, point 8 or "What it costs", one sentence: "Without locks `repair` and `repair --nothing-running` beside such a packing wait 10 seconds and end with status 2, and a drain that has packed begins a new turn for what came meanwhile (model `announce`, promise `WhoWorksHasItsPlace`)."
+
+**M7-5**: item 123 is done with this round. Item 121 (two `transcript --fetch` of one session at once) stays open with locks only: without them the transaction names the ref's old value.
+
+**HANDOFF**, lines 85 and 100: this round of `OnDemand` is done, and the sentence for §5.5 is the one above, not that of `MODEL-store.md`.
+
+## 8. Packet M4-8
+
+I read it as an implementer who has nothing else. What it lacks or has wrong, with the words:
+
+| | Where, and what it says | What is wrong | Words |
+|---|---|---|---|
+| 1 | "Depends on: M4-4a-purge, M3-22-drains-without-locks (the drains' half), a round of the model `store` (below)" | The rounds are done. `crates/cli/src/transcript/bring.rs` is not on `main`: it is M4-5a's. And "no other `gc` drops an object without locks" is M2-9's (design 2 there). Today a drain and a plain `repair` drop what is two weeks old there too, and that can be what `--fetch` has just found whole under no ref | "Depends on: M4-4a (landed), M3-22 (the directory and the wait of `repair`). Point 2c also on M2-9 (without locks no other `gc` prunes) and on M4-5a (`transcript --fetch`): it goes with the last of the three. The rounds of the models are done: `store` 7b, `sharing` 4" |
+| 2 | Goal: "`sync`, `fetch` and `transcript --fetch` look for a lock file of Git before they fetch" | `purge` at a remote does too; `transcript --fetch` also when it fetches nothing | "every command that fetches into the store looks for a lock file of Git first, `transcript --fetch` also when the store has the commit already" |
+| 3 | Goal: "in six steps, under the ledger's lock file". Design 1: "The removal here (`purge`, `scrub`, `sync`, `fetch`)" | Only the fifth step is under that file: the refs of steps 3 and 4 could not go under it. `transcript --fetch` does the removal too, when its look brings a tombstone | "in six steps, the fifth under the ledger's lock file"; "(`purge`, `scrub`, `sync`, `fetch`, and `transcript --fetch` when its look brings a tombstone)" |
+| 4 | Design 2 names four things of the six steps | Two clauses of §5.1 that are easy to miss are not among them | add: "Step 3 takes every `.keep` file too. Step 5 asks the store also when no file has `here`, and then counts only what no ref of the store leads to (D101, point 5)" |
+| 5 | Design 2a: "Without locks `sync` and `fetch` look …" | as row 2, and where the look belongs | "2a. Without locks a look for a lock file of Git under `refs/register/` comes before every `git fetch` into the store: one function of `store_io`, which the transport's `fetch` calls (`crates/host/src/transport/fetch.rs`; `sync`, `fetch`, `purge` at a remote and `transcript --fetch` go through it), after the leftovers are gone (M3-23, point 5). It looks as `apply` does: twice, because a live writer has such a file for a moment. When one stays: status 2, and the name of `repair --nothing-running`" |
+| 6 | Nothing about how `transcript --fetch` goes without locks | §5.5 will have it | "2c. `transcript --fetch` without locks, as §5.5 has it: it calls the look of 2a itself, right after its question for the tombstone and before it asks the store whether it has the commit, also when nothing will be fetched; `receive` merges what a look saw whether or not the copy has it (as today: no shortcut); the transaction names the ledger with the value that was judged, and after a refusal the command reads the ledger again (tombstone: purged meanwhile; none: one more of the five tries); no removal at the end of a try; one question to the store at the end of the command, when it brought something that it did not keep or its ref left another state. In `bring.rs` of M4-5a these are `bring` (the refusal goes), `try_once` (the look before `fetch_and_keep`, and no `remove`) and `fetch_and_keep` (the ledger once more where `apply` answers `Moved`)" |
+| 7 | Model section: `Announce.tla` and `Store.tla` | `OnDemand.tla` is missing | "`verification/models/sharing/OnDemand.tla` (`OnDemand.lockless.cfg`, `.ends.cfg`, `.full.cfg`) for 2c. Steps: `TakeLedger` (`IsNews`), `Hold`, `Judge`, `Keep`, `EndsTry` (`stays`)" |
+| 8 | Table: "the same, if `transcript --fetch` fetches there (D93, point 4)" | It does | without the "if"; and the promise is also `OnDemand.WhatIsPurgedHereIsNoted` |
+| 9 | Table: `Announce.WhoGivesWayTouchesNothing`, "`repair` beside a drain that is held for longer than the wait" | M3-22 has this test ("After round 7", point 2), and the README names M3-22 | the row goes, or gets "(written in M3-22)" |
+| 10 | Table: `nothing_is_removed_beside_a_gc_that_outlived_its_command` | Since D102 a live drain can be packing when the wait ends | add: "and beside the `gc` of a hook's drain that is held for longer than the 10 seconds" |
+| 11 | "From the audit of M4-5a": "Not before the round of the model that has this as its gated text is applied (the section is completed then …)" | It is applied | "The round is applied (`sharing` round 4): point 2c" |
+| 12 | "After round 7b": "§5.5 does not have its sentence yet … (M7-5 item 123), and the sentence (`MODEL-store.md`, "The sentences for way 1") goes in with this packet" | That sentence lacks three rules, and one half of it is false | "§5.5 gets the text of `docs/plan/reports/MODEL-sharing.md`, round 4, section 7, with this packet" |
+| 13 | "has four rows more for the table" | An implementer has to find them in another file | put them into the table (they are in `MODEL-store.md`, "For M4-8"), with those below |
+| 14 | Files | lacks the transport and the tests of `transcript` | add `crates/host/src/transport/fetch.rs` (2a), `crates/cli/tests/cli/transcript/**` |
+| 15 | Acceptance: nothing about `transcript --fetch` | | "8. Without locks `transcript --fetch` brings a transcript and ends with 0; with `refs/register/ledger.lock` there it starts no `git fetch`, writes no ref and ends with 2, also when the store has the whole commit" |
+
+**Rows for its table:**
+
+| Promise | The case that needs it | The test |
+|---|---|---|
+| `OnDemand.WhatIsPurgedHereIsNoted` | a purge runs whole between the question and the fetch | `a_fetch_that_a_purge_overtakes_is_not_forgotten` (`purge/lockless.rs`), as the table has it, `--fetch` held at each of its calls of Git; and `a_removal_that_was_finished_meanwhile_brings_nothing_back`: the tombstone comes and `repair --nothing-running` ends the removal between the first look and the question, and nothing is fetched |
+| `OnDemand.RefsLeadToWhatIsThere` | a `repair --nothing-running` at work | `a_fetch_beside_a_lock_file_of_git_starts_nothing` (`transcript/lockless.rs`, new): `refs/register/ledger.lock` is there; status 2, the message names the command, no `git fetch`, no ref; once with nothing of the session in the store, once with the whole commit there under no ref |
+| `OnDemand.NothingPurgedIsKept` | another command moved the copy and not the ledger yet | `a_copy_that_another_command_moved_is_no_old_news` (the same file): the copy moves to the ledger with the tombstone between the fetch and the second look, and that command stands still. This one merges it, says "purged" and keeps nothing |
+| `OnDemand.APurgeMeanwhileIsSaid`, `ItSaysWhatIs` | the ledger moves right before the transaction | `the_ref_is_written_from_the_ledger_that_judged` (the same file): by a purge ("purged meanwhile", also at the last try), by a drain's record (one more try, and the transcript comes), by such a record at each of the five tries ("changed by others") |
+| `OnDemand.WhatStaysIsSaid` | something stays, or nothing does | `what_a_fetch_without_locks_leaves_is_said` (the same file): a tree that is refused, an older state that the ref left, a fetch that failed and left objects, a purge meanwhile. Nothing is said after a first fetch that is kept, after one that failed before anything came, and when a later try kept what an earlier one had brought |
+| the other promises of `OnDemand` | every order | `every_order_of_a_remote_keeps_the_promises` (M4-5a) once more with the stand-in for a file system without locks, and with a purge, a `sync` and a drain's record between any two of its calls |
+
+**Tests that change:** `without_locks_nothing_is_fetched` and `at_each_request_the_lock_has_to_be_held` (`crates/cli/tests/cli/transcript/said.rs`, M4-5a). Both expect today's refusal: status 2, "has no locks", no connection. The first turns round: without locks the transcript comes with status 0, and nothing is said. The second asks the same of a file system whose answer changes in the middle: "not supported" from the n-th request for the lock on, for each n. The transcript comes then too.
+
+## 9. Packet M3-22
+
+| | Where, and what it says | What is wrong | Words |
+|---|---|---|---|
+| 1 | "Depends on: M3-20 …, M4-4a-purge (for point 4's `purge` half; …)" | There is no `purge` half (D94, point 1). Both packets have landed | "Depends on: nothing that is open. Whichever of this packet and M3-23 lands second builds point 10" |
+| 2 | Goal: "`repair` and `purge` announce themselves there as a drain does" | D94, point 1 | "`repair` announces itself there as a drain does" |
+| 3 | The model's table: `TakeAway` | No such step any more: `LooksAround` takes old directories away, and `TakesTheRestAway` is for `repair --nothing-running` | the row becomes "`LooksAround` (an old directory: what is in it, then the directory; a failure means giving way); `Waits`, `TakesTheRestAway` for `repair`". New rows: "`Gathers`, `WritesTried`, `PutsBack`: `crates/cli/src/repair/events.rs`" and "`NotesWeight`, `GcEnds`, `NotesAgain`: `pack` and `rounds` in `crates/cli/src/drain.rs` (M3-23)" |
+| 4 | The same table: "the three places where a drain writes to `state/`" | `state/packed` is a fourth with M3-23 | "every place where a drain writes to `state/`: three today, and `state/packed` with M3-23" |
+| 5 | Its list of property tests | lacks two promises | add `WhatWasSetAsideComesBack`, `WhoWorksHasItsPlace` |
+| 6 | Point 4: "`repair` …, and `purge` announce themselves …, and end with status 2 … when they have to give way"; "`repair --nothing-running` takes all announcements away first (the order of `dev` today; keep it)" | Both halves are taken back by D94, points 1 to 3. An implementer who follows the point builds the fault of 16 states | "`repair`, before it puts events back, announces itself in the same way where the lock answers "not supported". It keeps its directory and waits, 10 seconds at most, until those are gone that it saw at its first look. If one is left then, it ends with status 2, as with a busy lock (§5.1): the message says to try again (a drain can be packing for longer than that, D102), and names `repair --nothing-running` for the case that nothing is at work. That form waits in the same way, and only then takes away what is left of those that it saw" |
+| 7 | Point 6: "This half waits for one more round of the model" | Answered: see "Its point 6" below this table | "6. A removal announces nothing, waits for nobody and never says "finished" there: DECISIONS D94, packet `M4-8`. Nothing of it is in this packet" |
+| 8 | Point 8: "takes the announcements of others away before it puts events back" | before that it waits | "takes what its wait has left of the announcements of others away (point 4) before it puts events back" |
+| 9 | Nothing about a drain that packs | section 3 above | "10. **A drain that has packed** (M3-23) does no further round in its place. When something new has come, it ends its turn as one that gave way (`gave_way`): its directory goes, and the next turn announces itself anew. A rename of `state/packed` that finds nothing to rename ends the drain, before the packing or after it. Where there are locks nothing changes" |
+| 10 | Files: "`crates/cli/src/purge.rs` (point 4 only, once M4-4a has landed)" | row 6 | it goes |
+| 11 | Acceptance 5: "`repair` beside a drain without locks: `repair` gives way and says so" | It waits first | "…: it goes on when the drain ends within the 10 seconds, and otherwise gives way and says so" |
+| 12 | The last section, "After round 6": the removal's announcement, look and wait "are packet `M4-8-removal-without-locks`", and "`repair --nothing-running` takes the announcements away and makes its own before anything else" | It stands below "After round 7" and takes back what that says | the section goes; row 7 has what is left of it |
+| 13 | Point 1 names a script under `.work/_scratch/` | Git does not track it, and it is not on this machine | "(The script is not in the repository. Its steps: pairs of hooks at once on a file system without locks, and the events counted; two `pause` at once.)" |
+
+**The test for point 10** (`crates/cli/tests/cli/drain/unlocked.rs`, `// model: Announce.WhoWorksHasItsPlace`): `a_drain_that_packed_begins_anew_without_locks`. A stand-in for Git holds the `git gc` of a hook's drain and runs none, so there is no `gc.pid`. An event comes. `repair --nothing-running` waits its time out, takes the directory away, finds no `gc` at work, and is held there. The drain's `gc` ends. The drain starts no Git that writes and replaces no file, and the event waits. `repair` goes on and ends with 0, and the event is taken by its drain or the next one. Without a `repair` the same process takes the event, and has made a second directory for it.
+
+**Its point 6, step by step.** "a purge as a world of its own in `Announce.tla`" came with round 6 (D89): the steps `Buries`, `RemovesState`, `RemovesEvents` and the worlds with `purge` and `sync`. "Who announces" was answered by round 7 and D94, points 1 to 3: only `repair` does (`Waits`, `TakesTheRestAway`, `LooksAtItsOwn`, `SaysFinished`). "what a purge may do to the objects where nobody holds a lock" is `Store.purge.cfg` and D94, point 1: nothing.
+
+## 10. Packet M3-23
+
+Point 3 says of the last note: "Each failure, also one of the last point, … changes nothing of how the drain ends. The note is written as `state/tried` is (`write_unsynced`)". Right with locks. Without them both halves are different once M3-22 is there. Words to add at the end of the point:
+
+> On a file system without locks (packet `M3-22`) the note goes by way of the drain's own directory, like everything that a drain replaces in `state/`. A rename that finds nothing to rename is no failure of the packing there: the drain ends, before the packing or after it, with one line in the log. And a drain that finds something new after its packing begins a new turn and does not go on in its place (`Announce.WhoWorksHasItsPlace`; whichever of the two packets lands second builds it, with the test that `M3-22` names).
+
+And one row in the table of its Model section: "without locks: the two notes, and what comes after the packing | `Announce`: `NotesWeight`, `GcEnds`, `NotesAgain`".
+
+Its point 5 names `sync` and `fetch` as the callers of the transport's `fetch`. A `purge` at a remote is one too; the place is right, so nothing else changes.
+
+## 11. Needs a decision
+
+1. **The status when only an older state stays.** Without locks each `--fetch` that brings a newer state leaves the older one in the store. It was judged when it came, it goes with the next `repair --nothing-running` or with a purge's, and the clone's own older captures lie there in the same way, with no word. With the sentence of `MODEL-store.md` such a run ends with status 2, so a colleague's session that grows gives status 2 every day although the user got what they asked for. *I recommend:* the command says it in one line, and the status is that of the rest. The model asks only that it is said (`WhatStaysIsSaid`), so both are covered. A refused tree, a failed fetch that left something and a purge meanwhile keep status 2.
+2. **The rule for a drain that has packed** (section 3) changes the decision D102 for a file system without locks. I found no smaller one that holds.
+3. **The order of the packets.** HANDOFF, section 5, has M4-8 first, then M4-7 and M2-9, later M3-22 and M3-23, and `transcript --fetch` (M4-5a) after M4-7. But M4-8 needs the directory and the wait of `repair`, which M3-22 builds, and its point 2c needs M2-9 and M4-5a. *I recommend:* M3-22, then M4-8 without point 2c, and point 2c with its tests in the next round of M4-5a, once M2-9 is there. Until then the refusal that the unfinished branch has stays right. The rows of the index say "with point 2c of M4-8", so they fit either way.
+
+## 12. Not done, and known gaps
+
+- **gitregister itself was not run, nor cargo, a test or the gate.** What the code does is from reading it (`sync/receive.rs`, `drain.rs`, `drain/announce.rs`, `purge/here.rs`, `store_io/apply.rs`, `transport/fetch.rs`, and `transcript/bring.rs` of the unfinished branch of M4-5a).
+- **Of Git two things were tried,** with 2.56.1 and 2.34.8 in temporary repositories. *The transaction* that names the ledger and writes the ref goes through when the tree of the commit is gone. It is refused when the commit itself is gone, when `refs/register/ledger.lock` is there, and when the ledger has moved. *The fetch by ID* asks the remote again when the store still has the commit, under no ref, and its tree or its transcript is gone. Everything is there afterwards (protocols 0 and 2), so the next `--fetch` mends what a cut `git gc` left. The sequences of section 2 as a whole were not run.
+- **A wrong word** (a `repair --nothing-running` typed while the command is at work, or a command typed in the instant before that one has its lock file) is out, as D94 says. So is an hour that passes for it.
+- **Two `transcript --fetch` of one session at once** are in no model, with locks neither (M7-5 item 121). That Git refuses the second one without locks follows from §5.1, "Refs" (each ref has its old value in the transaction), and I did not try it.
+- **A session with a scrubbed snapshot.** With locks the removal always runs for it (D77). Without locks its file keeps `here`, so the command ends with status 2 each time. That is M4-4b's, and its own model (`purge/Scrub.tla`) has it to show.
+- **`check --policy transcripts --fetch`** fetches with the same function, so the rules hold there. Its words are M5-5's.
+- **A kill of `transcript --fetch`** adds nothing to the configurations without locks: nobody does anything after it in this model, and every state before it is checked. That `repair --nothing-running` takes away what a killed run left is in `Store.tla` (`WhatIsRefusedIsGone`, `FinishedHereIsGone`).
+- **The question at the end of the command** is answered "yes" in nearly every clone that captures without locks, because older states of its own sessions lie in the store in the same way. So after a fetch that failed and brought nothing the command can say too that something may still be in the store. That overstates, and it is not untrue.
+- **`Announce` packs once in each world**, and in the packing worlds every other round is short.
+- **The trial of section 4** is on copies in `.work/_scratch/m48/store*/` of the worktree, which Git does not track. So are the scripts for the changes (`mut.py`, `mutod.py`, `try.sh`) and for the trials with Git (`refs.sh`, `bare.sh`).
+- **The older changes of both headers were not run again,** but for the seven of section 5.
+
+## 13. Out-of-scope observations
+
+- `Announce.ends.cfg` takes about a minute here for 23,490 states, because each "somebody comes again and again" doubles the work of TLC. One world more of that kind and it should be split.
+- M2-9 and M3-22 name scripts under `.work/_architect/` and `.work/_scratch/` of the Mac that are neither here nor in `docs/plan/kit/`. Whoever takes these packets has to write the trials anew.
+
+GATE-BLOCKED: `verification/models.txt` has no line for `OnDemand.lockless.cfg`, `OnDemand.lockless.ends.cfg` and `OnDemand.lockless.full.cfg`, so `scripts/qa/tla.sh fast` says "configurations without a line" and ends red. The lines are in section 6. The file is the architect's. The rest of `scripts/gate fast` was not run: nothing outside `verification/models/` and `docs/plan/reports/` changed.
+
+---
+
+The report of round 3, as it was. Its text is decided as D93 point 5.
+
 MODEL: sharing
 STATUS: partial, for one reason: the gate is red until `verification/models.txt` has the three lines of section 8, and only you may edit that file. The new model `OnDemand` is finished and its three configurations pass. One trial with real Git was refused by the guard hook and was not made (under "Not done").
 REQS: modelled, none newly tested: REQ-SYNC-007, REQ-PRIV-002

@@ -7,9 +7,10 @@
 \* "The order of `repair`" that it "puts events back", and what `--nothing-running` does with announcements, with a removal
 \* and with `here`, steps 1, 4, 5 and 6. Of 5.6 the removal here as far as it is about files: "the session's state files and
 \* its events", the mark `here` in the file `purging/<session id>`, and who does it: `purge`, "every `sync` and every
-\* `fetch`", "a clone that a tombstone reaches". DECISIONS D41, D85, D87 (point 1), D89 (points 5 and 7), D94 (points 1 to 3),
-\* and D35 for what "without locks" is. Packets M3-22 and M4-8. REQ-CAPTURE-009, REQ-STORE-007, REQ-PRIV-002. All of it as of
-\* commit a83de3c.
+\* `fetch`", "a clone that a tombstone reaches". Of "Packing" that a drain packs, with its two notes in `state/packed`, and that
+\* this can take longer than `repair` waits. DECISIONS D41, D85, D87 (point 1), D89 (points 5 and 7), D94 (points 1 to 3), D102
+\* (points 2, 3 and 8), and D35 for what "without locks" is. Packets M3-22, M3-23 and M4-8. REQ-CAPTURE-009, REQ-STORE-007,
+\* REQ-PRIV-002. All of it as of commit e5e3eff4. (D101 is about refs and changes nothing here.)
 \*
 \* Where there are locks, `Drain.tla` has one drain at work at a time, and `purge/Purge.tla` has the removal in one hold of
 \* the lock. Without locks two commands can be at work at once. The refs of the store are safe then, since Git moves each only
@@ -26,6 +27,8 @@
 \*     events that were set aside back into the queue. With `--nothing-running` it takes away what is still there when its
 \*     wait is over, does the removal once more, looks at its own directory, says that the removal is finished (`note =
 \*     "done"`), and then puts events back.
+\*   - A hook's drain that has written and finds nothing more to do can find that the store is due, and packs (`NotesWeight` to
+\*     `NotesAgain`). It keeps its directory meanwhile.
 \*   - The file with `here` and the tombstone are there before anything goes.
 \*   - At any moment a command can be killed, and an hour can pass. The announcement is called `file` here, and in the name of
 \*     one promise, because it was a file until D85.
@@ -64,6 +67,23 @@
 \* there then was there all the time. Who came later gave way; and who comes after that look knows of the tombstone. So one
 \* look is enough, and the hour may pass between the look and the word (it does here).
 \*
+\* WHY A DRAIN THAT HAS PACKED BEGINS ANEW (in no packet yet; proposed for M3-22 and M3-23). `repair` waits for 10 seconds. A
+\* round is over well before that, unless its drain stands still. A packing is not: from about 900 MiB of packs on it takes
+\* longer (D102, "What it costs"). So the wait can end while a hook's drain packs, and `repair --nothing-running` takes its
+\* directory away. As long as the `git gc` works that does no harm: Git refuses a second one, and `repair` ends there
+\* (`AsksForGc`). But the `gc` can end just before that question, and then `repair` goes on. When the drain goes on as well,
+\* because an event came during its packing, it does a round beside `repair`, and neither of them knows. Its state files are
+\* safe: its rename finds nothing. What it has in the store `repair` takes for leftovers (D94, "Not closed"; `store/Store.tla`).
+\* That is WhoWorksHasItsPlace, 24 states, with two hooks and without a kill, an hour or a wrong word.
+\*
+\* So a drain without locks that finds something to do after its packing takes its directory away and begins as one that a hook
+\* has just started: it announces itself, looks, and gives way to a `repair` that is there (`NotesAgain`). And when the rename
+\* of its second note finds nothing, it ends, as after every such rename (D85, point 1). Packet M3-23 says of that note that a
+\* failure "changes nothing of how the drain ends"; read like that, without locks, it is the same fault, 24 states.
+\*
+\* What `repair` does in the store beside a drain that still packs is not here. On a changed copy of `Store.tla` in which the
+\* wait can end at any moment of a packing nothing is lost (docs/plan/reports/MODEL-sharing.md has the trial).
+\*
 \* WHY `repair` WAITS (D94, point 3). It keeps its directory until those are gone that it saw at its first look. Who comes
 \* later sees it and gives way, so the wait has an end, also beside an agent whose hooks come one after another. A person
 \* typed it, and when it gives way at once it can lose every time (a loop of 19 or 20 states). A directory that a killed
@@ -98,6 +118,10 @@
 \*     (tried).
 \*   - The drain of `repair`: one more reader, which announces itself when the directory of `repair` is gone. And that its
 \*     events go back into the queue in one listing; one that is set aside later waits for the next `repair`.
+\*   - When a store is due, and what the number in `state/packed` is: `store/Due.tla`. Here it can be due `w.packs` times,
+\*     whenever a drain asks. That the packing fails, or that the drain cannot write its first note for another reason than a
+\*     directory that is gone: it goes on as after one that got through. What the `git gc` does to the store, and the one of a
+\*     killed drain, which goes on: `store/Store.tla`.
 \*   - What a removal does to refs and objects, and the rest of the six steps of `repair --nothing-running`:
 \*     `store/Store.tla`. There `here` leaves the file only when the store has no "object that no ref of gitregister reaches"
 \*     (5.6). That can keep the word "finished" back, and never brings it early.
@@ -115,7 +139,10 @@
 \* than an hour. In the worlds with a removal there is one session, the one that is purged, with one event that waits, one
 \* hook that comes before the tombstone or after it or an event that was set aside, one command that reads, and `repair`. That
 \* gives a removal every neighbour it can have: a drain at work, one that stands still, one that was killed, one that comes
-\* late, a `repair` that puts events back, another removal.
+\* late, a `repair` that puts events back, another removal. One packing is enough (`packs`), because after it a drain is a new
+\* one. It is the drain of a hook that packs, and in `Packing` and `Packed` another hook comes meanwhile. In these worlds, but
+\* for the one with an hour, nothing else that a drain does takes as long as `repair` waits (`quick`). In all others the wait
+\* can end at any moment.
 \*
 \* THE CONFIGURATIONS.
 \*   Announce.cfg            fast   drains alone, `SmallWorlds`, with the promises about time
@@ -186,6 +213,8 @@
 \*   `repair` puts events back and announces nothing      NoEventIsLost 11, WhoWritesHasSeenWhatIsThere 17
 \*   the promise without D87 point 1: no event at all;    17; 23
 \*     no state file at all
+\*   a drain goes on in its place after it has packed     WhoWorksHasItsPlace 24
+\*   its second note finds no directory, and it goes on   WhoWorksHasItsPlace 24
 \*   nobody types `repair --nothing-running`              ARemovalIsFinished 17
 \*   nobody types a plain `repair`                        WhatWasSetAsideComesBack 11
 \*   no time has to pass                                  EveryEventIsTaken 7, WhatWasSetAsideComesBack 13
@@ -234,6 +263,7 @@ VARIABLES
   state,  \* the events that the state files know of; for a session that is purged, those that `state/sessions/<id>` knows of
   came,   \* all events that ever came
   kills, hours,   \* how many kills, and hours that are over for a command at work, can still come
+  packs,  \* how often a drain can still find that the store is due to be packed
   \* The purge. In a world without one these stay as they are at the start, all but `facts`.
   tomb,   \* whether the ledger of this clone has the purge tombstone of the session
   note,   \* the file `purging/<session id>`: "none"; "here" while it has the mark that the removal here is not finished; "done"
@@ -242,7 +272,7 @@ VARIABLES
   aside,  \* the events that were set aside, in `events/failed/`
   late    \* the events that came after the tombstone. No step reads it
 
-vars == <<w, pc, view, file, left, sees, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
+vars == <<w, pc, view, file, left, sees, queue, state, came, kills, hours, packs, tomb, note, facts, aside, late>>
 ofPurge == <<sees, tomb, note, facts, aside, late>>
 
 Nothing == [events |-> {}, state |-> {}, knows |-> FALSE, fails |-> {}]
@@ -254,7 +284,7 @@ Init ==
   /\ file = [d \in Commands |-> "none"]
   /\ left = {} /\ sees = {}
   /\ queue = w.waiting /\ came = w.waiting \cup w.failed /\ state = {}
-  /\ kills = w.kills /\ hours = w.hours
+  /\ kills = w.kills /\ hours = w.hours /\ packs = w.packs
   /\ tomb = FALSE /\ note = "none" /\ facts = FALSE /\ aside = w.failed /\ late = {}
 
 Goes(d, to) == pc' = [pc EXCEPT ![d] = to]
@@ -268,19 +298,19 @@ HookComes(h) ==
   /\ queue' = queue \cup {h} /\ came' = came \cup {h}
   /\ late' = IF tomb THEN late \cup {h} ELSE late
   /\ Goes(h, "begun")
-  /\ UNCHANGED <<w, view, file, left, sees, state, kills, hours, tomb, note, facts, aside>>
+  /\ UNCHANGED <<w, view, file, left, sees, state, kills, hours, packs, tomb, note, facts, aside>>
 
 \* "The commands that answer from the store [...] drain first". One that finds an empty queue is no drain.
 ReaderComes(r) ==
   /\ r \in w.readers /\ pc[r] = "off" /\ queue # {}
   /\ Goes(r, "begun")
-  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 \* "A queue with nothing to do is learned from the file system alone, with no Git process and no lock."
 FindsNothing(d) ==
   /\ pc[d] = "begun" /\ queue = {}
   /\ Goes(d, "off")
-  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 \* Somebody runs `purge` for the session, and again as long as the removal here is not finished. "A removal (`purge`, `scrub`,
 \* and every `sync` and `fetch` that does the removal here) announces nothing and waits for nobody" (5.1). Somebody can type
@@ -292,7 +322,7 @@ PurgeComes ==
   /\ "purge" \in w.askers /\ pc["purge"] = "off" /\ note # "done"
   /\ w.luck => note = "none"
   /\ Goes("purge", "buries")
-  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 \* "Every `sync` and every `fetch` do the removal here again before anything else". And in a world without `purge` the
 \* tombstone comes with a `sync` from another clone: "it writes the file: `here`, [...]. Then the merge, the removal here".
@@ -303,7 +333,7 @@ SyncComes ==
      \/ note = "none" /\ "purge" \notin w.askers /\ note' = "here" /\ tomb' = TRUE
   /\ w.luck => note = "none"
   /\ Goes("sync", "buries")
-  /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, facts, aside, late>>
+  /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, packs, facts, aside, late>>
 
 \* Somebody runs `repair` while events are set aside, or because a removal said that only `repair --nothing-running` ends it.
 \* "With that option the person says that no other gitregister or Git command is at work", which is true here. (But a hook comes
@@ -313,7 +343,7 @@ RepairComes(word) ==
   /\ IF word THEN note = "here" /\ \A d \in Commands : pc[d] = "off" ELSE aside # {} /\ (w.luck => note # "here")
   /\ view' = [view EXCEPT !["repair"] = [Nothing EXCEPT !.knows = word]]
   /\ Goes("repair", "begun")
-  /\ UNCHANGED <<w, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 -----------------------------------------------------------------------------
 \* It announces itself and looks around.
@@ -327,14 +357,15 @@ Announces(d) ==
   /\ pc[d] = "begun"
   /\ file' = [file EXCEPT ![d] = "young"]
   /\ Goes(d, "looks")
-  /\ UNCHANGED <<w, view, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, view, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 Neighbours(d) == {x \in Commands \ {d} : file[x] = "young"} \cup (IF "young" \in left THEN {"killed"} ELSE {})
 SomebodyIsThere(d) == Neighbours(d) # {}
 Old(d) == {x \in Commands \ {d} : file[x] = "old"} \cup (IF left = {"old"} THEN {"killed"} ELSE {})
 
-\* What it does first when it has found nobody.
-Begins == IF HasWord THEN "buries" ELSE "gathers"
+\* What it does first when it has found nobody. With the person's word it "makes sure that no `git gc` is at work" (step 2);
+\* that is a step here only where a drain can pack.
+Begins == IF ~HasWord THEN "gathers" ELSE IF w.packs = 0 THEN "buries" ELSE "asks"
 
 \* It "lists `state/drains/`, and ends without touching anything when it sees that of another drain that is younger than one
 \* hour". One that is older "is that of a killed drain, or of one that stood still [...]. Any drain takes it away before it
@@ -347,7 +378,10 @@ LooksAround(d) ==
   /\ IF d \in Drains
        THEN Goes(d, IF SomebodyIsThere(d) THEN "leaves" ELSE "reads") /\ NobodyWaitsFor(Old(d))
        ELSE Goes(d, IF SomebodyIsThere(d) THEN "waits" ELSE Begins) /\ sees' = Neighbours(d)
-  /\ UNCHANGED <<w, view, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
+  /\ UNCHANGED <<w, view, queue, state, came, kills, hours, packs, tomb, note, facts, aside, late>>
+
+\* The `git gc` of this drain is at work. A killed command is in `sees` by the word "killed".
+Packs(x) == x \in {"killed"} \cup {d \in Drains : pc[d] = "packs"}
 
 \* "`repair` does not give way at once: it keeps its directory and waits, 10 seconds at most as for a busy lock, until those
 \* are gone that it saw at its first look; who comes later sees it and gives way" (5.1; D94, point 3). One that gets older
@@ -361,10 +395,10 @@ Waits ==
         /\ file' = [x \in Commands |-> IF x # "repair" /\ file[x] = "old" THEN "none" ELSE file[x]]
         /\ left' = left \ {"old"}
         /\ NobodyWaitsFor(Old("repair")) /\ UNCHANGED pc
-     \/ /\ sees # {} /\ (w.luck => "killed" \in sees)
+     \/ /\ sees # {} /\ (w.luck => \E x \in sees : Packs(x)) /\ (w.quick => \A x \in sees : Packs(x))
         /\ IF HasWord THEN Goes("repair", "takes") /\ UNCHANGED sees ELSE Goes("repair", "leaves") /\ sees' = {}
         /\ UNCHANGED <<file, left>>
-  /\ UNCHANGED <<w, view, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
+  /\ UNCHANGED <<w, view, queue, state, came, kills, hours, packs, tomb, note, facts, aside, late>>
 
 \* With `--nothing-running` it "only then takes away what is left of these" (5.1, "The order of `repair`", step 1). For the
 \* files here it would be as good to take all away at once (tried), and for the store it is not: one of them can be that of a
@@ -375,7 +409,14 @@ TakesTheRestAway ==
   /\ left' = IF "killed" \in sees THEN {} ELSE left
   /\ NobodyWaitsFor(sees)
   /\ Goes("repair", Begins)
-  /\ UNCHANGED <<w, view, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
+  /\ UNCHANGED <<w, view, queue, state, came, kills, hours, packs, tomb, note, facts, aside, late>>
+
+\* Step 2: "when there is a `gc.pid` it runs `git gc` [...]. Git [...] refuses beside one that lives, so when a `gc.pid` is
+\* there afterwards, the command ends with status 2 and has removed nothing else". (The `gc` of a killed command: `Store.tla`.)
+AsksForGc ==
+  /\ pc["repair"] = "asks"
+  /\ Goes("repair", IF \E d \in Drains : Packs(d) THEN "ends" ELSE "buries")
+  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 \* "Two drains that start in the same instant both give way; the events wait for the next hook or the next reader that comes
 \* alone". "A `repair` that has to give way ends as one that meets a busy lock, with status 2", and has written nothing.
@@ -383,16 +424,17 @@ GivesWay(d) ==
   /\ pc[d] = "leaves"
   /\ file' = [file EXCEPT ![d] = "none"] /\ NobodyWaitsFor({d})
   /\ Goes(d, "off") /\ view' = [view EXCEPT ![d] = Nothing]
-  /\ UNCHANGED <<w, left, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
+  /\ UNCHANGED <<w, left, queue, state, came, kills, hours, packs, tomb, note, facts, aside, late>>
 
 -----------------------------------------------------------------------------
 \* A drain works.
 
 \* It looks at the queue and asks the ledger whether the session is purged, in each round.
 ReadsQueue(d) ==
-  /\ pc[d] = "reads" /\ d \in Drains
+  /\ pc[d] \in {"reads", "reads more"} /\ d \in Drains
   /\ view' = [view EXCEPT ![d].events = queue, ![d].knows = tomb /\ queue # {}]
-  /\ Goes(d, IF queue = {} THEN "ends" ELSE "folds")
+  /\ \/ Goes(d, IF queue = {} THEN "ends" ELSE "folds") /\ UNCHANGED packs
+     \/ pc[d] = "reads more" /\ queue = {} /\ packs > 0 /\ packs' = packs - 1 /\ Goes(d, "notes")
   /\ UNCHANGED <<w, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
 
 \* An event fails when its transcript cannot be read, for one (`w.fails`): then the state does not get to know of it.
@@ -400,7 +442,7 @@ ReadsState(d) ==
   /\ pc[d] = "folds"
   /\ \E bad \in IF w.fails THEN SUBSET view[d].events ELSE {{}} : view' = [view EXCEPT ![d].state = state, ![d].fails = bad]
   /\ Goes(d, "writes")
-  /\ UNCHANGED <<w, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 \* "What it replaces in `state/` it writes in its own directory first and renames from there." The first case: "A drain whose
 \* directory was taken away replaces nothing any more: its rename finds nothing to rename, it ends, and its events stay."
@@ -415,7 +457,7 @@ WritesState(d) ==
             /\ facts' = (facts \/ ~view[d].knows)
             /\ Goes(d, "deletes")
             /\ view' = [view EXCEPT ![d].state = {}, ![d].knows = FALSE]
-  /\ UNCHANGED <<w, file, left, sees, queue, came, kills, hours, tomb, note, aside, late>>
+  /\ UNCHANGED <<w, file, left, sees, queue, came, kills, hours, packs, tomb, note, aside, late>>
 
 \* "[...] and the events last." One after another. Another drain may have deleted one before: what it asked for is in the state.
 \* An event that failed three times is "moved to `events/failed/`" in place of that; here one time is enough. It is a rename in
@@ -427,15 +469,42 @@ DeletesEvent(d) ==
        /\ queue' = queue \ {e}
        /\ aside' = aside \cup (view[d].fails \cap queue \cap {e})
        /\ view' = [view EXCEPT ![d].events = @ \ {e}, ![d].fails = @ \ {e}]
-       /\ Goes(d, IF view[d].events # {e} THEN "deletes" ELSE IF d \in Hooks THEN "reads" ELSE "ends")
-  /\ UNCHANGED <<w, file, left, sees, state, came, kills, hours, tomb, note, facts, late>>
+       /\ Goes(d, IF view[d].events # {e} THEN "deletes" ELSE IF d \notin Hooks THEN "ends"
+                 ELSE IF w.packs = 0 THEN "reads" ELSE "reads more")
+  /\ UNCHANGED <<w, file, left, sees, state, came, kills, hours, packs, tomb, note, facts, late>>
+
+\* A drain that a hook started asks "when it has written, nothing is left to do" whether the store is due to be packed (D102,
+\* point 2), and `store/Due.tla` says when it is. Here it can be so each time that the queue is empty, `w.packs` times in all.
+\* "A drain that is due writes [the note] before anything else that belongs to packing, and again when that has ended, well or
+\* not. When it cannot be written before, nothing is packed" (point 3). The note is one more file in `state/`, so it goes there
+\* by way of the drain's own directory, and when that is gone the rename finds nothing and the drain ends.
+NotesWeight(d) ==
+  /\ pc[d] = "notes"
+  /\ Goes(d, IF file[d] = "none" THEN "ends" ELSE "packs")
+  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
+
+\* The `git gc`: seconds, and more than the 10 for which `repair` waits "from about 900 MiB of packs on" (D102, "What it
+\* costs"). The drain keeps its directory, so who comes meanwhile gives way, and its event waits.
+GcEnds(d) ==
+  /\ pc[d] = "packs" /\ Goes(d, "notes again")
+  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
+
+\* So the drain looks at the queue again. Without locks it does not go on with what has come: it begins anew, as a drain that
+\* a hook has just started. A `repair --nothing-running` can have waited for it all the time, and takes its directory away in
+\* the next moment.
+NotesAgain(d) ==
+  /\ pc[d] = "notes again"
+  /\ IF file[d] = "none" \/ queue = {}
+       THEN Goes(d, "ends") /\ UNCHANGED <<file, sees>>
+       ELSE Goes(d, "begun") /\ file' = [file EXCEPT ![d] = "none"] /\ NobodyWaitsFor({d})
+  /\ UNCHANGED <<w, view, left, queue, state, came, kills, hours, packs, tomb, note, facts, aside, late>>
 
 \* It makes its directory once, "and takes it away when it ends".
 Ends(d) ==
   /\ pc[d] = "ends"
   /\ file' = [file EXCEPT ![d] = "none"] /\ NobodyWaitsFor({d})
   /\ Goes(d, "off") /\ view' = [view EXCEPT ![d] = Nothing]
-  /\ UNCHANGED <<w, left, queue, state, came, kills, hours, tomb, note, facts, aside, late>>
+  /\ UNCHANGED <<w, left, queue, state, came, kills, hours, packs, tomb, note, facts, aside, late>>
 
 -----------------------------------------------------------------------------
 \* The removal here.
@@ -448,7 +517,7 @@ Buries(r) ==
        THEN note' = "here" /\ tomb' = TRUE /\ Goes(r, "clears")
        ELSE /\ UNCHANGED <<note, tomb>>
             /\ Goes(r, IF note = "here" THEN "clears" ELSE IF r = "repair" THEN "gathers" ELSE "ends")
-  /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, facts, aside, late>>
+  /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, packs, facts, aside, late>>
 
 \* It deletes "the session's state files and its events". Nothing stops a removal, also not that of a `repair` whose directory
 \* was taken away.
@@ -456,7 +525,7 @@ RemovesState(r) ==
   /\ pc[r] = "clears"
   /\ state' = {} /\ facts' = FALSE
   /\ Goes(r, "drops")
-  /\ UNCHANGED <<w, view, file, left, sees, queue, came, kills, hours, tomb, note, aside, late>>
+  /\ UNCHANGED <<w, view, file, left, sees, queue, came, kills, hours, packs, tomb, note, aside, late>>
 
 \* "First those in `events/` and then those in `events/failed/`": a drain that lost its directory can still move one into the
 \* second while the removal is in the first (5.6; D89, point 7). A `purge`, `sync` or `fetch` ends there, and `here` stays:
@@ -466,20 +535,20 @@ RemovesState(r) ==
 RemovesEvents(r) ==
   /\ \/ pc[r] = "drops" /\ queue' = {} /\ Goes(r, "drops more") /\ UNCHANGED aside
      \/ pc[r] = "drops more" /\ aside' = {} /\ Goes(r, IF r = "repair" THEN "checks" ELSE "ends") /\ UNCHANGED queue
-  /\ UNCHANGED <<w, view, file, left, sees, state, came, kills, hours, tomb, note, facts, late>>
+  /\ UNCHANGED <<w, view, file, left, sees, state, came, kills, hours, packs, tomb, note, facts, late>>
 
 \* "Only `repair --nothing-running` takes it out, when its own directory is still there at its end" (5.1): that is when it has
 \* removed everything, and before the rest of the command.
 LooksAtItsOwn ==
   /\ pc["repair"] = "checks"
   /\ Goes("repair", IF file["repair"] = "none" THEN "ends" ELSE "says")
-  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, view, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 SaysFinished ==
   /\ pc["repair"] = "says"
   /\ note' = "done"
   /\ Goes("repair", "gathers")
-  /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, tomb, facts, aside, late>>
+  /\ UNCHANGED <<w, view, file, left, sees, queue, state, came, kills, hours, packs, tomb, facts, aside, late>>
 
 -----------------------------------------------------------------------------
 \* `repair` puts events back.
@@ -489,7 +558,7 @@ Gathers ==
   /\ pc["repair"] = "gathers"
   /\ view' = [view EXCEPT !["repair"].events = aside, !["repair"].state = state]
   /\ Goes("repair", IF aside = {} THEN "ends" ELSE "counts")
-  /\ UNCHANGED <<w, file, left, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, file, left, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 \* It takes them out of `state/tried`, which it replaces as a drain replaces a state file.
 WritesTried ==
@@ -497,7 +566,7 @@ WritesTried ==
   /\ IF file["repair"] = "none"
        THEN Goes("repair", "ends") /\ view' = [view EXCEPT !["repair"] = Nothing] /\ UNCHANGED state
        ELSE Goes("repair", "puts") /\ view' = [view EXCEPT !["repair"].state = {}] /\ state' = view["repair"].state
-  /\ UNCHANGED <<w, file, left, queue, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, file, left, queue, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 \* It moves each event back into `events/`, by one rename, whether its directory is still there or not. One that somebody has
 \* taken away meanwhile it does not find.
@@ -507,7 +576,7 @@ PutsBack ==
        /\ queue' = queue \cup ({e} \cap aside) /\ aside' = aside \ {e}
        /\ view' = [view EXCEPT !["repair"].events = @ \ {e}]
        /\ Goes("repair", IF view["repair"].events # {e} THEN "puts" ELSE "ends")
-  /\ UNCHANGED <<w, file, left, sees, state, came, kills, hours, tomb, note, facts, late>>
+  /\ UNCHANGED <<w, file, left, sees, state, came, kills, hours, packs, tomb, note, facts, late>>
 
 -----------------------------------------------------------------------------
 \* What can go wrong.
@@ -521,7 +590,7 @@ Kill(d) ==
   /\ file' = [file EXCEPT ![d] = "none"]
   /\ left' = left \cup ({file[d]} \ {"none"})
   /\ sees' = IF d = "repair" THEN {} ELSE IF d \in sees THEN (sees \ {d}) \cup {"killed"} ELSE sees
-  /\ UNCHANGED <<w, queue, state, came, hours, tomb, note, facts, aside, late>>
+  /\ UNCHANGED <<w, queue, state, came, hours, packs, tomb, note, facts, aside, late>>
 
 \* A command at work is older than an hour: it replaced nothing for so long, or it "stood still (a machine that slept, a program
 \* that was stopped, a file system that did not answer)". Its clock or another says so.
@@ -529,21 +598,22 @@ AnHourPassesFor(d) ==
   /\ hours > 0 /\ file[d] = "young"
   /\ hours' = hours - 1
   /\ file' = [file EXCEPT ![d] = "old"]
-  /\ UNCHANGED <<w, pc, view, left, queue, state, came, kills>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, pc, view, left, queue, state, came, kills, packs>> /\ UNCHANGED ofPurge
 
 \* "The hour only says how long a killed drain is in the way." Its directory is older than the kill, so the hour is over at the
 \* latest an hour after the kill.
 AnHourPassesForTheKilled ==
   /\ "young" \in left
   /\ left' = (left \ {"young"}) \cup {"old"}
-  /\ UNCHANGED <<w, pc, view, file, queue, state, came, kills, hours>> /\ UNCHANGED ofPurge
+  /\ UNCHANGED <<w, pc, view, file, queue, state, came, kills, hours, packs>> /\ UNCHANGED ofPurge
 
 -----------------------------------------------------------------------------
 Step(d) ==
   \/ Announces(d) \/ LooksAround(d) \/ GivesWay(d) \/ Ends(d)
   \/ d \in Drains /\ (FindsNothing(d) \/ ReadsQueue(d) \/ ReadsState(d) \/ WritesState(d) \/ DeletesEvent(d))
+  \/ d \in Drains /\ (NotesWeight(d) \/ GcEnds(d) \/ NotesAgain(d))
   \/ d \in Askers /\ (Buries(d) \/ RemovesState(d) \/ RemovesEvents(d))
-  \/ d = "repair" /\ (Waits \/ TakesTheRestAway \/ LooksAtItsOwn \/ SaysFinished \/ Gathers \/ WritesTried \/ PutsBack)
+  \/ d = "repair" /\ (Waits \/ TakesTheRestAway \/ AsksForGc \/ LooksAtItsOwn \/ SaysFinished \/ Gathers \/ WritesTried \/ PutsBack)
 
 Finished ==
   /\ \A d \in Commands : pc[d] = "off"
@@ -577,8 +647,9 @@ Spec == Init /\ [][Next]_vars /\ GoOn /\ SF_vars(RepairComes(TRUE)) /\ SF_vars(R
 -----------------------------------------------------------------------------
 \* The promises.
 
-AtWork == {"reads", "folds", "writes", "deletes", "buries", "clears", "drops", "drops more", "checks", "says", "gathers",
-           "counts", "puts"}
+InARound == {"reads", "reads more", "folds", "writes", "deletes"}
+AtWork == InARound \cup {"notes", "packs", "notes again", "asks", "buries", "clears", "drops", "drops more", "checks", "says",
+                         "gathers", "counts", "puts"}
 Announced == {"looks", "waits", "takes", "leaves", "ends"} \cup AtWork
 
 TypeOK ==
@@ -591,7 +662,7 @@ TypeOK ==
   /\ sees # {} => pc["repair"] \in {"waits", "takes"}
   /\ file["purge"] = "none" /\ file["sync"] = "none"
   /\ came \subseteq Events /\ queue \subseteq came /\ state \subseteq came
-  /\ kills \in 0..w.kills /\ hours \in 0..w.hours
+  /\ kills \in 0..w.kills /\ hours \in 0..w.hours /\ packs \in 0..w.packs
   /\ tomb \in BOOLEAN /\ note \in {"none", "here", "done"} /\ facts \in BOOLEAN
   /\ aside \subseteq came /\ late \subseteq came
   /\ note # "none" => tomb
@@ -605,6 +676,11 @@ NoTwoFoldAtOnce == \A d, x \in Commands : CanWrite(d) /\ CanWrite(x) => d = x
 \* Who replaces a state file has read what it says now. (Of a session that is purged nothing has to be kept.)
 WhoWritesHasSeenWhatIsThere ==
   ~tomb => \A d \in Commands : pc[d] \in {"writes", "counts"} /\ file[d] # "none" => view[d].state = state
+
+\* A drain in a round has its directory, as long as no round takes longer than `repair` waits (`w.quick`) and no hour passes
+\* for a drain at work. So `repair --nothing-running` never does its work in the store beside a round (D94, point 2: "a hook's
+\* drain that began a moment before is at work, and the person does not know of it").
+WhoWorksHasItsPlace == w.quick /\ w.hours = 0 => \A d \in Drains : pc[d] \in InARound => file[d] # "none"
 
 \* Each event that came waits, or was set aside, or the state knows of it. (As before.)
 NoEventIsLost == ~tomb => came \subseteq queue \cup aside \cup state
@@ -644,12 +720,15 @@ ARemovalIsFinished == note = "here" ~> note = "done"
 \* The worlds. `luck` where two commands come again and again: only there are the promises over time asked of a removal.
 World(hooks, readers) ==
   [waiting |-> {"start"}, failed |-> {}, hooks |-> hooks, readers |-> readers, askers |-> {}, kills |-> 0, hours |-> 0,
-   luck |-> FALSE, fails |-> FALSE]
+   packs |-> 0, luck |-> FALSE, quick |-> FALSE, fails |-> FALSE]
 
 Killed == [World({"stop", "end"}, {"show"}) EXCEPT !.kills = 1]
 Slept == [World({"end"}, {"show"}) EXCEPT !.kills = 1, !.hours = 1]
 Crowd == [World({"end"}, {"show", "log"}) EXCEPT !.hours = 1, !.luck = TRUE]
-SmallWorlds == {Killed, Slept, Crowd}
+\* A drain packs while another hook comes. Here and in the other worlds with `packs`, nothing else of a drain takes as long as
+\* `repair` waits (`quick`).
+Packing == [World({"stop", "end"}, {"show"}) EXCEPT !.waiting = {}, !.packs = 1, !.quick = TRUE]
+SmallWorlds == {Killed, Slept, Crowd, Packing}
 
 LargeWorlds ==
   { [Killed EXCEPT !.kills = 2],
@@ -668,11 +747,15 @@ Both    == [Purged EXCEPT !.askers = Askers]
 \* No hook brings an event, and one can fail or was set aside before; an hour passes for somebody at work.
 Aside   == [Purged EXCEPT !.hooks = {}, !.failed = {"stop"}, !.hours = 1]
 Fails   == [Purged EXCEPT !.hooks = {}, !.fails = TRUE, !.hours = 1]
+\* A drain packs beside the two forms of `repair`: with a removal to end, and with an event that was set aside.
+Packed  == [Packing EXCEPT !.askers = {"purge", "repair"}]
+PackedAside == [Packing EXCEPT !.askers = {"repair"}, !.hooks = {"end"}, !.failed = {"stop"}, !.kills = 1]
 SmallRemovals ==
   { Purged, Aside, Fails, [Reached EXCEPT !.hours = 1],
     [Reached EXCEPT !.hooks = {}, !.hours = 1, !.kills = 1],
     [Both EXCEPT !.hooks = {}, !.hours = 1, !.kills = 1],
-    [Repaired EXCEPT !.kills = 1] }
+    [Repaired EXCEPT !.kills = 1],
+    Packed, PackedAside }
 
 LargeRemovals ==
   { [Purged EXCEPT !.hours = 1, !.kills = 1],
@@ -680,12 +763,15 @@ LargeRemovals ==
     [Both EXCEPT !.hours = 1],
     [Aside EXCEPT !.fails = TRUE],
     [Repaired EXCEPT !.fails = TRUE, !.hours = 1],
-    [Repaired EXCEPT !.waiting = {}, !.hooks = Hooks] }
+    [Repaired EXCEPT !.waiting = {}, !.hooks = Hooks],
+    [Packed EXCEPT !.kills = 1],
+    [Purged EXCEPT !.packs = 1, !.hours = 1] }
 
 \* For the promises over time.
 RemovalsInTime ==
   {[x EXCEPT !.luck = TRUE] : x \in
      { Aside, Fails, [Purged EXCEPT !.hooks = {}, !.kills = 1],
        [Reached EXCEPT !.hooks = {}, !.hours = 1], [Reached EXCEPT !.hooks = {}, !.kills = 1],
-       [Repaired EXCEPT !.kills = 1] }}
+       [Repaired EXCEPT !.kills = 1],
+       [Packed EXCEPT !.hooks = {"end"}], PackedAside }}
 =============================================================================
