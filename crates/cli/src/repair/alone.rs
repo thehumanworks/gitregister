@@ -123,6 +123,5 @@ fn finish(
     {
         return Err(left::deferred(place.program));
     }
-    expected.finish_here();
-    purging::write(machine, place.layout, id, &expected, place.program)
+    leaving::finish_here(machine, place.layout, id, &mut expected, place.program)
 }

@@ -83,8 +83,7 @@ pub fn after_fetch(
         && note.kind() == Kind::Scrub
         && note.is_open_here()
     {
-        note.finish_here();
-        purging::write(machine, layout, id, &note, program)?;
+        leaving::finish_here(machine, layout, id, &mut note, program)?;
     }
     Ok(())
 }
@@ -163,8 +162,7 @@ pub fn finish(
     if let Some(unreached) = removed.map_err(|e| advice::of_store(&e, program))? {
         return Err(left::kept_by(layout, &unreached));
     }
-    note.finish_here();
-    purging::write(machine, layout, &id, note, program)
+    leaving::finish_here(machine, layout, &id, note, program)
 }
 
 /// Keep other snapshots in our own tree. A remote ref is a copy, never edited. When the last remote is done the

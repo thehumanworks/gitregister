@@ -1,5 +1,7 @@
 //! What a tombstone from somebody else takes away here.
 
+mod drafts;
+
 use super::traces::{has_session, sync_crossed_by_purge};
 use super::*;
 use crate::disturbed::Fault;

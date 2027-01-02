@@ -174,12 +174,21 @@ pub fn state_file(layout: &Layout, directory: &str, session: &SessionKey) -> Str
     format!("{}/state/{directory}/{id}", layout.register())
 }
 
-/// Whether there is a state file with something of the session.
-pub fn has_state(
+/// Whether a local ref or state file is evidence of the session when a tombstone arrives.
+pub(super) fn has_local(
     machine: &mut impl Machine,
     layout: &Layout,
+    overview: &Overview,
     session: &SessionKey,
 ) -> Result<bool, register_host::HostError> {
+    let id = session.id();
+    // Read refs before the marker: without locks a writer can mark a draft and drop its ref between the two reads (D112).
+    if overview.sessions.contains_key(id)
+        || overview.drafts_of(id).next().is_some()
+        || open(machine, layout).has_draft_marker(id)?
+    {
+        return Ok(true);
+    }
     for directory in STATE {
         if there(machine.metadata(&state_file(layout, directory, session)))?.is_some() {
             return Ok(true);
@@ -276,9 +285,8 @@ pub fn remove(
     }
     if problems.is_empty() && unreached.is_none() {
         for one in all {
-            one.note.finish_here();
-            // The next command does all of it again then.
-            problems.extend(one.write(machine, layout, program).err());
+            let done = finish_here(machine, layout, one.session.id(), &mut one.note, program);
+            problems.extend(done.err());
         }
     }
     Removed {
@@ -286,6 +294,22 @@ pub fn remove(
         unreached,
         deferred: None,
     }
+}
+
+/// After the object check, retire this session's draft marker before clearing `here` (D112).
+/// A failure or a kill between the two leaves the removal open for the next command.
+pub fn finish_here(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    id: &SessionId,
+    note: &mut Purging,
+    program: &str,
+) -> Result<(), String> {
+    open(machine, layout)
+        .clear_draft_marker(id)
+        .map_err(|error| advice::of_host(&error, program))?;
+    note.finish_here();
+    purging::write(machine, layout, id, note, program)
 }
 
 /// The key of each of these sessions that the ledger in this commit says is purged.

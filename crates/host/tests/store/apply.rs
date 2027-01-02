@@ -104,11 +104,14 @@ fn what_is_there_already_is_not_written_again() {
         plan.replace_session(&of, None, vec![one.clone()]).unwrap();
         let first = moves(fixture.apply(&plan));
         assert!(first.ledger.is_some() && first.sessions.len() == 1);
+        assert_eq!(fixture.store().has_draft_marker(of.id()), Ok(false));
         let refs = fixture.refs();
 
         // The same plan, which was computed when there was no ledger.
         assert_eq!(moves(fixture.apply(&plan)), Moves::default());
         assert_eq!(fixture.refs(), refs);
+        // D112: neither a successful capture nor its replay abandoned the session.
+        assert_eq!(fixture.store().has_draft_marker(of.id()), Ok(false));
         // Another process went on.
         let second = add(&mut fixture, vec![link(2, 1, 0)]).unwrap();
         assert_eq!(moves(fixture.apply(&plan)), Moves::default());
@@ -766,6 +769,7 @@ fn locks_that_a_killed_git_left_after_its_work_are_removed() {
 // REQ-STORE-007, D72. A failure with no "commit: ok" in the first answer
 // can only be followed by cleanup. No ledger update is sent.
 // model: Store.AnEntryHasItsSnapshot
+// model: Draft.EvidenceSurvives
 #[test]
 fn a_failed_session_transaction_is_followed_only_by_cleanup() {
     for format in FORMATS {
@@ -801,7 +805,39 @@ fn a_failed_session_transaction_is_followed_only_by_cleanup() {
         assert!(!texts[1].contains("refs/register/ledger"));
         assert_eq!(fixture.head(), None);
         assert_eq!(fixture.refs(), "");
+        assert_eq!(fixture.store().has_draft_marker(of.id()), Ok(true));
     }
+}
+
+// REQ-STORE-007, REQ-PRIV-002: if marking fails, even the writer's own draft must stay.
+// model: Draft.EvidenceSurvives
+#[test]
+fn a_writer_cannot_discard_an_unmarked_session_draft() {
+    let mut fixture = Fixture::new("sha1");
+    let (of, text) = (session(1), redacted("one"));
+    let new = snapshot(&of, 1, &text);
+    let mut plan = adding(None, vec![entry(&new.manifest)]);
+    plan.replace_session(&of, None, vec![new]).unwrap();
+    let mut watched = Watched::new(host(&fixture.code));
+    watched.answer = Some(("update-ref", printed("start: ok\n".to_string())));
+    let marker = format!(
+        "{}/state/drafts/{}",
+        fixture.layout.register(),
+        of.id().as_str()
+    );
+    watched.denied = Some(marker.clone());
+    let applied = watched.apply(&fixture.layout, &plan, Locked::Held);
+    assert_eq!(
+        applied,
+        Err(StoreError::Host(crate::watched::denied(&marker)))
+    );
+    let found = fixture.store().overview().unwrap();
+    assert!(found.sessions.is_empty() && found.ledger.is_none());
+    assert_eq!(found.drafts_of(of.id()).count(), 1);
+    assert_eq!(fixture.store().has_draft_marker(of.id()), Ok(false));
+    moves(fixture.apply(&plan));
+    assert!(fixture.store().overview().unwrap().drafts.is_empty());
+    assert_eq!(fixture.store().has_draft_marker(of.id()), Ok(true));
 }
 
 // REQ-STORE-007. The second transaction must see exactly what the first one
@@ -845,5 +881,6 @@ fn a_session_lost_between_the_two_transactions_stops_the_ledger() {
         assert_eq!(applied, Ok(Applied::Moved));
         assert_eq!(fixture.head(), None);
         assert_eq!(fixture.refs(), "");
+        assert_eq!(fixture.store().has_draft_marker(of.id()), Ok(true));
     }
 }

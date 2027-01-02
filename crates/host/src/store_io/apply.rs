@@ -92,9 +92,18 @@ impl<H: Host> Store<'_, H> {
             operation: FAST_IMPORT,
         })?;
         let applied = self.move_refs(plan, &written, current);
-        let is_committed =
-            matches!(&applied, Ok(Applied::Done(moves)) if *moves != Moves::default());
-        if !is_committed && let Some(input) = written.discard() {
+        match &applied {
+            // The transaction retired the temporary refs. A no-op still has them,
+            // but the session refs already point to the right commits.
+            Ok(Applied::Done(moves)) if *moves != Moves::default() => return applied,
+            Ok(Applied::Done(_)) => {}
+            Ok(Applied::Moved) | Err(_) => {
+                for (id, _) in written.session_commits() {
+                    self.mark_draft(id)?;
+                }
+            }
+        }
+        if let Some(input) = written.discard() {
             // Best effort: what stays is removed by a later call.
             let _ = self.update_refs(&input);
         }

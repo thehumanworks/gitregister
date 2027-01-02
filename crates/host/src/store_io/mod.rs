@@ -50,6 +50,7 @@ pub use strangers::{Holds, Overview, Stranger};
 pub use unreached::{MOST_KEEPERS, Unreached};
 pub use unreadable::{Unread, Unreadable};
 
+use register_core::ids::SessionId;
 use register_core::session_tree::MAX_SNAPSHOTS;
 
 use crate::{Host, HostError, Layout, ObjectFormat, Output, Repo};
@@ -88,6 +89,8 @@ pub struct Store<'h, H: Host> {
     object_format: ObjectFormat,
     /// The directory beside it with those of the runs that wait for a signature.
     signing: String,
+    /// Where abandoned session drafts leave evidence for a later purge or scrub.
+    drafts: String,
     limits: Limits,
 }
 
@@ -99,8 +102,32 @@ impl<'h, H: Host> Store<'h, H> {
             directory: layout.store(),
             object_format: layout.object_format,
             signing: layout.signing(),
+            drafts: format!("{}/state/drafts", layout.register()),
             limits,
         }
+    }
+
+    fn draft_marker(&self, id: &SessionId) -> String {
+        format!("{}/{}", self.drafts, id.as_str())
+    }
+
+    // Unlike the drain's caches, this may be the only evidence left after the ref goes (D112).
+    fn mark_draft(&mut self, id: &SessionId) -> Result<(), HostError> {
+        self.host.write_file_atomic(&self.draft_marker(id), b"")
+    }
+
+    /// Whether cleanup discarded a draft of this session. Check the refs first (D112).
+    pub fn has_draft_marker(&mut self, id: &SessionId) -> Result<bool, HostError> {
+        match self.host.metadata(&self.draft_marker(id)) {
+            Ok(_) => Ok(true),
+            Err(error) if error.is_not_found() => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Retires the marker after checking the objects and before clearing `here`.
+    pub fn clear_draft_marker(&mut self, id: &SessionId) -> Result<(), HostError> {
+        self.host.remove_file(&self.draft_marker(id))
     }
 
     fn git(&mut self, args: &[&str], stdin: &[u8]) -> Result<Output, StoreError> {

@@ -258,7 +258,8 @@ impl<H: Host> Store<'_, H> {
     /// locks too. A pack without its index gets it, with and without locks, unless a `git gc` can be at work, and one that Git
     /// refuses is tried a second time: this is the tidying of a repair (DECISIONS D96).
     ///
-    /// The error is that the refs of the store cannot be read, or that somebody else holds the lock.
+    /// An error stops cleanup if the refs cannot be read, a draft cannot be marked, an empty object
+    /// cannot be removed, or somebody else holds the lock.
     pub fn tidy(&mut self, lock: Locked) -> Result<Tidied, StoreError> {
         let others = Others::with(lock)?;
         let (_, swept, _) = self.tidy_and_find(others, &[])?;
@@ -415,15 +416,25 @@ impl<H: Host> Store<'_, H> {
         }
 
         let found = self.find(&[&[TEMP_REFS], names].concat())?;
+        let broken = self.left_broken(&found, others);
+        let left = self.left_refs(&found, others);
+        // Even a broken ref can be the last name of a session. Mark each session
+        // before either kind of ref goes, or leave the refs for the next attempt.
+        let places = left
+            .iter()
+            .map(|(place, _)| place)
+            .chain(broken.iter().copied());
+        for id in places.filter_map(TempRef::session).collect::<BTreeSet<_>>() {
+            self.mark_draft(id)?;
+        }
         // Git deletes no ref that holds nothing, and each `gc` stops at it. Nothing but the writer that made it ever reads one.
-        for name in self.left_broken(&found, others) {
-            match self.host.remove_file(&self.path(&name)) {
+        for place in broken {
+            match self.host.remove_file(&self.path(&place.name())) {
                 Ok(()) => removed.add(Leftover::TemporaryRef),
                 Err(error) if error.is_not_found() => {}
                 Err(error) => seen.note(error),
             }
         }
-        let left = self.left_refs(&found, others);
         if let Some(input) = delete_temporary(&left) {
             match self.update_refs(&input) {
                 Ok(0) => left
@@ -674,11 +685,13 @@ impl<H: Host> Store<'_, H> {
             .collect()
     }
 
-    /// The names of those that hold no object ID.
-    fn left_broken(&self, found: &Found, others: Others) -> Vec<String> {
-        let broken = found.broken_temporary.iter();
-        let broken = broken.filter(|place| self.is_left(place, others));
-        broken.map(TempRef::name).collect()
+    /// Those that hold no object ID.
+    fn left_broken<'a>(&self, found: &'a Found, others: Others) -> Vec<&'a TempRef> {
+        found
+            .broken_temporary
+            .iter()
+            .filter(|place| self.is_left(place, others))
+            .collect()
     }
 
     fn is_left(&self, place: &TempRef, others: Others) -> bool {

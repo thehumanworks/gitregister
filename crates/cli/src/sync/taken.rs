@@ -142,9 +142,8 @@ impl Run<'_> {
                 && earlier.is_none()
                 && remotes.is_empty()
                 && !knows(session, merging.before)
-                && !overview.sessions.contains_key(id)
-                && overview.drafts_of(id).next().is_none()
-                && !leaving::has_state(machine, layout, session).map_err(|e| self.of_host(e))?
+                && !leaving::has_local(machine, layout, &overview, session)
+                    .map_err(|e| self.of_host(e))?
             {
                 continue;
             }
@@ -186,9 +185,7 @@ impl Run<'_> {
                 || !remotes.is_empty()
                 || can_be_there
                 || note.is_some()
-                || overview.sessions.contains_key(id)
-                || overview.drafts_of(id).next().is_some()
-                || leaving::has_state(machine, layout, session).map_err(of_host)?;
+                || leaving::has_local(machine, layout, &overview, session).map_err(of_host)?;
             if !has_something {
                 arriving.unseen.insert(session.clone());
                 continue;

@@ -330,6 +330,95 @@ fn everything_goes_at_once_and_is_counted() {
     assert_eq!(are_there(), [false, false, false]);
 }
 
+// REQ-STORE-007, REQ-PRIV-002, REQ-PRIV-003: an unrelated write tidies before a later fetch.
+// model: Draft.TypeOK
+// model: Draft.NoFileForNothing
+// model: Draft.OtherSessionStays
+#[test]
+fn only_abandoned_session_refs_leave_markers() {
+    for git in gits() {
+        for format in FORMATS {
+            let site = Noted::new(format, &git);
+            let layout = &site.fixture.layout;
+            let store = site.store();
+            let drafts = format!("{}/state/drafts", layout.register());
+            let [a, b, other, young] = [1, 2, 3, 4].map(session);
+            let old = |id: &str| format!("refs/register/tmp/{LEFT}-2-3/{id}");
+            let packed = old(a.id().as_str());
+            let loose = old(b.id().as_str());
+            let foreign = format!("refs/register/tmp/other/{}", other.id().as_str());
+            let now = LEFT + 2 * HOUR;
+            let live = format!("refs/register/tmp/{now}-2-3/{}", young.id().as_str());
+            let commit = plant::commit(&store, &[plant::session_format()]);
+            plant::point_packed(&store, packed.as_bytes(), commit.as_str());
+            for name in [&loose, &old("ledger"), &foreign, &live] {
+                plant::point(&store, name, commit.as_str());
+            }
+            let mut watched = Watched::new(site.host());
+            watched.time = Some(now);
+            // At the first delete both markers must already be on disk.
+            let markers = [&a, &b].map(|of| format!("{drafts}/{}", of.id().as_str()));
+            watched.before = Some((
+                "update-ref",
+                Box::new(move || {
+                    for path in markers {
+                        assert!(fs::read(path).unwrap().is_empty());
+                    }
+                }),
+            ));
+            let plan = adding(None, vec![link(1, 5, 0)]);
+            moves(watched.apply(layout, &plan, Locked::Unsupported));
+            assert!(watched.before.is_none());
+            let refs = site.fixture.refs();
+            assert!(
+                !refs.contains(&packed) && !refs.contains(&loose) && !refs.contains(&old("ledger"))
+            );
+            assert!(refs.contains(&foreign) && refs.contains(&live));
+            assert_eq!(fs::read_dir(&drafts).unwrap().count(), 2);
+            let mut again = Store::new(&mut watched, layout, Limits::default());
+            assert_eq!(again.has_draft_marker(other.id()), Ok(false));
+            assert_eq!(again.has_draft_marker(a.id()), Ok(true));
+            again.clear_draft_marker(a.id()).unwrap();
+            again.clear_draft_marker(a.id()).unwrap();
+            assert_eq!(again.has_draft_marker(a.id()), Ok(false));
+            assert_eq!(again.has_draft_marker(b.id()), Ok(true));
+        }
+    }
+}
+
+// REQ-STORE-007, REQ-PRIV-002: even a broken ref may be the session's last name.
+// model: Draft.EvidenceSurvives
+// model: Draft.RetryFinishes
+#[test]
+fn a_failed_marker_write_leaves_the_draft_for_a_retry() {
+    for git in gits() {
+        let site = Noted::new("sha1", &git);
+        let layout = &site.fixture.layout;
+        let mut watched = Watched::new(site.host());
+        let mut store = Store::new(&mut watched, layout, Limits::default());
+        let commit = plant::commit(&site.store(), &[plant::session_format()]);
+        for (of, content) in [(session(1), commit.as_str()), (session(2), "")] {
+            let name = format!("refs/register/tmp/1-2-3/{}", of.id().as_str());
+            let file = put(&site.store(), &name, content);
+            let blocked = put(&layout.register(), "state/drafts", "not a directory");
+            assert!(store.has_draft_marker(of.id()).is_err());
+            assert!(store.clear_draft_marker(of.id()).is_err());
+            for _ in 0..2 {
+                assert!(matches!(store.tidy(Locked::Held), Err(StoreError::Host(_))));
+                assert_eq!(fs::read_to_string(&file).unwrap(), content);
+            }
+            fs::remove_file(&blocked).unwrap();
+            let tidied = store.tidy(Locked::Held).unwrap();
+            assert_eq!(tidied.problem, None);
+            assert_eq!(tidied.removed.of(TemporaryRef), 1);
+            assert!(!fs::exists(file).unwrap());
+            assert_eq!(store.has_draft_marker(of.id()), Ok(true));
+            store.clear_draft_marker(of.id()).unwrap();
+            fs::remove_dir(blocked).unwrap();
+        }
+    }
+}
+
 // REQ-STORE-007: whoever does not have the lock although there are locks does nothing at all.
 #[test]
 fn a_busy_store_is_not_tidied() {
