@@ -1,0 +1,13 @@
+load(":nix.bzl", "installed_test", "nix_package")
+
+nix_package(
+    name = "gitregister",
+    builder = "scripts/ci/bazel-build.sh",
+)
+
+installed_test(
+    name = "installed_test",
+    size = "small",
+    package = ":gitregister",
+    runner = "scripts/ci/bazel-test.sh",
+)

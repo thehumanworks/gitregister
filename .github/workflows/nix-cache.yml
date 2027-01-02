@@ -29,17 +29,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - name: Build and test GitRegister
+      - name: Build and test the native package with Bazel
         run: |
-          nix build --print-build-logs --no-update-lock-file .#packages.${{ matrix.system }}.default
-          ./result/bin/gitregister --version
+          nix run --no-update-lock-file --inputs-from . nixpkgs#bazel_9 -- --batch test //:installed_test
+          git diff --exit-code HEAD
+          expected=$(nix eval --no-update-lock-file --raw .#packages.${{ matrix.system }}.default.outPath)
+          test "$(readlink bazel-bin/gitregister)" = "$expected"
+          echo "Checked $expected"
       - name: Push the package and its runtime closure
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
         # Use the Cachix client from the same locked Nixpkgs as the build.
-        run: nix run --no-update-lock-file --inputs-from . nixpkgs#cachix -- push bloodline ./result
+        run: nix run --no-update-lock-file --inputs-from . nixpkgs#cachix -- push bloodline ./bazel-bin/gitregister
       - name: Verify the public download and signature
         run: |
           nix store verify --store https://bloodline.cachix.org --sigs-needed 1 \
             --option trusted-public-keys 'bloodline.cachix.org-1:QolpmqqtHdxb/BfTy74uV2wrN7uZZy5qNTbF00U11JU=' \
-            ./result
+            ./bazel-bin/gitregister

@@ -210,6 +210,7 @@
             inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
             packages = toolsFor pkgs ++ [
               (kaniFor pkgs)
+              pkgs.bazel_9
               pkgs.dotenvx
               self.formatter.${system}
             ];
