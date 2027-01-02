@@ -6,6 +6,7 @@ mod failing;
 mod git;
 mod inside;
 mod message;
+mod push;
 
 use std::fs;
 use std::io::Write;
@@ -13,7 +14,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use register_core::event::{Body, Event, EventName, Parsed, parse};
+use register_core::event::{Body, Event, EventName, Parsed, Pushed, parse};
 
 use register_host::{Host, Locked, RealHost};
 
@@ -169,10 +170,16 @@ fn text(event: &Event) -> &str {
     std::str::from_utf8(event.encode()).unwrap()
 }
 
-/// The JSON of the events without their times.
+/// The JSON of the events without their times. Each push has another process too, so of its ID only the place is shown.
 fn timeless(events: &[Event]) -> Vec<String> {
-    let timeless = |event| {
+    let timeless = |event: &Event| {
         let (_, rest) = text(event).split_once(',').unwrap();
+        let rest = match event.body() {
+            Body::Pushed(Pushed {
+                pusher: Some(id), ..
+            }) => rest.replacen(&format!("\"pusher\":{id},"), "\"pusher\":ID,", 1),
+            _ => rest.to_string(),
+        };
         format!("{{{rest}")
     };
     events.iter().map(timeless).collect()

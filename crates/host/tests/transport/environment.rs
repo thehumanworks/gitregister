@@ -118,6 +118,8 @@ fn only_transport_commands_reach_the_objects_of_both() {
         let read = |name: &str| of_git(&std::fs::read_to_string(format!("{seen}/{name}")).unwrap());
         let own = "GITREGISTER_OWN_GIT=1";
         let prompt = "GIT_TERMINAL_PROMPT=0";
+        // Nobody watches this Git, so the program that asks for a password is one that fails.
+        let asks = "GIT_ASKPASS=false";
         let c = "LC_ALL=C";
         let shallow = "GIT_SHALLOW_FILE=";
         let of_code = format!("GIT_ALTERNATE_OBJECT_DIRECTORIES=\"{code}/.git/objects\"");
@@ -134,26 +136,30 @@ fn only_transport_commands_reach_the_objects_of_both() {
         let (normal, event, perf) = (normal.as_str(), event.as_str(), perf.as_str());
         assert_eq!(
             read("ls-remote"),
-            [own, prompt, normal, event, perf, c].map(str::to_string)
+            [own, asks, prompt, normal, event, perf, c].map(str::to_string)
         );
-        assert_eq!(read("config"), [own, prompt, "LC_ALL=de_DE"]);
+        assert_eq!(read("config"), [own, asks, prompt, "LC_ALL=de_DE"]);
 
         a.fetch_ledger(None);
         let objects = format!("GIT_OBJECT_DIRECTORY={store}");
         assert_eq!(
             read("fetch"),
             [
-                own, &of_code, &objects, shallow, prompt, normal, event, perf, c
+                own, &of_code, asks, &objects, shallow, prompt, normal, event, perf, c
             ]
         );
         // Copying reads from both, and writes with the store alone in sight.
         let given = "LC_ALL=de_DE";
         // On the store Git reads no attributes of the system.
         let own_attributes = "GIT_ATTR_NOSYSTEM=1";
-        let both = [own, &of_code, own_attributes, prompt, given];
+        let both = [own, &of_code, asks, own_attributes, prompt, given];
         assert_eq!(read("pack-objects"), both);
         for name in ["cat-file", "index-pack", "rev-list"] {
-            assert_eq!(read(name), [own, own_attributes, prompt, given], "{name}");
+            assert_eq!(
+                read(name),
+                [own, asks, own_attributes, prompt, given],
+                "{name}"
+            );
         }
 
         crate::make_commit(&a.layout.store(), &[("two", "2\n")], &[&one]);
@@ -166,7 +172,7 @@ fn only_transport_commands_reach_the_objects_of_both() {
         assert_eq!(
             read("push"),
             [
-                own, &of_code, &objects, shallow, prompt, normal, event, perf, c
+                own, &of_code, asks, &objects, shallow, prompt, normal, event, perf, c
             ]
         );
 
@@ -177,7 +183,7 @@ fn only_transport_commands_reach_the_objects_of_both() {
         a.host
             .git(Repo::Code, &["cat-file", "-e", "HEAD"], b"")
             .unwrap();
-        assert_eq!(read("cat-file"), [own, prompt, "LC_ALL=de_DE"]);
+        assert_eq!(read("cat-file"), [own, asks, prompt, "LC_ALL=de_DE"]);
         a.look(&[Ask::Heads]).unwrap();
     });
 }

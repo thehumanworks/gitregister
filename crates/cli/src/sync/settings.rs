@@ -1,5 +1,6 @@
-//! What the configuration says about sharing: `register.<remote>.share`, `.fetch` and `.commits`. Of `.auto` only that it is
-//! there is read. What it says about signing comes with it, so that a sync starts no Git more for that.
+//! What the configuration says about sharing: `register.<remote>.share`, `.fetch`, `.commits` and
+//! `.auto`. What it says about signing comes with it, and whether it names a command for ssh, so that a sync starts no Git more
+//! for that.
 
 use std::collections::BTreeMap;
 
@@ -17,11 +18,16 @@ use crate::place::still_there;
 /// password.
 const REMOTES: &str = r"^(register\..*\.(share|fetch|commits|auto)|remote\..*)$";
 
+/// The key of a command that Git starts in the place of ssh, as Git prints it.
+const SSH_COMMAND: &str = "core.sshcommand";
+
 /// The settings of the remotes that have any, and those about signing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Settings {
     remotes: BTreeMap<String, OfRemote>,
     pub signing: Signing,
+    /// Whether the user names a command for ssh. What it is stays with Git.
+    pub has_ssh_command: bool,
 }
 
 /// What the configuration says about one remote.
@@ -34,6 +40,8 @@ pub struct OfRemote {
     /// What is shared, which is nothing when the configuration does not say.
     pub level: Result<Level, UnknownLevel>,
     pub fetch: bool,
+    /// Whether a push to it, or to the remote whose commits it follows, is followed by a sync.
+    pub is_auto: bool,
     /// The remote whose commits count as published, when one is set. The error is that the value is no name of a remote.
     pub commits: Result<Option<RemoteName>, NoRemoteName>,
 }
@@ -49,6 +57,7 @@ impl Default for OfRemote {
             is_ours: false,
             level: Ok(Level::None),
             fetch: false,
+            is_auto: false,
             commits: Ok(None),
         }
     }
@@ -57,7 +66,7 @@ impl Default for OfRemote {
 impl Settings {
     /// Reads them from the configuration of the repository.
     pub fn read(host: &mut impl Host) -> Result<Settings, HostError> {
-        let keys = format!("{REMOTES}|{SETTINGS}");
+        let keys = format!(r"{REMOTES}|{SETTINGS}|^core\.sshcommand$");
         let read = ["config", "--get-regexp", "-z", &keys];
         let output = host.git(Repo::Code, &read, b"")?;
         match output.status {
@@ -73,6 +82,7 @@ impl Settings {
     /// Reads what `git config -z` prints. Of a key with several values the last one counts, as Git has it.
     fn from_entries(printed: &[u8]) -> Settings {
         let mut all: BTreeMap<String, OfRemote> = BTreeMap::new();
+        let mut has_ssh_command = false;
         for entry in printed.split(|byte| *byte == 0) {
             let mut parts = entry.splitn(2, |byte| *byte == b'\n');
             let key = parts.next().unwrap_or_default();
@@ -80,6 +90,10 @@ impl Settings {
             let Ok(key) = std::str::from_utf8(key) else {
                 continue;
             };
+            if key == SSH_COMMAND {
+                has_ssh_command = true;
+                continue;
+            }
             let Some((section, rest)) = key.split_once('.') else {
                 continue;
             };
@@ -97,6 +111,7 @@ impl Settings {
             match name {
                 "share" => remote.level = text.ok_or(UnknownLevel).and_then(Level::parse),
                 "fetch" => remote.fetch = value.is_none_or(is_true),
+                "auto" => remote.is_auto = value.is_none_or(is_true),
                 "commits" => {
                     let name = text.and_then(RemoteName::new);
                     remote.commits = name.map(Some).ok_or(NoRemoteName);
@@ -107,6 +122,7 @@ impl Settings {
         Settings {
             remotes: all,
             signing: sign::Settings::read(printed).signing(),
+            has_ssh_command,
         }
     }
 
@@ -114,6 +130,26 @@ impl Settings {
     pub fn of(&self, remote: &RemoteName) -> OfRemote {
         let set = self.remotes.get(remote.as_str());
         set.cloned().unwrap_or_default()
+    }
+
+    /// The remotes whose commits a push to this one publishes, in the order of their names: those that follow it, and itself
+    /// unless it follows another one (DECISIONS D83).
+    pub fn followers(&self, pushed: &RemoteName) -> Vec<RemoteName> {
+        let follows = |name: &str, set: &OfRemote| match &set.commits {
+            Ok(Some(commits)) => commits == pushed && (set.is_remote || name == pushed.as_str()),
+            Ok(None) | Err(NoRemoteName) => name == pushed.as_str(),
+        };
+        let mut all: BTreeMap<&str, &OfRemote> = self
+            .remotes
+            .iter()
+            .map(|(name, set)| (name.as_str(), set))
+            .collect();
+        let unset = OfRemote::default();
+        all.entry(pushed.as_str()).or_insert(&unset);
+        let followers = all.into_iter().filter(|(name, set)| follows(name, set));
+        followers
+            .filter_map(|(name, _)| RemoteName::new(name))
+            .collect()
     }
 
     /// The remotes to fetch from, in the order of their names.
@@ -307,6 +343,9 @@ mod tests {
             "register.a.b.fetch",
             "register.a.b.commits\norigin",
             "register.off.fetch\nfalse",
+            "register.off.auto\nno",
+            "register.a.b.auto",
+            "register.origin.auto\non",
             "register.bad.share\nmost",
             "register.bad.commits\na b",
             "register.a/b.fetch\ntrue",
@@ -330,11 +369,47 @@ mod tests {
         let dotted = settings.of(&name("a.b"));
         assert!(!dotted.is_remote && dotted.fetch);
         assert_eq!(dotted.commits, Ok(Some(name("origin"))));
+        let is_auto = |remote| settings.of(&name(remote)).is_auto;
+        assert_eq!(
+            ["origin", "a.b", "off", "bad", "none"].map(is_auto),
+            [true, true, false, false, false]
+        );
         let bad = settings.of(&name("bad"));
         assert_eq!(bad.level, Err(UnknownLevel));
         assert_eq!(bad.commits, Err(NoRemoteName));
         assert_eq!(settings.of(&name("none")), OfRemote::default());
         // `a/b` is no name that gitregister can keep a state for.
         assert_eq!(settings.fetched(), [name("a.b"), name("origin")]);
+        assert!(!settings.has_ssh_command);
+        let settings = Settings::from_entries(b"core.sshcommand\nssh -i hunter2\0");
+        assert!(settings.has_ssh_command && !format!("{settings:?}").contains("hunter2"));
+    }
+
+    // REQ-SYNC-008, model: Sharing.EveryPushIsFollowedEverywhere
+    #[test]
+    fn a_push_is_followed_for_every_remote_that_takes_its_commits() {
+        let entries = [
+            "remote.origin.url\nx",
+            "remote.records.url\ny",
+            "register.records.commits\norigin",
+            "remote.more.url\ny",
+            "register.more.commits\norigin",
+            // Git has no remote of this name any more.
+            "register.gone.commits\norigin",
+            "remote.odd.url\nz",
+            "register.odd.commits\na b",
+            "",
+        ];
+        let settings = Settings::from_entries(entries.join("\0").as_bytes());
+        let followers = |remote: &str| {
+            let all = settings.followers(&name(remote)).into_iter();
+            let all: Vec<String> = all.map(|one| one.as_str().to_string()).collect();
+            all.join(" ")
+        };
+        assert_eq!(followers("origin"), "more origin records");
+        assert_eq!(followers("records"), "");
+        assert_eq!(followers("odd"), "odd");
+        // One that Git has and gitregister has no setting for.
+        assert_eq!(followers("new"), "new");
     }
 }

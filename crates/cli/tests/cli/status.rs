@@ -1,6 +1,10 @@
 //! `status`.
 
+mod remotes;
+
+use std::cell::RefCell;
 use std::fs;
+use std::rc::Rc;
 
 use register_core::event::Phase;
 use register_core::json::Json;
@@ -11,7 +15,7 @@ use register_kernel::names::LEDGER_REF;
 use crate::disturbed::Disturbed;
 use crate::drain::commits::BEGIN;
 use crate::drain::{CLAUDE_ID, CODEX, CODEX_ID, claude, codex, name, spoke};
-use crate::machines::{fake, layout, printed, watched};
+use crate::machines::{With, fake, layout, nothing_shared, printed, watched};
 use crate::make::{adding, entry, link, redacted, session, snapshot, void};
 use crate::{Fixture, git, plant, real, row, run_on, write};
 
@@ -25,6 +29,14 @@ fn member<'a>(json: &'a Json, path: &str) -> &'a Json {
         json.get(name)
             .unwrap_or_else(|| panic!("no {path} in {json:?}"))
     })
+}
+
+/// A machine in memory with a repository that shares nothing.
+fn alone(host: FakeHost) -> With<FakeHost> {
+    With {
+        instead: vec![nothing_shared()],
+        ..fake(host, Ok(layout()))
+    }
 }
 
 fn number(json: &Json, path: &str) -> u64 {
@@ -316,7 +328,7 @@ fn a_directory_with_too_many_events_is_a_lower_bound() {
         host.write_file_atomic(&format!("{register}/events/{}", event(number)), b"")
             .unwrap();
     }
-    let ran = run_on(&["status"], &mut fake(host, Ok(layout())));
+    let ran = run_on(&["status"], &mut alone(host));
     assert_eq!(
         row(&ran.out, "waiting"),
         "at least 100,000 events, 0 failed"
@@ -337,7 +349,7 @@ fn entries_that_are_no_events_are_counted_apart() {
             .unwrap();
     }
     let status = |host: &FakeHost| {
-        let mut machine = fake(host.clone(), Ok(layout()));
+        let mut machine = alone(host.clone());
         let out = run_on(&["status"], &mut machine).out;
         let json = run_on(&["status", "--json"], &mut machine).json();
         let numbers = ["waiting.events", "waiting.failed", "waiting.otherEntries"];
@@ -522,7 +534,7 @@ fn the_events_that_wait_are_told_apart() {
 
 // REQ-QUERY-009: the whole of what is asked when nothing was recorded yet.
 #[test]
-fn an_empty_register_costs_one_question() {
+fn an_empty_register_costs_two_questions() {
     let mut host = FakeHost::new();
     let store = "/code/.git/register/store.git";
     host.write_file_atomic(&format!("{store}/HEAD"), b"ref: refs/heads/main\n")
@@ -533,10 +545,17 @@ fn an_empty_register_costs_one_question() {
         "refs/register/ledge[r]",
     ];
     host.expect(Call::git(Repo::Store, &args, b""), printed(""));
-    let mut machine = fake(host, Ok(layout()));
+    let mut machine = alone(host);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let all = Rc::clone(&asked);
+    machine.meanwhile = Some(Box::new(move |args| {
+        all.borrow_mut().push(args[0].to_string());
+    }));
     let ran = run_on(&["status"], &mut machine);
     assert_eq!((ran.status, ran.err.as_str()), (0, ""));
     assert_eq!(row(&ran.out, "disk"), "21 bytes");
+    // The settings of the remotes, and the head of the ledger.
+    assert_eq!(*asked.borrow(), ["config", "for-each-ref"]);
     assert!(machine.host.unexpected().is_empty());
     assert_eq!(machine.host.missing(), 0);
 }

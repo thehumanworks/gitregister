@@ -3,8 +3,9 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use register_cli::sync::receive::{Asked, Outcome, receive};
+use register_cli::sync::receive::{Asked, By, Outcome, receive};
 use register_core::event::RemoteName;
+use register_core::sync::Reason;
 use register_host::{Layout, Limits};
 use register_kernel::names::LEDGER_REF;
 
@@ -266,6 +267,7 @@ fn a_ledger_over_the_limits_is_invalid() {
             ..Limits::default()
         };
         let asked = Asked {
+            by: By::OtherCommand,
             accept: false,
             with_heads: false,
             with_sessions: false,
@@ -406,10 +408,8 @@ fn a_store_that_cannot_be_written_is_a_fault_of_this_clone() {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     };
     git(&pair.here.code, &["config", "fetch.unpackLimit", "1"]);
-    for before in [None, Some("what was before")] {
-        if let Some(before) = before {
-            fs::write(pair.error_path(), before).unwrap();
-        }
+    for is_remembered in [false, true] {
+        let before = is_remembered.then(|| pair.remember(Reason::Missing));
         for closed in [&objects, &packs] {
             allow(&packs, 0o500);
             allow(&objects, 0o500);
@@ -426,8 +426,7 @@ fn a_store_that_cannot_be_written_is_a_fault_of_this_clone() {
             assert!(said.contains("The store of this clone cannot be written"));
             assert!(said.contains(&format!("{closed:?}")), "{said}");
             assert!(!said.contains("from the remote"), "{said}");
-            let left = fs::read_to_string(pair.error_path()).ok();
-            assert_eq!(left.as_deref(), before);
+            assert_eq!(fs::read(pair.error_path()).ok(), before);
         }
     }
     assert_eq!(text(&pair.fetch(0), "fetched"), "merged");

@@ -61,6 +61,20 @@ const PATHS_MEAN: [&str; 4] = [
     "GIT_ICASE_PATHSPECS",
 ];
 
+/// What a program gets in [`Mode::Background`], so that nothing asks a person (ARCHITECTURE section 5.5, "Auto"). Git asks the
+/// program of `GIT_ASKPASS` before the one of the configuration, also when the terminal is forbidden, and `false` fails without a
+/// word. OpenSSH takes `SSH_ASKPASS` in the place of a terminal only when it is told to.
+const ASKS_NOBODY: [(&str, &str); 5] = [
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_ASKPASS", "false"),
+    ("SSH_ASKPASS", "false"),
+    ("SSH_ASKPASS_REQUIRE", "force"),
+    ("GCM_INTERACTIVE", "never"),
+];
+
+/// The command for ssh with which that one asks nothing either.
+const SSH_ASKS_NOBODY: &str = "ssh -o BatchMode=yes";
+
 /// Names the directory in which Git has its objects.
 const OBJECTS: &str = "GIT_OBJECT_DIRECTORY";
 
@@ -89,6 +103,17 @@ impl Environment {
             given: given.into_iter().collect(),
             mode,
         }
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
+    /// Whether ssh could ask a person whom it may not ask, as far as the variables tell: a command that the user names in one is
+    /// used as it is.
+    pub(crate) fn lets_ssh_ask(&self) -> bool {
+        let names = ["GIT_SSH", "GIT_SSH_COMMAND"];
+        self.mode == Mode::Background && names.into_iter().all(|name| self.get(name).is_none())
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&OsStr> {
@@ -244,7 +269,7 @@ impl Environment {
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_NO_LAZY_FETCH", "1");
         if self.mode == Mode::Background {
-            command.env("GIT_TERMINAL_PROMPT", "0");
+            command.envs(ASKS_NOBODY);
         }
     }
 
@@ -260,6 +285,11 @@ impl Environment {
             .map(|dir| dir.join(program))
             .find(|path| is_executable(path))
     }
+}
+
+/// Has the ssh that Git starts ask nothing. It is for a user who names no command of their own for it.
+pub(crate) fn keep_ssh_quiet(command: &mut Command) {
+    command.env("GIT_SSH_COMMAND", SSH_ASKS_NOBODY);
 }
 
 /// Has a Git on the code repository read and write its objects in another directory.

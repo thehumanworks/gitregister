@@ -522,6 +522,7 @@ mod tests {
         let pushed = Pushed {
             at: Time::new(1).unwrap(),
             remote: RemoteName::new("origin").unwrap(),
+            pusher: None,
         };
         Event::new(Body::Pushed(pushed)).unwrap().encode().to_vec()
     }

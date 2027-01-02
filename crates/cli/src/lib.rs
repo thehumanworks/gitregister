@@ -81,6 +81,7 @@ use link::Wish;
 pub use machine::Machine;
 use output::{Answer, Form, Status, print};
 use parse::{Request, UsageError, Value, parse};
+use sync::markers::Markers;
 use table::{Action, COMMANDS, DIRECTORY, HELP, JSON};
 use words::{repeated, without_login};
 
@@ -98,13 +99,17 @@ pub struct Start<'a> {
 }
 
 /// Whether the arguments of the program call a command that runs behind a user's back, where Git must not ask for
-/// anything and nobody sees a message: a hook, or the drain that it starts.
+/// anything and nobody sees a message: a hook, or the drain and the sync that it starts.
 pub fn runs_in_background(arguments: &[OsString]) -> bool {
-    let is_drain = |request: &Request<'static>| {
-        let action = request.command.map(|command| command.action);
-        action == Some(Action::Drain) && !request.has(&HELP) && !request.has(&table::VERSION)
+    let is_quiet = |request: &Request<'static>| {
+        let is_quiet = match request.command.map(|command| command.action) {
+            Some(Action::Drain) => true,
+            Some(Action::Sync) => request.has(&table::AFTER_PUSH),
+            _ => false,
+        };
+        is_quiet && !request.has(&HELP) && !request.has(&table::VERSION)
     };
-    hook::call(arguments).is_some() || parse(COMMANDS, arguments).as_ref().is_ok_and(is_drain)
+    hook::call(arguments).is_some() || parse(COMMANDS, arguments).as_ref().is_ok_and(is_quiet)
 }
 
 /// Runs a command and gives the exit status. `open` gives the machine as seen from the working directory, after going
@@ -343,6 +348,17 @@ fn answer<M: Machine>(
             let remote = text(request.positionals.first());
             fetch::run(machine, remote, Limits::default(), program)
         }),
+        // Nobody waits for it, so it says nothing, whatever becomes of it.
+        Action::Sync if request.has(&table::AFTER_PUSH) => {
+            if let Ok(mut machine) = machine() {
+                let pushed = sync::auto::Pushed {
+                    to: text(request.values(&table::AFTER_PUSH).next()).unwrap_or_default(),
+                    by: text(request.values(&table::PID).next()),
+                };
+                sync::auto::run(&mut machine, &pushed, Limits::default(), program);
+            }
+            Answer::done(Vec::new())
+        }
         Action::Sync => with_register(machine(), program, |machine| {
             let asked = sync::command::Asked {
                 // Before the drain, which can take a while in which the register goes.
@@ -352,8 +368,14 @@ fn answer<M: Machine>(
                 accept: request.has(&table::ACCEPT),
                 restore: request.has(&table::RESTORE),
             };
-            up_to_date(machine, program, false, |machine, _| {
-                sync::command::run(machine, &asked, Limits::default(), program)
+            // Before the drain too: what it does not do of a push that ends later, this run can miss (model `AutoSync`).
+            let markers = match asked.is_dry {
+                true => Markers::default(),
+                false => sync::markers::before_drain(machine),
+            };
+            up_to_date(machine, program, false, |machine, is_read| {
+                let markers = markers.after_drain(is_read);
+                sync::command::run(machine, &asked, &markers, Limits::default(), program)
             })
         }),
         Action::Forge => with_register(machine(), program, |machine| match forge_asked(request) {

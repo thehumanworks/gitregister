@@ -7,12 +7,15 @@ use register_core::json::Json;
 use register_host::{HostError, Layout, Limits};
 use register_render::terminal::Safe;
 
+use super::auto;
+use super::markers::Markers;
 use super::publish::publish;
 use super::purging::{self, Notes};
+use super::receive::By;
 use super::removal::{self, Waited};
 use super::report;
 use super::settings::{self, Key, Settings};
-use super::synced::{Asking, Signatures, Synced, Wish};
+use super::synced::{Asking, Published, Signatures, Synced, Wish};
 use super::{leaving, left};
 use crate::advice;
 use crate::fetch::{fail, fail_of, known};
@@ -32,8 +35,16 @@ pub struct Asked<'a> {
 }
 
 /// The answer of `gitregister sync`.
-pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, limits: Limits, program: &str) -> Answer {
-    match all(machine, asked, limits, program) {
+///
+/// `markers` are those of the pushes that were read before the drain with which the command began.
+pub fn run(
+    machine: &mut impl Machine,
+    asked: &Asked<'_>,
+    markers: &Markers,
+    limits: Limits,
+    program: &str,
+) -> Answer {
+    match all(machine, asked, markers, limits, program) {
         Ok(answer) => answer,
         Err(problem) => Answer::failed(problem),
     }
@@ -42,6 +53,7 @@ pub fn run(machine: &mut impl Machine, asked: &Asked<'_>, limits: Limits, progra
 fn all(
     machine: &mut impl Machine,
     asked: &Asked<'_>,
+    markers: &Markers,
     limits: Limits,
     program: &str,
 ) -> Result<Answer, String> {
@@ -90,6 +102,7 @@ fn all(
     }
 
     let asking = Asking {
+        by: By::Person,
         wish,
         is_dry: asked.is_dry,
         limits,
@@ -98,7 +111,15 @@ fn all(
     };
     let mut done: Vec<Synced> = Vec::new();
     for remote in &remotes {
-        done.push(sync(machine, &layout, remote, &asking));
+        let one = sync(machine, &layout, remote, &asking);
+        if one.is_finished {
+            // What follows is for a push, and not for the person who typed the command.
+            machine.ask_nobody(true);
+            auto::go_on(machine, &layout, remote, &asking, markers.clone());
+            machine.keep_ssh_quiet(false);
+            machine.ask_nobody(false);
+        }
+        done.push(one);
         // No other remote is asked for a register that went, and nothing is enabled for it. When this command made it,
         // `with_register` does not know that it went.
         still_there(machine, program)?;
@@ -131,6 +152,15 @@ pub fn sync(
     remote: &RemoteName,
     asking: &Asking<'_>,
 ) -> Synced {
+    match removal::begin(machine, layout, remote, asking) {
+        Ok(None) => {}
+        Ok(Some(published)) => return ended(remote, published),
+        Err(stop) => {
+            let mut done = Synced::new(remote);
+            done.stop(Published::NotTried, stop);
+            return done;
+        }
+    }
     let is_plain = asking.wish == Wish::Plain;
     let mut tried = BTreeSet::new();
     let mut waited = Ok(Vec::new());
@@ -138,7 +168,13 @@ pub fn sync(
     if is_plain {
         waited = removal::finish(machine, layout, remote, &mut tried, &mut signatures, asking);
     }
+    if let Some(published) = signatures.back {
+        return ended(remote, published);
+    }
     let mut done = publish(machine, layout, remote, signatures, asking);
+    if done.signatures.back.is_some() {
+        return done;
+    }
     // It can bring a purge, or cross one of this clone. In a dry run nothing new is noted.
     let is_after = match is_plain {
         true => !asking.is_dry,
@@ -155,7 +191,7 @@ pub fn sync(
         Ok(waited) => {
             for one in &waited {
                 if let Waited::Tried(removed) = one {
-                    removed.pass_on(machine, layout, asking, &mut done);
+                    removed.pass_on(&mut done);
                 }
                 if let Waited::Not(problem) = one {
                     done.received.problem.get_or_insert(problem.clone());
@@ -168,6 +204,14 @@ pub fn sync(
         }
     }
     done
+}
+
+/// What came of a run that is not to go on at this remote. There is nothing to say about it, because nobody typed it.
+fn ended(remote: &RemoteName, published: Published) -> Synced {
+    Synced {
+        published,
+        ..Synced::new(remote)
+    }
 }
 
 /// The remotes that a run without a name goes to: those that are enabled, and those where a deletion waits, as long as Git

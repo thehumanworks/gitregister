@@ -18,6 +18,8 @@ mod properties;
 mod purge;
 #[path = "sync/push.rs"]
 mod push;
+#[path = "sync/pushes.rs"]
+mod pushes;
 #[path = "sync/receive.rs"]
 mod receive;
 #[path = "sync/restore.rs"]

@@ -3,6 +3,7 @@
 mod events;
 mod last_failure;
 pub mod recorded;
+mod remotes;
 mod show;
 
 use register_core::install::agent::Agent;
@@ -14,7 +15,10 @@ use crate::install::agents;
 use crate::machine::Machine;
 use crate::output::Answer;
 use crate::place::{StoreState, enter, store_state, there};
+use crate::sync::known::{self, Known};
+use crate::sync::markers::Markers;
 use crate::sync::purging::{self, Notes};
+use crate::sync::settings::Settings;
 use events::{Bounds, Waiting};
 use last_failure::Failure;
 use recorded::Recorded;
@@ -58,6 +62,11 @@ struct Facts {
     waiting: Waiting,
     /// The deletions of sessions that are not finished.
     purging: Notes,
+    /// The remotes that gitregister has something to do with, and the pushes that no sync has followed.
+    remotes: Vec<Known>,
+    pushes: Markers,
+    /// Nanoseconds since 1970.
+    now: u64,
     /// For how many nanoseconds a drain seems to run, where the filesystem has no locks. Elsewhere nothing says it.
     draining: Option<u64>,
     last_failure: Option<Failure>,
@@ -80,6 +89,10 @@ fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<F
     let register = layout.register();
     let store = store_state(machine, &layout)?;
     let tried = events::known(drain::tried(machine, &layout));
+    let mut waiting = events::count(machine, &register, QUEUE, tried.as_ref())?;
+    let pushes = Markers::of(machine, std::mem::take(&mut waiting.pushes));
+    let purging = purging::all(machine, &layout)?;
+    let settings = Settings::read(machine)?;
     Ok(Facts {
         store,
         paused: there(machine.metadata(&format!("{register}/state/paused")))?.is_some(),
@@ -92,8 +105,11 @@ fn gather(machine: &mut impl Machine, layout: Layout, program: &str) -> Result<F
             },
             StoreState::Present => count(machine, &layout, program),
         },
-        waiting: events::count(machine, &register, QUEUE, tried.as_ref())?,
-        purging: purging::all(machine, &layout)?,
+        waiting,
+        remotes: known::all(machine, &layout, &settings, store, &purging)?,
+        purging,
+        pushes,
+        now: machine.now(),
         // Not to know it takes nothing from the rest of the answer.
         draining: drain::running(machine, &layout).unwrap_or(None),
         last_failure: last_failure::read(machine, &register)?,

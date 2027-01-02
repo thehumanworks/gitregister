@@ -154,6 +154,10 @@ fn a_command_is_known_everywhere_or_nowhere() {
         assert_eq!(explain(&[name, "-h"]).out, help);
         assert!(help.starts_with(&format!("Usage: gitregister {name}")));
         for option in options_of(Some(command)) {
+            if !option.is_for_a_person() {
+                assert!(!help.contains(option.name), "{name} {}", option.name);
+                continue;
+            }
             assert!(help.contains(option.name), "{name} {}", option.name);
             assert!(help.contains(option.summary), "{name} {}", option.name);
         }

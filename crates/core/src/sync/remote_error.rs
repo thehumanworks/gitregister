@@ -52,6 +52,17 @@ impl Reason {
         }
     }
 
+    /// Its place in the order in which one is kept beside another. A smaller one stands before.
+    fn place(self) -> u8 {
+        match self {
+            // A No of the key, above all: whatever took its place would have the key asked again.
+            Reason::Unsigned => 0,
+            Reason::Refused => 1,
+            Reason::Invalid | Reason::Replaced | Reason::Missing => 2,
+            Reason::Incomplete => 3,
+        }
+    }
+
     fn parse(word: &str) -> Option<Reason> {
         Reason::ALL
             .into_iter()
@@ -153,13 +164,45 @@ impl RemoteError {
         Ok(Parsed::Known(error))
     }
 
+    /// What is remembered in these bytes of the file. A file that is damaged or of a newer version counts as a refusal, about
+    /// no ref that can be told: it stays until a person runs `sync`.
+    fn remembered(file: &[u8]) -> (Reason, Option<RemoteRef>) {
+        match RemoteError::parse(file).ok().and_then(Parsed::known) {
+            Some(error) => (error.reason, error.name),
+            None => (Reason::Refused, None),
+        }
+    }
+
+    /// The kind of failure that these bytes of the file stand for.
+    pub fn reason_of(file: &[u8]) -> Reason {
+        RemoteError::remembered(file).0
+    }
+
+    /// Whether a failure of this kind takes the place of what the file has (FORMATS section 6). One of a kind that stands
+    /// before it stays.
+    pub fn is_kept(reason: Reason, file: Option<&[u8]>) -> bool {
+        file.is_none_or(|file| reason.place() <= RemoteError::reason_of(file).place())
+    }
+
     /// Whether the automatic sync goes to a remote whose state file has these bytes, or to one without a file. Every reason
     /// but [`Reason::Incomplete`] stays until somebody acts, and what this version cannot read counts as a refusal.
     pub fn is_tried_again(file: Option<&[u8]>) -> bool {
-        file.is_none_or(|bytes| {
-            let error = RemoteError::parse(bytes).ok().and_then(Parsed::known);
-            error.is_some_and(|error| error.reason == Reason::Incomplete)
-        })
+        file.is_none_or(|bytes| RemoteError::reason_of(bytes) == Reason::Incomplete)
+    }
+
+    /// Whether this success shows that what the file has is over.
+    pub fn is_over(file: &[u8], success: &Success<'_>) -> bool {
+        let (reason, name) = RemoteError::remembered(file);
+        match success {
+            Success::Received => matches!(
+                reason,
+                Reason::Invalid | Reason::Replaced | Reason::Missing | Reason::Incomplete
+            ),
+            Success::Signed => reason == Reason::Unsigned,
+            Success::Taken(names) => {
+                reason == Reason::Refused && name.is_some_and(|name| names.contains(&name))
+            }
+        }
     }
 
     /// The bytes of the state file.
@@ -171,6 +214,17 @@ impl RemoteError {
         let fields = [kind, name, url, words];
         file::write(TYPE, self.at, fields.into_iter().flatten())
     }
+}
+
+/// What went well, and so disproves a failure that is remembered (ARCHITECTURE section 5.5).
+#[derive(Debug, Clone, Copy)]
+pub enum Success<'a> {
+    /// The steps 1 to 4: the remote was looked at, and what it has was taken.
+    Received,
+    /// The key gave a signature.
+    Signed,
+    /// The remote took a push of these refs.
+    Taken(&'a [RemoteRef]),
 }
 
 /// Without the URL and the words, which come from outside.

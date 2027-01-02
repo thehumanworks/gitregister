@@ -97,6 +97,13 @@ impl Hooks {
         )))
     }
 
+    /// Whether a push of the user calls a hook of gitregister.
+    pub fn has_pre_push(&self) -> bool {
+        let Ok(state) = &self.git else { return false };
+        let mut hooks = Hook::ALL.into_iter().enumerate();
+        hooks.any(|(at, hook)| hook.name() == "pre-push" && in_effect(state, at, hook).0.is())
+    }
+
     /// The outcomes, in the order of the names of the checks.
     pub fn checks(&self, program: &str) -> Vec<Outcome> {
         let mut outcomes = vec![self.git(program), self.program(program)];

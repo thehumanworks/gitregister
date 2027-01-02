@@ -9,6 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use register_core::check::{History, Signature};
+use register_core::event::RemoteName;
 use register_core::ids::{CommitId, Time};
 use register_core::sync::sign::{Key, SETTINGS, Settings, ToSign, TreeId};
 use register_host::{
@@ -100,7 +101,9 @@ impl Clone {
 
     /// Has Git make a commit, and does not care how long that takes.
     fn sign(&mut self, wanted: ToSign) -> Result<Signed, NotSigned> {
-        self.store().sign(wanted, &mut || {})
+        let signed = self.store().sign(&wanted, &mut || {});
+        self.store().leave(&wanted);
+        signed
     }
 
     /// The directory in which Git is to make a commit.
@@ -487,10 +490,11 @@ fn a_key_that_takes_its_time_is_told_while_git_waits() {
             let asked = a.prepared(&one, None, named(&key));
             // The third time the file is there already.
             let mut count = 0;
-            let signed = a.store().sign(asked, &mut || {
+            let signed = a.store().sign(&asked, &mut || {
                 count += 1;
                 fs::write(&told, "").unwrap();
             });
+            a.store().leave(&asked);
             let made = a.store().bring_in(&signed.unwrap(), Locked::Held).unwrap();
             assert!(a.store().is_signed(&made).unwrap());
             assert_eq!(count, expected, "{patience:?}");
@@ -537,7 +541,8 @@ fn what_the_program_prints_or_leaves_behind_does_not_matter() {
                     .with_patience(Duration::from_secs(30));
                 let asked = a.prepared(&one, None, named(&key));
                 let mut count = 0;
-                let signed = a.store().sign(asked, &mut || count += 1);
+                let signed = a.store().sign(&asked, &mut || count += 1);
+                a.store().leave(&asked);
                 assert!(!fs::exists(&late).unwrap(), "it was waited for");
                 assert_eq!(count, 0, "nobody was waited for: {before}{after}");
                 let made = a.store().bring_in(&signed.unwrap(), Locked::Held).unwrap();
@@ -568,6 +573,52 @@ fn the_directory_of_a_run_that_was_killed_as_it_began_goes() {
             assert!(a.all_own().is_empty());
         }
     }
+}
+
+// REQ-SYNC-008, REQ-LEDGER-004, model: AutoSync.OneAutomaticQuestion. A run waits for the key of the remote that it named, from the hold
+// in which it made its directory until it has noted the answer. One that names none, and one that was killed, say nothing.
+#[test]
+fn a_run_says_for_which_remote_it_waits() {
+    let field = Field::new("", "sha1");
+    let mut a = field.clone("a");
+    let one = a.commit(&[("one", "1\n")], &[]);
+    let name = |name| RemoteName::new(name).unwrap();
+    let (origin, other) = (name("origin"), name("origin2"));
+    let mut b = field.open(&a.code);
+    let awaited = |b: &mut Clone| {
+        let mut is = |name| b.store().is_key_awaited(name).unwrap();
+        (is(&origin), is(&other))
+    };
+    assert_eq!(awaited(&mut b), (false, false));
+    // As a purge has it.
+    let nameless = a.prepared(&one, None, named("x"));
+    assert_eq!(awaited(&mut b), (false, false));
+    let asked = a.prepared(&one, None, named("x"));
+    a.store().name_remote(&asked, &origin).unwrap();
+    let path = format!("{}/remote", a.own(&asked));
+    assert_eq!(fs::read(path).unwrap(), b"origin");
+    assert_eq!(awaited(&mut b), (true, false));
+    // Git has not answered well, and until that is noted the run is still the one that waits.
+    assert!(a.store().sign(&asked, &mut || {}).is_err());
+    assert_eq!(awaited(&mut b), (true, false));
+    a.store().leave(&asked);
+    assert_eq!(awaited(&mut b), (false, false));
+
+    let killed = a.prepared(&one, None, named("x"));
+    a.store().name_remote(&killed, &origin).unwrap();
+    assert_eq!(awaited(&mut b), (true, false));
+    a.host = field.open(&a.code).host;
+    crate::wait_until("the lock", || awaited(&mut b) == (false, false));
+    assert!(fs::exists(a.own(&killed)).unwrap());
+    // A directory that cannot be removed says nothing either, once the run is over.
+    let stuck = a.prepared(&one, None, named("x"));
+    a.store().name_remote(&stuck, &origin).unwrap();
+    let own = a.own(&stuck);
+    fs::set_permissions(&own, Permissions::from_mode(0o500)).unwrap();
+    a.store().leave(&stuck);
+    fs::set_permissions(&own, Permissions::from_mode(0o700)).unwrap();
+    crate::wait_until("the lock", || awaited(&mut b) == (false, false));
+    a.store().leave(&nameless);
 }
 
 // REQ-LEDGER-004: a directory that takes no file is said as that, and not as a fault of the store.

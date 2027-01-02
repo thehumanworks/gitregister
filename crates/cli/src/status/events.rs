@@ -1,14 +1,14 @@
 //! The events that wait in `events/` (FORMATS section 6): counted by their names, and by what they are about.
 
 use register_core::drain::{Parsed as State, Tried};
-use register_core::event::{self, Body, EventName, Parsed};
+use register_core::event::{self, Body, EventName, Parsed, Pushed};
 use register_host::{EntryKind, Host, HostError};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
 
 use super::Count;
 
 /// What waits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
     pub events: Count,
     /// Those that were given up, in `events/failed`.
@@ -23,6 +23,8 @@ pub struct Waiting {
     pub tried_again: Count,
     /// The commits that wait for a transcript.
     pub undecided: Count,
+    /// The markers of pushes that no sync has cleared, among those that were opened.
+    pub pushes: Vec<(EventName, Pushed)>,
 }
 
 /// How much is looked at.
@@ -58,6 +60,7 @@ pub fn count(
         rewrites: events.count(0),
         tried_again: events.count(0),
         undecided: events.count(0),
+        pushes: Vec::new(),
     };
     for name in events.names.iter().take(bounds.opened) {
         let of_kind =
@@ -72,8 +75,11 @@ pub fn count(
                             &mut waiting.commits
                         }
                         Body::Rewrite(_) => &mut waiting.rewrites,
-                        // No drain does anything with it yet.
-                        Body::Pushed(_) => continue,
+                        // A `sync` takes it away, and no drain does anything with it.
+                        Body::Pushed(pushed) => {
+                            waiting.pushes.push((*name, pushed.clone()));
+                            continue;
+                        }
                     },
                     // It is of a newer version or damaged, and the next drain says so. It counts as an event and no more.
                     Ok(Parsed::Newer) | Err(_) => continue,

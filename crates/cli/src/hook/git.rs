@@ -8,8 +8,9 @@ use register_core::ids::CommitId;
 use register_core::record;
 use register_host::log::Kind;
 
-use super::{Hook, Problem, markers, within, wrong_call};
+use super::{Hook, Problem, event_of, markers, within, wrong_call};
 use crate::machine::Machine;
+use crate::sync::settings::Settings;
 
 /// How many pairs are held at once: those of one event.
 const MAX_PAIRS: usize = 256;
@@ -76,7 +77,9 @@ pub fn post_rewrite(machine: &mut impl Machine, arguments: &[OsString]) {
     });
 }
 
-/// A push begins. Standard input lists what is pushed and is not read.
+/// A push begins. Standard input lists what is pushed and is not read. Each remote that takes its commits from this one gets a
+/// marker (ARCHITECTURE section 5.5, "Auto"; model `AutoSync`, rule 1), and a sync is started that waits for the end of the push,
+/// when the user wants that for one of them. The push itself waits for neither.
 pub fn pre_push(machine: &mut impl Machine, arguments: &[OsString]) {
     const OPERATION: &str = "hook-pre-push";
     let [name, address, ..] = arguments else {
@@ -92,7 +95,38 @@ pub fn pre_push(machine: &mut impl Machine, arguments: &[OsString]) {
     };
     within(machine, OPERATION, None, false, |hook| {
         let at = hook.at()?;
-        hook.record(Body::Pushed(Pushed { at, remote }))
+        let pusher = hook.machine.pushing_git();
+        let settings = Settings::read(hook.machine);
+        // A push that nothing tells of would be worse than a marker for one that publishes nothing for this remote.
+        let followers = match &settings {
+            Ok(settings) => settings.followers(&remote),
+            Err(_) => vec![remote.clone()],
+        };
+        if followers.is_empty() {
+            return Ok(());
+        }
+        let events = followers.iter().map(|follower| {
+            event_of(Body::Pushed(Pushed {
+                at,
+                remote: follower.clone(),
+                pusher,
+            }))
+        });
+        hook.queue(events.collect::<Result<_, _>>()?)?;
+        let settings = settings?;
+        if !followers
+            .iter()
+            .any(|follower| settings.of(follower).is_auto)
+        {
+            return Ok(());
+        }
+        // One process for all of them, which does them one after another.
+        let mut sync = vec!["sync", "--after-push", remote.as_str()];
+        let pusher = pusher.map(|id| id.to_string());
+        if let Some(pusher) = &pusher {
+            sync.extend(["--pid", pusher]);
+        }
+        Ok(hook.machine.spawn_detached(&sync)?)
     });
 }
 

@@ -15,6 +15,7 @@ mod names;
 mod partial;
 mod private;
 mod push;
+mod quiet;
 mod race;
 mod refusals;
 mod remotes;

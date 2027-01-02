@@ -8,6 +8,7 @@ mod parts;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::NonZeroU32;
 
 use register_kernel::canonical::{self, DecodeError, Value};
 use register_kernel::limits::MAX_CANONICAL_BYTES;
@@ -56,7 +57,12 @@ pub struct Session {
 pub struct Pushed {
     pub at: Time,
     pub remote: RemoteName,
+    /// The process ID of the Git that pushes, when the hook could learn it.
+    pub pusher: Option<ProcessId>,
 }
+
+/// The ID that a system gave to a process. It is never 0.
+pub type ProcessId = NonZeroU32;
 
 /// What an event says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +199,10 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, EventError> {
         ("pushed", 1) => Body::Pushed(Pushed {
             at: at()?,
             remote: field(&value, "remote", |name| RemoteName::new(name.as_str()?))?,
+            pusher: value
+                .get("pusher")
+                .map(|id| process_id(id).ok_or(EventError::BadField("pusher")))
+                .transpose()?,
         }),
         _ => return Ok(Parsed::Newer),
     };
@@ -290,8 +300,10 @@ fn to_value(body: &Body) -> Value {
             ("session", session.at, fields)
         }
         Body::Pushed(pushed) => {
-            let remote = text(pushed.remote.as_str());
-            ("pushed", pushed.at, vec![("remote", remote)])
+            let mut fields = vec![("remote", text(pushed.remote.as_str()))];
+            let pusher = pushed.pusher.map(|id| Value::Int(u64::from(id.get())));
+            fields.extend(pusher.map(|id| ("pusher", id)));
+            ("pushed", pushed.at, fields)
         }
     };
     let envelope = [
@@ -300,6 +312,10 @@ fn to_value(body: &Body) -> Value {
         ("at", Value::Int(at.seconds())),
     ];
     object(envelope.into_iter().chain(fields))
+}
+
+fn process_id(value: &Value) -> Option<ProcessId> {
+    ProcessId::new(u32::try_from(value.as_u64()?).ok()?)
 }
 
 fn from_markers(markers: &Markers) -> Value {

@@ -19,7 +19,7 @@ use super::published;
 use super::pushed::Refused;
 use super::receive::{Asked, Outcome, Received, Run, receive};
 use super::sent::Sent;
-use super::state::{Files, Name};
+use super::state::Files;
 use super::stop::Stop;
 use super::synced::{Asking, Base, Ended, Published, Signatures, Synced, Wish};
 use crate::advice;
@@ -52,6 +52,7 @@ pub fn publish(
         }
     };
     let asked = Asked {
+        by: asking.by,
         accept: false,
         with_heads: false,
         with_sessions: true,
@@ -69,27 +70,18 @@ pub fn publish(
     let stop = match run.tries(machine, asking.wish, &mut done) {
         Ok(published) => {
             done.published = published;
-            // The marker is over with a run that finished, whatever it is of (ARCHITECTURE section 4.5), and so is what another
-            // run of this clone remembered while this one was at work.
-            let is_open = done.is_done() && !asking.is_dry;
-            let ended = match is_open && run.files.of_other().is_none() {
-                true => {
-                    let removed = run.files.remove(machine, Name::Pushed);
-                    let removed = removed.map_err(|error| run.of_host(error));
-                    removed.and_then(|_| run.finish(machine))
-                }
-                false => Ok(()),
-            };
-            match ended {
-                Ok(()) => return done,
-                Err(stop) => (published, stop),
-            }
+            let is_over = matches!(
+                published,
+                Published::Done | Published::NothingToSend | Published::NotShared
+            );
+            done.is_finished = is_over && !asking.is_dry;
+            return done;
         }
         Err(stop) => stop,
     };
-    let (published, stop) = stop;
+    let (published, mut stop) = stop;
     if !asking.is_dry {
-        run.remember(machine, &stop);
+        run.remember(machine, &mut stop);
     }
     done.stop(published, stop);
     done
@@ -108,15 +100,9 @@ impl Run<'_> {
             Ended::Busy => (Published::NotTried, Stop::busy()),
             Ended::Moved => (Published::KeptMoving, self.kept_moving()),
             Ended::NotWhole(stop) => (Published::NotTried, stop),
+            // It ends the run where it is met, and `--restore` asks no key.
+            Ended::Back(published) => (published, self.kept_moving()),
         };
-        if !self.asked.is_dry && self.files.of_other().is_none() {
-            // A person runs this, so what was refused before is tried again.
-            let link = self.files.link(machine);
-            if link.is_ok_and(|link| link.is_none()) {
-                self.finish(machine)
-                    .map_err(|stop| ended(Ended::here(stop)))?;
-            }
-        }
         let mut restored = None;
         if wish == Wish::Restore {
             restored = self.restore(machine, done).map_err(ended)?;
@@ -137,6 +123,7 @@ impl Run<'_> {
                     return Ok(published);
                 }
                 Err(Ended::Stop(published, stop)) => return Err((published, stop)),
+                Err(Ended::Back(published)) => return Ok(published),
                 Err(again) => last = again,
             }
         }

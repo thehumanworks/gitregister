@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read, empty};
 
 use register_cli::Machine;
+use register_core::event::ProcessId;
 use register_core::ids::CommitId;
 use register_host::fake::FakeHost;
 use register_host::forge::Bounds;
@@ -50,6 +51,8 @@ pub struct With<H> {
     pub input: Box<dyn Read>,
     /// The seconds by which the clock goes on with each look at it, and how often somebody looked.
     pub ticks: (u64, Cell<u64>),
+    /// The Git that pushes, as the hook finds it.
+    pub pusher: Option<ProcessId>,
 }
 
 /// What becomes of a new file, a line in the log and a start in the background.
@@ -61,6 +64,9 @@ pub enum Writes {
     /// The disk is full: the log has room for a line, and an event has none.
     Full,
 }
+
+/// What [`With::refused`] says when nothing can be started in the background, because the program is gone.
+pub const START: &str = "start";
 
 /// What happens before a command of Git, given its arguments.
 pub type Meanwhile = Box<dyn FnMut(&[&str])>;
@@ -101,7 +107,18 @@ pub fn fake(host: FakeHost, layout: Result<Layout, HostError>) -> With<FakeHost>
         writes: Writes::Never,
         input: Box::new(empty()),
         ticks: (0, Cell::new(0)),
+        pusher: None,
     }
+}
+
+/// The answer of Git when no remote has a setting that shares or fetches, for [`With::instead`].
+pub fn nothing_shared() -> (&'static str, Output) {
+    let none = Output {
+        status: 1,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    ("config --get-regexp -z ", none)
 }
 
 /// The real machine.
@@ -125,6 +142,7 @@ pub fn watched(mut host: RealHost) -> With<RealHost> {
         writes: Writes::Never,
         input: Box::new(empty()),
         ticks: (0, Cell::new(0)),
+        pusher: None,
     }
 }
 
@@ -206,6 +224,10 @@ impl<H: Host> Machine for &mut With<H> {
             head,
             has_unsupported_worktree: false,
         })
+    }
+
+    fn pushing_git(&mut self) -> Option<ProcessId> {
+        self.pusher
     }
 
     fn return_to(&mut self, _: &str) -> bool {
@@ -325,6 +347,10 @@ impl<H: Host> Host for &mut With<H> {
 
     fn spawn_detached(&mut self, args: &[&str]) -> Result<(), HostError> {
         assert_eq!(self.writes, Writes::Kept, "started {args:?}");
+        if self.refused == START {
+            let program = "/gone/gitregister".to_string();
+            return Err(HostError::ProgramNotFound { program });
+        }
         self.note(format!("start {args:?}")).spawn_detached(args)
     }
 

@@ -184,7 +184,7 @@ impl Run<'_> {
                 return Err(self.after_no_end(machine, known, &changes, not_pushed, done));
             }
         };
-        let mut now = BTreeMap::new();
+        let (mut now, mut taken) = (BTreeMap::new(), Vec::new());
         let (mut has_moved, mut is_unclear) = (false, false);
         let mut refused: Option<(RemoteRef, &Decided)> = None;
         for one in decided {
@@ -195,6 +195,7 @@ impl Run<'_> {
             match ends.ends.get(&name) {
                 Some(End::Taken) => {
                     now.insert(id.clone(), made.get(id).cloned());
+                    taken.push(name);
                     done.sent.add(sent_by(one, selection));
                 }
                 Some(End::Moved) => has_moved = true,
@@ -204,7 +205,7 @@ impl Run<'_> {
             }
         }
         let sent = brought(&changes, |name| ends.can_have(name));
-        let kept = self.keep_sessions(machine, known, &now, &sent);
+        let kept = self.keep_sessions(machine, known, &now, &sent, &taken);
         let kept = kept.map_err(here)?;
         // The next try finds the purge that came between, and deletes what this one sent.
         has_moved |= kept.was_purged;

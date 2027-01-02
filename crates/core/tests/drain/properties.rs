@@ -95,6 +95,7 @@ fn step(rng: &mut Rng, world: &mut World, n: u64) {
                 1 => bytes(Body::Pushed(Pushed {
                     at: time(at),
                     remote: RemoteName::new("origin").unwrap(),
+                    pusher: None,
                 })),
                 _ => br#"{"t":"later","v":9}"#.to_vec(),
             };

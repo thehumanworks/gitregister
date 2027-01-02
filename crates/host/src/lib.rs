@@ -17,6 +17,7 @@ pub mod forge;
 mod host;
 pub mod log;
 mod process;
+pub mod processes;
 mod random;
 mod reader;
 mod real;

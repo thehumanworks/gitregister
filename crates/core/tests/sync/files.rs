@@ -1,7 +1,9 @@
 //! The state files about a remote: `trusted` and `error` (FORMATS section 6).
 
 use register_core::sync::transport::RemoteRef;
-use register_core::sync::{FileError, MAX_WORDS_BYTES, Parsed, Reason, RemoteError, Trusted};
+use register_core::sync::{
+    FileError, MAX_WORDS_BYTES, Parsed, Reason, RemoteError, Success, Trusted,
+};
 
 use crate::world::{commit, key, time};
 
@@ -197,5 +199,66 @@ fn what_is_remembered_stops_the_automatic_sync() {
     }
     for damaged in [&b""[..], b"{}\n", b"\xff\x00"] {
         assert!(!RemoteError::is_tried_again(Some(damaged)));
+    }
+}
+
+fn ledger_and_session() -> (RemoteRef, RemoteRef) {
+    let session = RemoteRef::session(key("codex:1").id()).unwrap();
+    (RemoteRef::ledger(), session)
+}
+
+/// A file of this kind about a ref.
+fn remembered(reason: Reason, name: &RemoteRef) -> Vec<u8> {
+    let error = RemoteError::new(time(5), reason).about(name.clone());
+    error.encode().unwrap()
+}
+
+// REQ-SYNC-005, REQ-LEDGER-004, model: AutoSync.ANoIsKept
+#[test]
+fn a_failure_never_takes_the_place_of_a_graver_one() {
+    use Reason::{Incomplete, Invalid, Missing, Refused, Replaced, Unsigned};
+    let place = |reason: Reason| match reason {
+        Unsigned => 0,
+        Refused => 1,
+        Invalid | Replaced | Missing => 2,
+        Incomplete => 3,
+    };
+    let (ledger, _) = ledger_and_session();
+    for new in Reason::ALL {
+        assert!(RemoteError::is_kept(new, None));
+        for old in Reason::ALL {
+            let file = remembered(old, &ledger);
+            let is_kept = RemoteError::is_kept(new, Some(&file));
+            assert_eq!(is_kept, place(new) <= place(old), "{new:?} over {old:?}");
+        }
+        // Nobody can tell what stands in it, so it counts as a refusal.
+        for unread in [&b""[..], b"\xff", br#"{"t":"remote-error","v":2}"#] {
+            let is_kept = RemoteError::is_kept(new, Some(unread));
+            assert_eq!(is_kept, place(new) <= 1, "{new:?}");
+        }
+    }
+}
+
+// REQ-SYNC-005, model: AutoSync.NoFailureIsStale and AutoSync.ANoIsKept
+#[test]
+fn a_success_ends_what_it_disproves_and_nothing_else() {
+    use Reason::{Refused, Unsigned};
+    let (ledger, session) = ledger_and_session();
+    let both = [ledger.clone(), session.clone()];
+    for reason in Reason::ALL {
+        for name in &both {
+            let file = remembered(reason, name);
+            let is_over = |success| RemoteError::is_over(&file, &success);
+            assert_eq!(is_over(Success::Signed), reason == Unsigned);
+            let is_of_look = reason != Unsigned && reason != Refused;
+            assert_eq!(is_over(Success::Received), is_of_look, "{reason:?}");
+            assert_eq!(is_over(Success::Taken(&both)), reason == Refused);
+            let of_ledger = Success::Taken(&both[..1]);
+            assert_eq!(is_over(of_ledger), reason == Refused && *name == ledger);
+            assert!(!is_over(Success::Taken(&[])));
+        }
+    }
+    for success in [Success::Signed, Success::Received, Success::Taken(&both)] {
+        assert!(!RemoteError::is_over(b"{}", &success));
     }
 }

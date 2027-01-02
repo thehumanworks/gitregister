@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use register_cli::Machine;
+use register_core::event::ProcessId;
 use register_host::fake::FakeHost;
 use register_host::forge::Bounds;
 use register_host::{
@@ -121,6 +122,8 @@ pub struct Disturbed {
     pub after_read: Option<OnPath>,
     /// Whether the command may write to the log and move files, as only the drain does.
     pub drains: bool,
+    /// Whether the command does the work of a drain and that of a `sync`, as one after a push does.
+    pub follows: bool,
     /// A word of a command of Git that is always refused.
     pub refuses: Option<&'static str>,
     /// What another program does before the first of them.
@@ -136,6 +139,8 @@ pub struct Disturbed {
     pub loses: Option<(&'static str, usize, Lost)>,
     /// What happens after each answer of a remote to the question which refs it has.
     pub after_look: Option<Box<dyn FnMut()>>,
+    /// What happens before each question to a remote which refs it has.
+    pub before_look: Option<Box<dyn FnMut()>>,
     /// What happens before each push.
     pub before_push: Option<Box<dyn FnMut()>>,
     /// How the connection to every remote is lost since then: a look ends without a word.
@@ -228,6 +233,7 @@ impl Disturbed {
             is_full: false,
             after_read: None,
             drains: false,
+            follows: false,
             refuses: None,
             before_refusal: None,
             answers: None,
@@ -235,6 +241,7 @@ impl Disturbed {
             runs: false,
             loses: None,
             after_look: None,
+            before_look: None,
             before_push: None,
             is_cut: None,
             ends_after_writing: None,
@@ -355,6 +362,10 @@ fn failed<T>(operation: &'static str, path: &str) -> Result<T, HostError> {
 }
 
 impl Disturbed {
+    fn may_drain(&self) -> bool {
+        self.drains || self.follows
+    }
+
     /// The mode that a file gets for this one.
     fn mode_of(&self, mode: u32) -> u32 {
         match self.without_modes {
@@ -426,6 +437,20 @@ impl Machine for &mut Disturbed {
     fn waits(&mut self) -> Option<&mut Waits> {
         self.waits.as_mut()
     }
+
+    fn ask_nobody(&mut self, is_so: bool) {
+        self.host.ask_nobody(is_so);
+        self.waits = (!is_so).then(Waits::default);
+    }
+
+    fn keep_ssh_quiet(&mut self, is_so: bool) {
+        self.host.keep_ssh_quiet(is_so);
+    }
+
+    /// It is asked of the system, and a test has processes of its own for that.
+    fn is_running(&mut self, id: ProcessId) -> Option<bool> {
+        self.whole(|host| Ok(Machine::is_running(host, id))).ok()?
+    }
 }
 
 fn without_a_word() -> Output {
@@ -464,6 +489,9 @@ impl Host for &mut Disturbed {
             before();
         }
         let is_look = args.contains(&"ls-remote");
+        if is_look && let Some(before) = &mut self.before_look {
+            before();
+        }
         self.git.push(command);
         if args.contains(&"--batch") {
             let names = String::from_utf8_lossy(stdin).into_owned();
@@ -586,7 +614,10 @@ impl Host for &mut Disturbed {
     }
 
     fn write_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
-        assert!(!self.drains, "waited for the disk with {path}");
+        assert!(
+            !self.drains || self.follows,
+            "waited for the disk with {path}"
+        );
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
@@ -603,7 +634,10 @@ impl Host for &mut Disturbed {
 
     fn create_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<bool, HostError> {
         let is_announced = self.without_locks && path.contains("/state/drains/");
-        assert!(is_announced && self.drains, "created {path} as a hook does");
+        assert!(
+            is_announced && self.may_drain(),
+            "created {path} as a hook does"
+        );
         self.begin_write(path);
         self.changes.push(self.calls + 1);
         let created = self.whole(|host| host.create_unsynced(path, bytes));
@@ -622,7 +656,7 @@ impl Host for &mut Disturbed {
     }
 
     fn write_unsynced(&mut self, path: &str, bytes: &[u8]) -> Result<(), HostError> {
-        assert!(self.drains, "wrote {path} without a sync");
+        assert!(self.may_drain(), "wrote {path} without a sync");
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
@@ -667,7 +701,7 @@ impl Host for &mut Disturbed {
         // A file that is made to see whether a directory takes one, and removed at once, needs no sync. In the store it is empty.
         let is_empty = line.is_empty() || path.contains("/register/signing/");
         let is_probe = path.ends_with("/tmp_gitregister") && is_empty;
-        assert!(self.drains || is_probe, "wrote to {path}");
+        assert!(self.may_drain() || is_probe, "wrote to {path}");
         self.changes.push(self.calls + 1);
         self.whole(|host| host.append(path, line))
     }
@@ -675,7 +709,7 @@ impl Host for &mut Disturbed {
     fn rename(&mut self, from: &str, to: &str) -> Result<(), HostError> {
         // An index that Git has made gets its name like that, too.
         let is_index = from.contains("/objects/pack/tmp_idx_") && to.ends_with(".idx");
-        assert!(self.drains || is_index, "renamed {from}");
+        assert!(self.may_drain() || is_index, "renamed {from}");
         if let Some(refusal) = self.refusal(from) {
             return refusal;
         }
@@ -693,7 +727,7 @@ impl Host for &mut Disturbed {
     }
 
     fn move_unnamed(&mut self, path: &str, aside: &str) -> Result<usize, HostError> {
-        assert!(self.drains, "moved files of {path}");
+        assert!(self.may_drain(), "moved files of {path}");
         self.whole(|host| host.move_unnamed(path, aside))
     }
 

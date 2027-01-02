@@ -6,7 +6,9 @@
 
 use std::fmt;
 
+use register_core::event::RemoteName;
 use register_core::ids::{CommitId, Time};
+use register_core::plan::Run;
 use register_core::sync::sign::{Key, Made, ToSign, TreeId, message};
 
 use super::leftovers::Others;
@@ -26,6 +28,13 @@ const LOCK: &str = "lock";
 /// which a program that another thread starts at that moment has a copy.
 const ABOUT: &str = "about";
 const ABOUT_TEXT: &[u8] = b"A gitregister that waits for a signature works here.\n";
+
+/// The file in it that names the remote whose ledger is signed, and nothing else. With it and a lock on the file above the run says
+/// that it waits for the key of that remote, and that it looks for the pushes of the user when it is done there.
+const REMOTE: &str = "remote";
+
+/// More than any name of a remote has.
+const MOST_OF_NAME: u64 = 1024;
 
 /// How deep the directory of a run is gone into. Git makes one more level for its objects.
 const DEPTH: usize = 3;
@@ -147,6 +156,48 @@ impl<H: Host> Store<'_, H> {
         copied.map(|()| wanted)
     }
 
+    /// Says in the directory of a run that it waits for the key of this remote. The caller has the lock of the store still in which
+    /// it made the directory. Only a run that looks for pushes when it is done says it: another one steps back for it (model
+    /// `AutoSync`, rule 7).
+    pub fn name_remote(&mut self, wanted: &ToSign, remote: &RemoteName) -> Result<(), StoreError> {
+        let path = format!("{}/{REMOTE}", self.own(wanted));
+        let written = self
+            .host
+            .write_file_atomic(&path, remote.as_str().as_bytes());
+        if written.is_err() {
+            self.leave(wanted);
+        }
+        Ok(written?)
+    }
+
+    /// Whether another run of this clone waits for the key of this remote. The directory of a killed run has no lock, so it says
+    /// nothing, and without locks nobody can tell.
+    pub fn is_key_awaited(&mut self, remote: &RemoteName) -> Result<bool, StoreError> {
+        let entries = match self.host.list_dir(&self.signing) {
+            Ok(listing) => listing.entries,
+            Err(error) if error.is_not_found() => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            if entry.kind != EntryKind::Dir || Run::parse(&entry.name).is_none() {
+                continue;
+            }
+            let directory = format!("{}/{}", self.signing, entry.name);
+            let named = self
+                .host
+                .read_start(&format!("{directory}/{REMOTE}"), MOST_OF_NAME);
+            let is_named = match named {
+                Ok(named) => named == remote.as_str().as_bytes(),
+                Err(error) if error.is_not_found() => false,
+                Err(error) => return Err(error.into()),
+            };
+            if is_named && self.is_at_work(&directory)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn copy_to_own(&mut self, wanted: &ToSign) -> Result<(), StoreError> {
         let own = self.own(wanted);
         let lock = format!("{own}/{LOCK}");
@@ -173,21 +224,12 @@ impl<H: Host> Store<'_, H> {
     }
 
     /// Makes the commit with the user's own Git and key, and gives it when it is signed and exactly the one that was asked for.
-    /// The directory of [`Store::prepare_to_sign`] is gone afterwards, whatever came of it.
+    /// The directory of [`Store::prepare_to_sign`] stays until the caller has noted what came of it, and calls [`Store::leave`]
+    /// then: until that is noted, another run has to see that this one waits.
     ///
     /// Git can ask a person, who may take a long time: the caller has not the lock of the store meanwhile, and looks again at
     /// whatever may have changed. `waits` is called while Git still waits after [`crate::PATIENCE`].
-    pub fn sign(&mut self, wanted: ToSign, waits: &mut dyn FnMut()) -> Result<Signed, NotSigned> {
-        let signed = self.sign_in_own(&wanted, waits);
-        self.leave(&wanted);
-        signed
-    }
-
-    fn sign_in_own(
-        &mut self,
-        wanted: &ToSign,
-        waits: &mut dyn FnMut(),
-    ) -> Result<Signed, NotSigned> {
+    pub fn sign(&mut self, wanted: &ToSign, waits: &mut dyn FnMut()) -> Result<Signed, NotSigned> {
         let args = wanted.args();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let message = message();
@@ -265,8 +307,9 @@ impl<H: Host> Store<'_, H> {
         format!("{}/{}", self.signing, wanted.place.name())
     }
 
-    /// Removes the directory of a run and gives its lock back. Best effort: what stays is found by the next writer.
-    fn leave(&mut self, wanted: &ToSign) {
+    /// Removes the directory of a run and gives its lock back, also when the directory cannot be removed: the lock is what says that
+    /// the run waits. Best effort: what stays is found by the next writer.
+    pub fn leave(&mut self, wanted: &ToSign) {
         let directory = self.own(wanted);
         let _ = self.remove_own(&directory);
         let _ = self.host.unlock(&format!("{directory}/{LOCK}"));

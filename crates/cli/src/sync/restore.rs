@@ -196,6 +196,7 @@ impl Run<'_> {
                     self.say_unsigned(is_unsigned, done);
                     done.received.pushed = Some(commit.clone());
                     *back = Some(commit);
+                    self.is_taken(machine, &[name]).map_err(here)?;
                 }
                 // Somebody was faster, and the plain run takes it from there.
                 Some(End::Moved) => return Ok(None),
@@ -329,11 +330,12 @@ impl Run<'_> {
         };
         let mut refused = None;
         let mut is_unclear = false;
-        let mut now = BTreeMap::new();
+        let (mut now, mut taken) = (BTreeMap::new(), Vec::new());
         for one in lost {
             match ends.ends.get(&one.name) {
                 Some(End::Taken) => {
                     now.insert(one.id.clone(), Some(one.commit.clone()));
+                    taken.push(one.name.clone());
                     done.sent.add(one.sent.clone());
                 }
                 Some(End::Refused) => refused = refused.or(Some(one)),
@@ -343,7 +345,7 @@ impl Run<'_> {
         }
         // A purge can have come between, as with every other push of a transcript.
         let sent = brought(&changes, |name| ends.can_have(name));
-        let kept = self.keep_sessions(machine, known, &now, &sent);
+        let kept = self.keep_sessions(machine, known, &now, &sent, &taken);
         let kept = kept.map_err(Ended::here)?;
         if !kept.notes.is_empty() {
             done.notes.extend(kept.notes);

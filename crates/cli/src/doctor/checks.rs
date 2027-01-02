@@ -55,8 +55,11 @@ pub const NAMES: [&str; 14] = [
 /// The name of the line that is there only for a person who has that program.
 pub const GROK_BUILD: &str = "grok build";
 
-/// The name of the line that is there only when it cannot be told whether published commits are to be signed.
+/// The name of the line that is there only when it cannot be told whether published commits are to be signed, or with what.
 pub const SIGNING: &str = "signing";
+
+/// The name of the lines that are there only when something about a remote is not as it should be.
+pub const REMOTE: &str = "remote";
 
 pub fn ok(found: impl Into<String>) -> Outcome {
     Outcome::Ok(found.into())

@@ -147,7 +147,7 @@ impl Run<'_> {
         let now = now.filter(|(id, _)| may_keep(&base.merged, &states, &read.trees, id));
         let now = now.map(|(id, commit)| (id.clone(), Some(commit.clone())));
         let known = base.head.as_ref();
-        let kept = self.keep_sessions(machine, known, &now.collect(), &BTreeMap::new());
+        let kept = self.keep_sessions(machine, known, &now.collect(), &BTreeMap::new(), &[]);
         if kept.map_err(Ended::here)?.was_purged {
             return Err(Ended::Moved);
         }

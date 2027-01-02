@@ -65,7 +65,8 @@ pub fn command(command: &'static Command, program: &str) -> Vec<String> {
     }
     lines.push(String::new());
     lines.push("Options:".to_string());
-    lines.extend(columns(options_of(Some(command)).map(described).collect()));
+    let options = options_of(Some(command)).filter(|option| option.is_for_a_person());
+    lines.extend(columns(options.map(described).collect()));
     lines
 }
 

@@ -339,6 +339,9 @@ fn unknown_option(given: &str, command: Option<&'static Command>) -> UsageError 
     UsageError::UnknownOption {
         given: given.to_string(),
         command: command.map(|command| command.name),
-        nearest: nearest(given, options_of(command).map(|option| option.name)),
+        nearest: {
+            let options = options_of(command).filter(|option| option.is_for_a_person());
+            nearest(given, options.map(|option| option.name))
+        },
     }
 }

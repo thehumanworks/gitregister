@@ -20,7 +20,7 @@ use super::gate::{Answer, Ordered, Rests};
 use super::leaving;
 use super::publish::TRIES;
 use super::purging::{self, Look};
-use super::receive::{Asked, Outcome, Received, Run, receive};
+use super::receive::{Asked, By, Outcome, Received, Run, receive};
 use super::sent::Sent;
 use super::sessions::decide;
 use super::state::Files;
@@ -55,8 +55,6 @@ pub struct Removed {
     pub done: Synced,
     /// Why the end could not be noted in the file of the session.
     pub not_noted: Option<String>,
-    /// What is remembered of why it is not finished, unless the receiving half has noted that already.
-    stop: Option<Stop>,
 }
 
 /// What waits for `sync` at a remote.
@@ -93,7 +91,6 @@ pub fn remove(
         is_held: false,
         done: Synced::new(remote),
         not_noted: None,
-        stop: None,
     };
     let run = match run_of(machine, layout, remote, &asked) {
         Ok(run) => run,
@@ -106,21 +103,14 @@ pub fn remove(
     removed.done.signatures = std::mem::take(signatures);
     let ended = run.remove(machine, may, &mut removed);
     *signatures = std::mem::take(&mut removed.done.signatures);
-    if let Err((why, stop)) = ended {
+    if let Err((why, mut stop)) = ended {
         removed.ending = Ending::Not(why);
-        // The deletion can have ended for a reason of its own after a key that gave no signature, which stays to be remembered.
-        let of_key = signatures.refused.clone();
-        let remembered = match stop.reason {
-            Some(_) => stop.clone(),
-            None => of_key.unwrap_or_else(|| stop.clone()),
-        };
         // A look that did not come to its end says nothing of the deletion.
         let is_try = may != May::Look;
         if is_try {
-            run.remember(machine, &remembered);
+            run.remember(machine, &mut stop);
         }
         removed.done.stop(removed.done.published, stop);
-        removed.stop = Some(remembered);
         if is_try {
             note_failure(machine, layout, remote, &mut removed, asking.program);
         }
@@ -194,6 +184,10 @@ pub(super) fn finish(
             false => May::DeleteWithConsent,
         };
         let removed = remove(machine, layout, remote, &session, may, signatures, asking);
+        if signatures.back.is_some() {
+            // The run is over at this remote, and the deletion waits as before.
+            break;
+        }
         if let Some(problem) = removed.not_noted {
             return Err(problem);
         }
@@ -256,6 +250,7 @@ pub fn place(
     program: &str,
 ) -> Place {
     let asked = Asked {
+        by: By::OtherCommand,
         accept: false,
         with_heads: false,
         with_sessions: false,
@@ -276,8 +271,23 @@ fn refused(refusal: &str) -> String {
     format!("{refusal}. Until then nothing is deleted there.")
 }
 
+/// Whether a `sync` goes to a remote at all, or how it ends there ([`Run::begin`]).
+pub(super) fn begin(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    remote: &RemoteName,
+    asking: &Asking<'_>,
+) -> Result<Option<Published>, Stop> {
+    let asked = Asked {
+        is_dry: asking.is_dry,
+        ..asked(asking)
+    };
+    run_of(machine, layout, remote, &asked)?.begin(machine)
+}
+
 fn asked<'a>(asking: &Asking<'a>) -> Asked<'a> {
     Asked {
+        by: asking.by,
         accept: false,
         with_heads: false,
         with_sessions: true,
@@ -309,13 +319,7 @@ fn run_of<'a>(
 impl Removed {
     /// Adds to what a sync came to why this is not finished, unless the sync has a problem of its own. That one is the same
     /// then, or has to be solved first.
-    pub(super) fn pass_on(
-        &self,
-        machine: &mut impl Machine,
-        layout: &Layout,
-        asking: &Asking<'_>,
-        done: &mut Synced,
-    ) {
+    pub(super) fn pass_on(&self, done: &mut Synced) {
         if self.ending.is_over() || !done.is_done() {
             return;
         }
@@ -323,13 +327,6 @@ impl Removed {
             .problem
             .clone_from(&self.done.received.problem);
         done.received.words.clone_from(&self.done.received.words);
-        // A sync that finished has forgotten what was remembered before it.
-        let asked = asked(asking);
-        if let Some(stop) = &self.stop
-            && let Ok(run) = run_of(machine, layout, &self.done.received.remote, &asked)
-        {
-            run.remember(machine, stop);
-        }
     }
 }
 
@@ -346,6 +343,7 @@ fn unfinished(published: Published, outcome: Outcome) -> Unfinished {
         | Published::NotSent
         | Published::NotShared
         | Published::ShareAgain(_)
+        | Published::LeftToAnother
         | Published::NotTried => match outcome {
             // What the remote has is in the way, or a setting.
             Outcome::Unfit | Outcome::Replaced | Outcome::Missing | Outcome::Invalid => {
@@ -397,6 +395,10 @@ impl Run<'_> {
                         }
                     }
                 }
+                Err(Ended::Back(published)) => {
+                    removed.done.published = published;
+                    return Ok(());
+                }
                 Err(Ended::Stop(published, stop)) => {
                     removed.done.published = published;
                     return Err((unfinished(published, stop.outcome), stop));
@@ -408,7 +410,9 @@ impl Run<'_> {
             Ended::Busy => (Unfinished::Unreachable, Stop::busy()),
             // This clone could not make or keep the commit, and the remote is not at fault.
             Ended::NotWhole(stop) => (Unfinished::Unreachable, stop),
-            Ended::Moved | Ended::Stop(..) => (Unfinished::KeptMoving, self.kept_moving()),
+            Ended::Moved | Ended::Back(_) | Ended::Stop(..) => {
+                (Unfinished::KeptMoving, self.kept_moving())
+            }
         })
     }
 
@@ -506,10 +510,12 @@ impl Run<'_> {
         let tombstones = match &published {
             Ok(_) => Ok(()),
             Err(Ended::Stop(published, stop)) => Err(unfinished(*published, stop.outcome)),
-            Err(Ended::Moved | Ended::NotWhole(_) | Ended::Busy) => Ok(()),
+            Err(Ended::Moved | Ended::NotWhole(_) | Ended::Busy | Ended::Back(_)) => Ok(()),
         };
         let mut copy = match published {
-            Err(again @ (Ended::Moved | Ended::NotWhole(_) | Ended::Busy)) => return Err(again),
+            Err(ended @ (Ended::Moved | Ended::NotWhole(_) | Ended::Busy | Ended::Back(_))) => {
+                return Err(ended);
+            }
             Ok(_) if !has_ref => return Err(Ended::Moved),
             published => published,
         };

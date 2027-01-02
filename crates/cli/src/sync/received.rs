@@ -59,9 +59,23 @@ impl Outcome {
     }
 }
 
+/// Who a run works for. It decides what the run asks, and what it makes of a failure that is remembered (ARCHITECTURE section
+/// 5.5, "Auto"; model `AutoSync`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    /// A person who typed `sync`. Nothing that is remembered and no other run turns it away.
+    Person,
+    /// Nobody: a `sync` that a hook started, or a further round of any `sync`.
+    Nobody,
+    /// A person who typed another command, such as `fetch` or `purge`. It looks for no pushes when it is done, so no `sync`
+    /// steps back for it, and it does not take away what a `sync` remembered of a key or of a push.
+    OtherCommand,
+}
+
 /// What a command asks of the receiving half.
 #[derive(Debug, Clone, Copy)]
 pub struct Asked<'a> {
+    pub by: By,
     /// Whether the user takes a replaced or missing history as the new start.
     pub accept: bool,
     /// Whether the look asks for the branches and tags of the remote too.

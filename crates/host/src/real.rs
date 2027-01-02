@@ -13,7 +13,7 @@ use register_core::sync::transport::Operation;
 
 use crate::code_commands::{InOwn, OfSignature};
 use crate::discover::Asked;
-use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
+use crate::environment::{Environment, OWN_GIT, git_dir_option, keep_ssh_quiet, store_options};
 use crate::forge::{self, Bounds};
 use crate::process::{Ended, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
 use crate::reader::{Question, Readers};
@@ -44,6 +44,8 @@ pub struct RealHost {
     patience: Duration,
     /// How long the command has waited for others. None when no person typed it.
     waits: Option<Waits>,
+    /// Whether the configuration names no command for ssh, so that ssh can be told to ask nothing.
+    keeps_ssh_quiet: bool,
 }
 
 impl RealHost {
@@ -65,6 +67,7 @@ impl RealHost {
             readers: Readers::default(),
             patience: PATIENCE,
             waits: (mode == Mode::Foreground).then(Waits::default),
+            keeps_ssh_quiet: false,
         }
     }
 
@@ -145,6 +148,22 @@ impl RealHost {
         self.end_readers();
         let mut waited = counted(self.waits.as_mut(), tell);
         store::ensure(&git, &layout, &self.environment, &mut waited)
+    }
+
+    /// Whether nobody is asked or told anything from now on. A command that a person typed can have a part that nobody waits for.
+    pub fn ask_nobody(&mut self, is_so: bool) {
+        let mode = match is_so {
+            true => Mode::Background,
+            false => Mode::Foreground,
+        };
+        self.environment.set_mode(mode);
+        self.waits = (!is_so).then(|| self.waits.take().unwrap_or_default());
+    }
+
+    /// Whether ssh is told to ask nothing where nobody is asked. That needs a command for it, which wins over the one of the
+    /// configuration, so whoever says yes has seen that there is none.
+    pub fn keep_ssh_quiet(&mut self, is_so: bool) {
+        self.keeps_ssh_quiet = is_so;
     }
 
     /// How long the command has waited for others. None when no person typed it, so that nobody is told.
@@ -356,6 +375,9 @@ impl RealHost {
                 match (transport, of_signature) {
                     (Some(operation), _) => {
                         environment.for_transport(&mut command, operation, &layout);
+                        if self.keeps_ssh_quiet && environment.lets_ssh_ask() {
+                            keep_ssh_quiet(&mut command);
+                        }
                     }
                     (None, Some(OfSignature::Make(at, run))) => {
                         // It is not lent the lock of the store, where it writes nothing: a key can wait for a person.

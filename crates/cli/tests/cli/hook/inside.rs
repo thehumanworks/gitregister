@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use register_host::fake::{Call, FakeHost};
-use register_host::{GitVersion, Host, Mode, RealHost, Repo};
+use register_host::{GitVersion, Host, Mode, Output, RealHost, Repo};
 
 use super::{AGENT, input, write_program};
 use crate::machines::{With, Writes, fake, layout, printed};
@@ -16,7 +16,7 @@ use crate::support::plain_env;
 use crate::{Fixture, run_on};
 
 /// A machine at a fixed time with a register, on which Claude Code commits.
-fn machine(writes: Writes) -> With<FakeHost> {
+pub(super) fn machine(writes: Writes) -> With<FakeHost> {
     let mut host = FakeHost::new();
     host.now = 1_800_000_000_123_456_789;
     host.write_file_atomic(
@@ -30,11 +30,22 @@ fn machine(writes: Writes) -> With<FakeHost> {
         .collect();
     With {
         writes,
+        // Git has no setting of gitregister, and says so with this status.
+        instead: vec![("config --get-regexp", settings(1, ""))],
         ..fake(host, Ok(layout()))
     }
 }
 
-fn run(machine: &mut With<FakeHost>, arguments: &[&str]) {
+/// What Git answers to the question for the settings of the remotes.
+pub(super) fn settings(status: i32, printed: &str) -> Output {
+    Output {
+        status,
+        stdout: printed.into(),
+        stderr: Vec::new(),
+    }
+}
+
+pub(super) fn run(machine: &mut With<FakeHost>, arguments: &[&str]) {
     let ran = run_on(&[&["hook"], arguments].concat(), machine);
     assert_eq!(
         (ran.status, &*ran.out, &*ran.err),
@@ -44,12 +55,12 @@ fn run(machine: &mut With<FakeHost>, arguments: &[&str]) {
 }
 
 /// The name of the event with this number, of this process and this time.
-fn name(number: u32) -> String {
+pub(super) fn name(number: u32) -> String {
     let process = std::process::id();
     format!("/code/.git/register/events/01800000000123456789-{process:010}-{number:06}")
 }
 
-fn log(machine: &With<FakeHost>) -> &str {
+pub(super) fn log(machine: &With<FakeHost>) -> &str {
     let log = machine.host.file("/code/.git/register/log");
     std::str::from_utf8(log.unwrap_or_default()).unwrap()
 }
@@ -352,6 +363,7 @@ fn the_drain_works_on_the_repository_of_the_hook() {
             writes: Writes::Kept,
             input: Box::new(io::Cursor::new(given)),
             ticks: (0, Cell::new(0)),
+            pusher: None,
         };
         let place = {
             let directory = if cwd == "/" {

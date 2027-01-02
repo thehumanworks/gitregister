@@ -80,6 +80,13 @@ pub enum Required {
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Key(Option<String>);
 
+impl Key {
+    /// Whether the settings say which key it is, or whose. Otherwise Git has to find one by itself.
+    pub fn is_named(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 /// Without the key, because it can name a person.
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

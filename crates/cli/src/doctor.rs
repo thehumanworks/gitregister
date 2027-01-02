@@ -3,6 +3,7 @@
 mod checks;
 mod facts;
 mod hooks;
+mod remotes;
 
 use register_core::json::Json;
 use register_render::terminal::{Colour, Safe};

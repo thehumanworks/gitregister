@@ -14,7 +14,8 @@ use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::json::Json;
 use register_core::ledger::Ledger;
 use register_core::record::Record;
-use register_core::sync::{Parsed, RemoteError, Trusted};
+use register_core::sync::transport::RemoteRef;
+use register_core::sync::{Parsed, Reason, RemoteError, Trusted};
 use register_kernel::names::LEDGER_REF;
 
 use crate::disturbed::Disturbed;
@@ -108,6 +109,15 @@ impl Pair {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Leaves a failure of this kind as an earlier run would, and gives its bytes.
+    fn remember(&self, reason: Reason) -> Vec<u8> {
+        let error = RemoteError::new(Time::new(1).unwrap(), reason).about(RemoteRef::ledger());
+        let bytes = error.encode().unwrap();
+        fs::create_dir_all(format!("{}/state/remotes/origin", self.here.register())).unwrap();
+        fs::write(self.error_path(), &bytes).unwrap();
+        bytes
     }
 
     /// The commit that the store keeps as the ledger of `origin`.

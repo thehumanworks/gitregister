@@ -19,20 +19,17 @@ pub enum Name {
     Trusted,
     /// Why the last run did not finish.
     Error,
-    /// That a push to the remote was attempted, and no sync has run since.
-    Pushed,
 }
 
 impl Name {
     /// All of them.
-    const ALL: [Name; 4] = [Name::Consent, Name::Trusted, Name::Error, Name::Pushed];
+    const ALL: [Name; 3] = [Name::Consent, Name::Trusted, Name::Error];
 
     fn as_str(self) -> &'static str {
         match self {
             Name::Consent => "consent",
             Name::Trusted => "trusted",
             Name::Error => "error",
-            Name::Pushed => "pushed",
         }
     }
 }

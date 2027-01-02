@@ -3,6 +3,7 @@
 use std::fs;
 
 use register_core::ids::SnapshotId;
+use register_core::sync::Reason;
 
 use super::*;
 use crate::copy;
@@ -32,8 +33,7 @@ fn interrupt_everywhere(is_first: bool, fault: Fault, words: [&str; 2]) {
         pair.fetch(0);
     }
     // Something that was not done is remembered, and is over then.
-    fs::create_dir_all(format!("{}/state/remotes/origin", pair.here.register())).unwrap();
-    fs::write(pair.error_path(), "x").unwrap();
+    pair.remember(Reason::Missing);
     // Git runs without an end when its input stops inside the line with the second parent. So there are enough records for
     // the half of the input to be among them.
     let mut records = vec![link(1, 1, 0), tombstone(1, None)];

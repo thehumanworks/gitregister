@@ -181,6 +181,30 @@ fn the_key_is_the_users_own() {
     assert_eq!(key(&[name, email, signing(b"")]), "-S");
 }
 
+// REQ-INST-003, REQ-LEDGER-004: whether the settings name a key, or a person whose key it is. `doctor` says so when they do not.
+#[test]
+fn a_key_that_no_setting_names_is_told_apart() {
+    let person = [("user.name", "A"), ("user.email", "a@b")];
+    let cases: [(&[(&str, &str)], bool); 7] = [
+        (&[], false),
+        (&person, true),
+        (&person[..1], false),
+        (&[("user.signingkey", "K")], true),
+        (&[("user.signingkey", "")], false),
+        (&[person[0], person[1], ("gpg.format", "ssh")], false),
+        (&[("gpg.format", "ssh"), ("user.signingkey", "K")], true),
+    ];
+    for (entries, is_named) in cases {
+        let entries = entries
+            .iter()
+            .map(|(key, value)| (*key, Some(value.as_bytes())));
+        let entries: Vec<Entry<'_>> = entries.collect();
+        let printed = printed(&entries);
+        let key = Settings::read(&printed).key();
+        assert_eq!(key.is_named(), is_named, "{entries:?}");
+    }
+}
+
 fn id(digit: char, length: usize) -> String {
     digit.to_string().repeat(length)
 }

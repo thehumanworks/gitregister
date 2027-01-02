@@ -27,8 +27,9 @@ fn rewrite(code: &str, how: &str, pairs: &[(String, String)]) -> String {
     )
 }
 
+/// The `pushed` event of a push that a real Git makes.
 fn pushed(remote: &str) -> String {
-    format!("{{\"remote\":\"{remote}\",\"t\":\"pushed\",\"v\":1}}")
+    format!("{{\"pusher\":ID,\"remote\":\"{remote}\",\"t\":\"pushed\",\"v\":1}}")
 }
 
 // REQ-CAPTURE-009, REQ-CAPTURE-001, REQ-CAPTURE-002: the commit, where it was made, and who made it.
@@ -416,7 +417,9 @@ fn the_address_of_a_push_goes_nowhere() {
     wired.hook(&["pre-push", "origin", "--help"], &[]);
     wired.hook(&["pre-push", "origin", "-C"], &[]);
     let events = wired.events();
-    assert_eq!(timeless(&events), ["origin"; 3].map(pushed));
+    // No Git called these, so none is named.
+    let expected = "{\"remote\":\"origin\",\"t\":\"pushed\",\"v\":1}";
+    assert_eq!(timeless(&events), [expected; 3]);
     assert!(
         !events
             .iter()
@@ -445,6 +448,8 @@ fn a_hook_runs_git_once_or_twice() {
     let find = "rev-parse --path-format=absolute --is-bare-repository --show-object-format --git-common-dir --git-dir --show-toplevel";
     let find_with_head = &find.replace("--git-dir ", "--git-dir HEAD ");
     let ask = &format!("--git-dir={code}/.git config --get --type=bool register.trailer");
+    let keys = r"^(register\..*\.(share|fetch|commits|auto)|remote\..*)$|^(register\.sign|commit\.gpgsign|user\.(signingkey|name|email)|gpg\.format)$|^core\.sshcommand$";
+    let remotes = &format!("--git-dir={code}/.git config --get-regexp -z {keys}");
     fs::write(format!("{code}/.git/COMMIT_EDITMSG"), "one\n").unwrap();
     let message = ["prepare-commit-msg", ".git/COMMIT_EDITMSG", "message"];
     let agent = [&AGENT[..], &[("GIT_EDITOR", ":")]].concat();
@@ -458,7 +463,12 @@ fn a_hook_runs_git_once_or_twice() {
     let cases: [Case; 14] = [
         (&["post-commit"], &AGENT, b"", &[find_with_head]),
         (&["post-rewrite", "amend"], &[], &pair, &[find]),
-        (&["pre-push", "origin", "../bare"], &[], b"", &[find]),
+        (
+            &["pre-push", "origin", "../bare"],
+            &[],
+            b"",
+            &[find, remotes],
+        ),
         (&["pre-push", "../bare", "../bare"], &[], b"", &[]),
         (&message, &agent, b"", &[find, ask]),
         (&message, &quiet, b"", &[]),

@@ -3,11 +3,11 @@
 use register_core::ids::Time;
 use register_core::sync::receive::Last;
 use register_core::sync::transport::{Remote, RemoteRef, shown_url};
-use register_core::sync::{Places, Reason, RemoteError, words};
+use register_core::sync::{Places, Reason, RemoteError, Success, words};
 use register_host::transport::{Transport, TransportError, Words};
 use register_host::{HostError, StoreError};
 
-use super::receive::{Asked, Outcome, Run};
+use super::receive::{Asked, By, Outcome, Run};
 use super::state::Name;
 use crate::advice;
 use crate::machine::Machine;
@@ -16,7 +16,7 @@ use crate::machine::Machine;
 #[derive(Clone)]
 pub struct Stop {
     pub outcome: Outcome,
-    /// What is remembered about it, when the reason stays until somebody acts.
+    /// What is still to be remembered about it, when the reason stays until somebody acts.
     pub reason: Option<Reason>,
     pub problem: String,
     /// What the remote or Git said, or the sentence in the place of it.
@@ -61,18 +61,58 @@ impl Stop {
 }
 
 impl Run<'_> {
-    /// The remote is done, so what was remembered about it is over.
-    pub(super) fn finish(&self, machine: &mut impl Machine) -> Result<(), Stop> {
-        let removed = self.files.remove(machine, Name::Error);
-        removed.map(|_| ()).map_err(|error| self.of_host(error))
+    /// Removes what is remembered of a failure that this success disproves. The caller has the lock in which it notes the
+    /// success, so that what another run writes after it stays (model `AutoSync`, rule 9). A command that is no `sync` leaves
+    /// alone what was remembered of the key and of a push.
+    pub(super) fn disproved(
+        &self,
+        machine: &mut impl Machine,
+        success: &Success<'_>,
+    ) -> Result<(), Stop> {
+        let is_of_sync = !matches!(success, Success::Received);
+        if self.asked.is_dry || (is_of_sync && self.asked.by == By::OtherCommand) {
+            return Ok(());
+        }
+        let of_host = |error| self.of_host(error);
+        let file = self.files.read(machine, Name::Error).map_err(of_host)?;
+        if file.is_some_and(|file| RemoteError::is_over(&file, success)) {
+            self.files.remove(machine, Name::Error).map_err(of_host)?;
+        }
+        Ok(())
     }
 
-    /// Notes why the remote is not done, for `status` and for the next automatic run. The command says it now, so nothing
-    /// more is said when the note cannot be written.
-    pub(super) fn remember(&self, machine: &mut impl Machine, stop: &Stop) {
-        let (Some(reason), Ok(at)) = (stop.reason, self.now(machine)) else {
+    /// The same for a push of these refs that was just taken, for a caller that notes nothing else about it and so has no lock.
+    pub(super) fn is_taken(
+        &self,
+        machine: &mut impl Machine,
+        names: &[RemoteRef],
+    ) -> Result<(), Stop> {
+        self.lock(machine)?;
+        let disproved = self.disproved(machine, &Success::Taken(names));
+        let _ = machine.unlock(&self.layout.lock());
+        disproved
+    }
+
+    /// Notes why the remote is not done, for `status` and for the next automatic run, in a hold of the lock of its own. When it
+    /// does not get the lock nothing is remembered, and the next run meets the same failure.
+    pub(super) fn remember(&self, machine: &mut impl Machine, stop: &mut Stop) {
+        if stop.reason.is_some() && self.lock(machine).is_ok() {
+            self.remember_locked(machine, stop);
+            let _ = machine.unlock(&self.layout.lock());
+        }
+    }
+
+    /// The same for a caller that has the lock. It is written once, by the run that failed, and not over a failure that says
+    /// more to the automatic run (FORMATS section 6). The command says it now, so nothing more is said when the note cannot be
+    /// written.
+    pub(super) fn remember_locked(&self, machine: &mut impl Machine, stop: &mut Stop) {
+        let (Some(reason), Ok(at)) = (stop.reason.take(), self.now(machine)) else {
             return;
         };
+        let file = self.files.read(machine, Name::Error);
+        if !file.is_ok_and(|file| RemoteError::is_kept(reason, file.as_deref())) {
+            return;
+        }
         let mut error = RemoteError::new(at, reason).about(stop.about.clone());
         if let Some(url) = &stop.url {
             error = error.at_url(url);

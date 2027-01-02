@@ -1,7 +1,7 @@
 //! The newest line of the log.
 
 use register_adapters::Moment;
-use register_host::log::MAX_LOG_BYTES;
+use register_host::log::{MAX_LOG_BYTES, Synced};
 use register_host::{Host, HostError};
 
 /// How much of the log is read. It can be a little over its limit when two processes write at once.
@@ -51,11 +51,13 @@ fn failure(line: &[u8]) -> Option<Failure> {
         let is_word = (1..=MAX_WORD).contains(&word.len()) && word.bytes().all(is_name);
         is_word.then(|| word.to_string())
     };
-    Some(Failure {
+    let failure = Failure {
         time,
         operation: word()?,
         kind: word()?,
-    })
+    };
+    // The sync that follows a push has a line when it did all that it should too.
+    (!Synced::is_good_word(&failure.kind)).then_some(failure)
 }
 
 #[cfg(test)]
@@ -92,6 +94,18 @@ mod tests {
         assert_eq!(found(Some(&format!("{two}17664")), None), newest);
         assert_eq!(found(Some(&format!("{two}1766430009 drain")), None), newest);
         assert_eq!(found(None, None), None);
+    }
+
+    // REQ-QUERY-009, REQ-SYNC-008: a sync that follows a push has a line also when nothing went wrong.
+    #[test]
+    fn a_sync_that_ended_well_is_no_failure() {
+        for good in ["done", "nothing-to-send", "not-shared", "left-to-another"] {
+            let log = format!("1766430001 drain io os=28\n1766430002 auto-sync {good}\n");
+            let failed = is("2025-12-22T19:00:01Z", "drain", "io");
+            assert_eq!(found(Some(&log), None), failed, "{good}");
+        }
+        let failed = is("2025-12-22T19:00:02Z", "auto-sync", "refused");
+        assert_eq!(found(Some("1766430002 auto-sync refused\n"), None), failed);
     }
 
     // REQ-NFR-006: nothing but the three words, and no line that does not have them.

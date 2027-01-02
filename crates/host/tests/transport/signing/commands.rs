@@ -66,6 +66,16 @@ fn the_commands_about_a_signature_have_these_variables() {
         ("GIT_TRACE2_EVENT", "2"),
     ]);
     let mut a = field.open_with(&code, &given);
+    // For a person who typed the command the program is theirs.
+    a.host.ask_nobody(false);
+    let first = a.commit(&[("first", "1\n")], &[]);
+    let asked = a.prepared(&first, Some(&first), named(&key));
+    a.sign(asked).unwrap();
+    let of_person = variables(&field, "commit-tree");
+    assert!(of_person.contains(&"SSH_ASKPASS=/ask".to_string()));
+    let asks_nobody = |line: &String| line.contains("PROMPT") || line.starts_with("GIT_ASKPASS");
+    assert!(!of_person.iter().any(asks_nobody), "{of_person:?}");
+    a.host.ask_nobody(true);
     let one = a.commit(&[("one", "1\n")], &[]);
     let asked = a.prepared(&one, Some(&one), named(&key));
     let (own, tree) = (a.own(&asked), asked.tree.clone());
@@ -77,6 +87,7 @@ fn the_commands_about_a_signature_have_these_variables() {
     let own_objects = format!("GIT_OBJECT_DIRECTORY={own}");
     let both = [
         "GITREGISTER_OWN_GIT=1",
+        "GIT_ASKPASS=false",
         "GIT_CONFIG_COUNT=1",
         "GIT_CONFIG_KEY_0=core.fsmonitor",
         "GIT_CONFIG_VALUE_0=false",
@@ -87,7 +98,11 @@ fn the_commands_about_a_signature_have_these_variables() {
         "GIT_TRACE2=0",
         "GIT_TRACE2_EVENT=0",
         "GIT_TRACE2_PERF=0",
+        "SSH_ASKPASS_REQUIRE=force",
     ];
+    // Nobody watches these commands, so the program that would ask for a password is one that fails.
+    let mut user = user;
+    user[4].1 = "false";
     let of_user = user.map(|(name, value)| format!("{name}={value}"));
     let sorted = |lines: &[&[&str]]| {
         let mut lines: Vec<String> = lines.concat().iter().map(|line| line.to_string()).collect();
@@ -138,6 +153,7 @@ fn the_commands_about_a_signature_have_these_variables() {
     // The three on the store: without anything of the user, and one of them alone sees the store beside the directory.
     let of_store = [
         "GITREGISTER_OWN_GIT=1",
+        "GIT_ASKPASS=false",
         "GIT_ATTR_NOSYSTEM=1",
         "GIT_CONFIG_COUNT=1",
         "GIT_CONFIG_GLOBAL=/dev/null",
@@ -146,6 +162,7 @@ fn the_commands_about_a_signature_have_these_variables() {
         "GIT_NO_LAZY_FETCH=1",
         "GIT_NO_REPLACE_OBJECTS=1",
         "GIT_TERMINAL_PROMPT=0",
+        "SSH_ASKPASS_REQUIRE=force",
     ];
     let user = user.map(|(name, value)| format!("{name}={value}"));
     let user: Vec<&str> = user.iter().map(String::as_str).collect();

@@ -1,4 +1,4 @@
-//! The log: one line for each failure, in `register/log`, for `status` and `doctor`.
+//! The log: one line for each failure, and for each sync that nobody typed, in `register/log`, for `status` and `doctor`.
 //!
 //! An entry has no place for text that was read from somewhere (REQ-NFR-006). It is made of the time, a
 //! name written in the source code, a kind out of a closed set, numbers, and IDs that are hex digits. So
@@ -40,7 +40,7 @@ const MAX_PARTS: usize = 8;
 /// The most characters of a name that a line shows.
 const MAX_NAME: usize = 32;
 
-/// What went wrong.
+/// What went wrong, or how a sync ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// There is no usable Git: none, too old, or not one that can be recognised.
@@ -91,6 +91,71 @@ pub enum Kind {
     Stalled,
     /// The file that says which format the ledger has could not be read.
     Format,
+    /// How a sync that nobody typed ended at a remote.
+    Synced(Synced),
+}
+
+/// How the sending half of a sync ended at a remote (FORMATS section 8, `sync`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Synced {
+    Done,
+    NothingToSend,
+    NotShared,
+    ShareAgain,
+    NotTried,
+    NotSigned,
+    Refused,
+    KeptMoving,
+    Unreachable,
+    Unfit,
+    LeftToAnother,
+}
+
+impl Synced {
+    const ALL: [Synced; 11] = [
+        Synced::Done,
+        Synced::NothingToSend,
+        Synced::NotShared,
+        Synced::ShareAgain,
+        Synced::NotTried,
+        Synced::NotSigned,
+        Synced::Refused,
+        Synced::KeptMoving,
+        Synced::Unreachable,
+        Synced::Unfit,
+        Synced::LeftToAnother,
+    ];
+
+    /// The word for it in a line, which has no spaces.
+    fn as_str(self) -> &'static str {
+        match self {
+            Synced::Done => "done",
+            Synced::NothingToSend => "nothing-to-send",
+            Synced::NotShared => "not-shared",
+            Synced::ShareAgain => "share-again",
+            Synced::NotTried => "not-tried",
+            Synced::NotSigned => "not-signed",
+            Synced::Refused => "refused",
+            Synced::KeptMoving => "kept-moving",
+            Synced::Unreachable => "unreachable",
+            Synced::Unfit => "unfit",
+            Synced::LeftToAnother => "left-to-another",
+        }
+    }
+
+    /// Whether nothing went wrong.
+    fn is_good(self) -> bool {
+        matches!(
+            self,
+            Synced::Done | Synced::NothingToSend | Synced::NotShared | Synced::LeftToAnother
+        )
+    }
+
+    /// Whether this word of a line says that a sync did what it should. No failure has one of these words.
+    pub fn is_good_word(word: &str) -> bool {
+        let mut good = Synced::ALL.into_iter().filter(|one| one.is_good());
+        good.any(|one| one.as_str() == word)
+    }
 }
 
 impl Kind {
@@ -121,6 +186,7 @@ impl Kind {
             Kind::Parts => "parts",
             Kind::Stalled => "stalled",
             Kind::Format => "format",
+            Kind::Synced(synced) => synced.as_str(),
         }
     }
 }
@@ -159,7 +225,7 @@ pub enum Id {
     Snapshot(SnapshotId),
 }
 
-/// One failure.
+/// One line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     operation: &'static str,

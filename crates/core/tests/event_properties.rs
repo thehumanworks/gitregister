@@ -5,8 +5,8 @@ mod support;
 use std::collections::BTreeMap;
 
 use register_core::event::{
-    AbsolutePath, Body, Commit, Event, EventName, Pairs, Parsed, Phase, Pushed, RemoteName,
-    Rewrite, Session, parse,
+    AbsolutePath, Body, Commit, Event, EventName, Pairs, Parsed, Phase, ProcessId, Pushed,
+    RemoteName, Rewrite, Session, parse,
 };
 use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::marker::Markers;
@@ -93,6 +93,7 @@ fn body(rng: &mut Rng, size: usize) -> Body {
         _ => Body::Pushed(Pushed {
             at,
             remote: RemoteName::new(&word(rng, &['a', 'Z', '0', '_'], 64)).unwrap(),
+            pusher: u32::try_from(rng.below(3)).ok().and_then(ProcessId::new),
         }),
     }
 }

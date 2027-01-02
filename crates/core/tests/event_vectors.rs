@@ -111,6 +111,9 @@ fn assert_says(event: &Event, value: &Json, note: &str) {
         }
         Body::Pushed(pushed) => {
             assert_eq!(pushed.remote.as_str(), field(value, "remote"), "{note}");
+            let pusher = pushed.pusher.map(|id| u64::from(id.get()));
+            let stated = value.get("pusher").map(|_| number(value, "pusher"));
+            assert_eq!(pusher, stated, "{note}");
             ("pushed", pushed.at)
         }
     };

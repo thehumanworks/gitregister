@@ -3,7 +3,8 @@
 use std::io::{Read, Write, stderr, stdin};
 use std::time::Duration;
 
-use register_host::{HookPlace, Host, HostError, Layout, RealHost, Waits, random_bytes};
+use register_core::event::ProcessId;
+use register_host::{HookPlace, Host, HostError, Layout, RealHost, Waits, processes, random_bytes};
 
 use crate::place::say_wait;
 
@@ -53,6 +54,18 @@ pub trait Machine: Host + Sized {
     fn waits(&mut self) -> Option<&mut Waits> {
         None
     }
+    /// Whether nobody is asked or told anything from now on, because nobody waits for what the command does.
+    fn ask_nobody(&mut self, _is_so: bool) {}
+    /// Whether ssh is told to ask nothing then. The caller has seen that the configuration names no command for it.
+    fn keep_ssh_quiet(&mut self, _is_so: bool) {}
+    /// The Git that pushes, for its hook `pre-push`. None when it cannot be found.
+    fn pushing_git(&mut self) -> Option<ProcessId> {
+        None
+    }
+    /// Whether a process still runs. None when nobody can tell.
+    fn is_running(&mut self, _id: ProcessId) -> Option<bool> {
+        None
+    }
 }
 
 impl Machine for RealHost {
@@ -88,5 +101,21 @@ impl Machine for RealHost {
 
     fn waits(&mut self) -> Option<&mut Waits> {
         RealHost::waits(self)
+    }
+
+    fn ask_nobody(&mut self, is_so: bool) {
+        RealHost::ask_nobody(self, is_so);
+    }
+
+    fn keep_ssh_quiet(&mut self, is_so: bool) {
+        RealHost::keep_ssh_quiet(self, is_so);
+    }
+
+    fn pushing_git(&mut self) -> Option<ProcessId> {
+        processes::pushing_git(self, std::process::id())
+    }
+
+    fn is_running(&mut self, id: ProcessId) -> Option<bool> {
+        processes::is_running(self, id)
     }
 }

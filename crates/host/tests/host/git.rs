@@ -368,6 +368,15 @@ fn a_background_host_never_asks_and_every_host_forbids_fetching() {
             let has = |line: &str| seen.iter().any(|seen| seen == line);
             assert!(has("GIT_NO_LAZY_FETCH=1") && has("GIT_NO_REPLACE_OBJECTS=1"));
             assert_eq!(has("GIT_TERMINAL_PROMPT=0"), !asks, "{mode:?} {repo:?}");
+            // Git asks these before the terminal, whatever `GIT_TERMINAL_PROMPT` says.
+            for (name, value) in [
+                ("GIT_ASKPASS", "false"),
+                ("SSH_ASKPASS", "false"),
+                ("SSH_ASKPASS_REQUIRE", "force"),
+                ("GCM_INTERACTIVE", "never"),
+            ] {
+                assert_eq!(has(&format!("{name}={value}")), !asks, "{mode:?} {name}");
+            }
             if repo == Repo::Store {
                 assert!(has("GIT_CONFIG_NOSYSTEM=1") && has("GIT_CONFIG_GLOBAL=/dev/null"));
             }

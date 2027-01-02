@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use register_core::event::{
-    AbsolutePath, Body, Commit, Event, EventError, EventName, Pairs, Parsed, Phase, Pushed,
-    RemoteName, Rewrite, Session, is_local_type, parse, rewrites,
+    AbsolutePath, Body, Commit, Event, EventError, EventName, Pairs, Parsed, Phase, ProcessId,
+    Pushed, RemoteName, Rewrite, Session, is_local_type, parse, rewrites,
 };
 use register_core::ids::{CommitId, SessionKey, Time};
 use register_core::marker::Markers;
@@ -57,6 +57,7 @@ fn examples() -> [(&'static str, Body); 4] {
     let pushed = Pushed {
         at: at(),
         remote: RemoteName::new("origin").unwrap(),
+        pusher: None,
     };
     [
         (COMMIT, Body::Commit(commit_event)),
@@ -74,6 +75,33 @@ fn each_event_has_the_bytes_of_the_format_and_is_read_back() {
         assert_eq!(std::str::from_utf8(event.encode()).unwrap(), text);
         assert_eq!(event.body(), &body);
         assert_eq!(parse(text.as_bytes()), Ok(Parsed::Known(event)));
+    }
+}
+
+// REQ-CAPTURE-009, REQ-SYNC-008
+#[test]
+fn a_push_names_the_git_that_pushes_when_that_is_known() {
+    let with = |id: &str| {
+        with(
+            PUSHED,
+            ",\"remote\"",
+            &format!(",\"pusher\":{id},\"remote\""),
+        )
+    };
+    for (id, text) in [(1, "1"), (4711, "4711"), (u32::MAX, "4294967295")] {
+        let pushed = Pushed {
+            at: at(),
+            remote: RemoteName::new("origin").unwrap(),
+            pusher: ProcessId::new(id),
+        };
+        let event = Event::new(Body::Pushed(pushed)).unwrap();
+        let text = with(text);
+        assert_eq!(std::str::from_utf8(event.encode()).unwrap(), text);
+        assert_eq!(parse(text.as_bytes()), Ok(Parsed::Known(event)));
+    }
+    for bad in ["0", "4294967296", "\"4711\"", "null", "true"] {
+        let read = parse(with(bad).as_bytes());
+        assert!(read.is_err(), "{bad}: {read:?}");
     }
 }
 

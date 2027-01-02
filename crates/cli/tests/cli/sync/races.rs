@@ -244,9 +244,11 @@ fn what_was_taken_counts_when_the_rest_is_stopped() {
 fn the_marker_of_a_push_goes_when_the_remote_is_done() {
     let two = Two::sharing("all", gits()[0].clone());
     two.sync(&two.a, &[], 0);
-    let marker = format!("{}/state/remotes/origin/pushed", two.a.register());
-    let is_there = || fs::exists(&marker).unwrap();
-    fs::write(&marker, "x").unwrap();
+    // Of a push of long ago, whose process nobody found.
+    let name = crate::drain::name(1);
+    let marker = "{\"at\":1700000000,\"remote\":\"origin\",\"t\":\"pushed\",\"v\":1}";
+    two.a.queue_bytes(&name, marker.as_bytes());
+    let is_there = || two.a.queued() == [name.as_str()];
     two.a.did("codex:1", "one", 1, "HEAD");
     two.sync(&two.a, &["--dry-run"], 0);
     two.hook("pre-receive", "exit 1");

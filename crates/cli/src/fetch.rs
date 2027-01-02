@@ -10,7 +10,7 @@ use crate::advice;
 use crate::machine::Machine;
 use crate::output::{Answer, Status};
 use crate::place::{StoreState, enter, still_there, store_state};
-use crate::sync::receive::{Asked, Received, receive};
+use crate::sync::receive::{Asked, By, Received, receive};
 use crate::sync::settings::{self, Key, Settings};
 use crate::sync::synced::{Asking, Wish};
 use crate::sync::view;
@@ -78,6 +78,7 @@ fn fetch(
     }
 
     let asked = Asked {
+        by: By::OtherCommand,
         accept: false,
         with_heads: false,
         // A tombstone that arrives has to know whether the transcript is there too, from the same answer.
@@ -88,6 +89,7 @@ fn fetch(
         before: Some(&before),
     };
     let asking = Asking {
+        by: By::OtherCommand,
         wish: Wish::Plain,
         is_dry: false,
         limits,

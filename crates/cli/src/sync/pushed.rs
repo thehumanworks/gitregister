@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use register_core::ids::{CommitId, SessionId};
 use register_core::plan::{Draft, StorePlan, Word};
-use register_core::sync::Reason;
 use register_core::sync::transport::{Answer, Ask, Change, Remote, RemoteRef};
+use register_core::sync::{Reason, Success};
 use register_host::transport::{
     End, NoAnswer, Pushed, Transport, TransportError, is_partial_clone,
 };
@@ -371,18 +371,22 @@ impl Run<'_> {
     /// Notes in the store what the refs of these sessions on the remote are now. There is none for one without a commit.
     /// `known` is the ledger of this clone that they were chosen from. A session that was purged since is not kept. `sent` are the
     /// commits that this run sent and that the remote has or can have: when such a session was purged, its file says that.
+    /// `taken` are the refs of which the remote took a push just now.
     pub(super) fn keep_sessions(
         &self,
         machine: &mut impl Machine,
         known: Option<&CommitId>,
         now: &BTreeMap<SessionId, Option<CommitId>>,
         sent: &BTreeMap<SessionId, CommitId>,
+        taken: &[RemoteRef],
     ) -> Result<Kept, Stop> {
         if (now.is_empty() && sent.is_empty()) || self.asked.is_dry {
             return Ok(Kept::default());
         }
         let lock = self.lock(machine)?;
+        let disproved = self.disproved(machine, &Success::Taken(taken));
         let kept = self.keep_locked(machine, known, now, sent, lock);
+        let kept = kept.and_then(|kept| disproved.map(|()| kept));
         let _ = machine.unlock(&self.layout.lock());
         kept
     }

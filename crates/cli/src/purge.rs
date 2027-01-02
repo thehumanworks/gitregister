@@ -18,6 +18,7 @@ use crate::machine::Machine;
 use crate::named;
 use crate::output::Answer;
 use crate::place::{StoreState, enter, still_there, store_state, take_lock};
+use crate::sync::receive::By;
 use crate::sync::removal::{self, May, Removed};
 use crate::sync::synced::{Asking, Signatures, Wish};
 use here::Here;
@@ -110,6 +111,7 @@ fn purge(
             let _ = machine.unlock(&layout.lock());
             still_there(machine, program)?;
             let asking = Asking {
+                by: By::OtherCommand,
                 wish: Wish::Plain,
                 is_dry: false,
                 limits,

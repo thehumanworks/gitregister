@@ -15,12 +15,12 @@ use register_core::ledger::{Ledger, TreeProblem};
 use register_core::plan::{Moves, StorePlan, Word};
 use register_core::sync::receive::{Decision, Facts, Last, decide};
 use register_core::sync::transport::{Ask, RemoteRef, Seen};
-use register_core::sync::{Trusted, arrived, cut_words, new_conflicts};
+use register_core::sync::{Success, Trusted, arrived, cut_words, new_conflicts};
 use register_host::transport::{Fetched, Transport, Wanted};
 use register_host::{Applied, Damage, Earlier, HostError, Layout, Locked, Store, StoreError};
 
 use super::letters;
-pub use super::received::{Asked, Merge, Outcome, Received};
+pub use super::received::{Asked, By, Merge, Outcome, Received};
 use super::state::{Files, Name};
 use super::stop::{NOT_VALID, Stop, invalid, not_valid};
 use super::taken::{Arriving, Merging};
@@ -163,11 +163,11 @@ impl Run<'_> {
             let looked = Transport::new(machine, self.layout).look(self.remote, &asks);
             *seen = looked.map_err(|error| self.of_transport(error))?;
             let lock = self.lock(machine)?;
-            let ended = self.locked(machine, &before, seen, lock);
-            if let Err(stop) = &ended
+            let mut ended = self.locked(machine, &before, seen, lock);
+            if let Err(stop) = &mut ended
                 && !self.asked.is_dry
             {
-                self.remember(machine, stop);
+                self.remember_locked(machine, stop);
             }
             // The system releases it when this program ends, if this fails.
             let _ = machine.unlock(&path);
@@ -273,7 +273,7 @@ impl Run<'_> {
             }
             if !self.asked.is_dry {
                 self.forget(machine, &known, lock)?;
-                self.finish(machine)?;
+                self.disproved(machine, &Success::Received)?;
             }
             return Ok(Some(Done {
                 outcome: Outcome::NoLedger,
@@ -285,9 +285,7 @@ impl Run<'_> {
             return Ok(None);
         }
         let done = self.check_and_merge(machine, &known, &last, (seen, looked), lock)?;
-        if !self.asked.is_dry {
-            self.finish(machine)?;
-        }
+        self.disproved(machine, &Success::Received)?;
         Ok(Some(done))
     }
 
@@ -400,6 +398,7 @@ impl Run<'_> {
     ) -> Result<(), Stop> {
         let lock = self.lock(machine)?;
         let take = || {
+            self.disproved(machine, &Success::Taken(&[RemoteRef::ledger()]))?;
             let known = self.known(machine)?;
             if known.kept.as_ref() != before {
                 // Another command fetched meanwhile, and what it has contains this.

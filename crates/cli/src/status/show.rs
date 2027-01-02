@@ -5,7 +5,7 @@ use register_render::terminal::Safe;
 
 use super::events::Waiting;
 use super::recorded::{MAX_OPENED, Recorded};
-use super::{Count, Counted, Facts};
+use super::{Count, Counted, Facts, remotes};
 use crate::output::{Answer, Status, integer, object};
 use crate::place::StoreState;
 use crate::words::{self, size};
@@ -76,6 +76,7 @@ fn lines(facts: &Facts, program: &str) -> Vec<Safe> {
     if facts.waiting.others.number > 0 {
         rows.push(("", others(facts.waiting.others)));
     }
+    rows.extend(remotes::rows(facts, program));
     let mut deletions = Vec::new();
     if facts.purging.elsewhere() > 0 {
         let sessions = some(exact(facts.purging.elsewhere()), "session");
@@ -286,14 +287,6 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
             lower_bounds([("bytes", !facts.disk.is_exact)]),
         ),
     ]);
-    let remotes = facts.purging.remotes().into_iter();
-    // Only the remotes where a deletion waits, and only that. The rest is not told by this version.
-    let remotes = remotes.map(|(remote, purging)| {
-        object([
-            ("remote", Json::String(remote.as_str().to_string())),
-            ("purging", integer(purging as u64)),
-        ])
-    });
     let members = [
         ("store", store),
         ("isStoreDamaged", Json::Bool(is_damaged)),
@@ -304,7 +297,7 @@ fn json(facts: &Facts) -> Vec<(String, Json)> {
         ("lastFailure", last_failure),
         ("disk", disk),
         ("purgingHere", integer(facts.purging.here() as u64)),
-        ("remotes", Json::Array(remotes.collect())),
+        ("remotes", remotes::json(facts)),
     ];
     members
         .map(|(name, value)| (name.to_string(), value))

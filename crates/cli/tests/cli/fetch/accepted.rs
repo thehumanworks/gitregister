@@ -1,7 +1,7 @@
 //! What a merge brings and takes away beside links: newer records, tombstones, entries that disagree, and a history that
 //! the user takes as the new start.
 
-use register_cli::sync::receive::{Asked, Outcome, Received, receive};
+use register_cli::sync::receive::{Asked, By, Outcome, Received, receive};
 use register_core::event::RemoteName;
 use register_core::plan::{Snapshot, StorePlan};
 use register_host::{Applied, Limits, Locked, Store};
@@ -231,6 +231,7 @@ fn entries_that_disagree_are_merged_and_said() {
 
 fn accept(pair: &Pair) -> Received {
     let asked = Asked {
+        by: By::OtherCommand,
         accept: true,
         with_heads: true,
         with_sessions: false,

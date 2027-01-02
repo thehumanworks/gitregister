@@ -10,14 +10,16 @@ use register_host::{
 };
 
 use super::checks::{
-    self, BinaryFact, Check, GROK_BUILD, Left, NAMES, Outcome, SIGNING, StoreFact,
+    self, BinaryFact, Check, GROK_BUILD, Left, NAMES, Outcome, REMOTE, SIGNING, StoreFact,
 };
 use super::hooks::Hooks;
+use super::remotes::Remotes;
 use crate::VERSION;
 use crate::config::entries;
 use crate::machine::Machine;
 use crate::place::{StoreState, list, store_state, there};
-use crate::sync::settings::last_with_place;
+use crate::sync::settings::{self, last_with_place};
+use crate::sync::{known, purging};
 
 /// Everything that is looked at.
 pub struct Facts {
@@ -38,6 +40,7 @@ struct Inside {
     hooks: Hooks,
     /// A setting about signing that is no boolean, if there is one, and the file that has it, if Git names one.
     signing: Option<(&'static str, Option<String>)>,
+    remotes: Result<Remotes, HostError>,
     /// None without a store that can be read.
     content: Option<Content>,
 }
@@ -126,6 +129,17 @@ impl Facts {
             .and_then(|inside| inside.signing.as_ref());
         let signing = signing.map(|(key, file)| checks::signing(key, file.as_deref()));
         checks.extend(signing.map(|outcome| check((SIGNING, outcome))));
+        let Some(inside) = &self.inside else {
+            return checks;
+        };
+        match &inside.remotes {
+            Ok(remotes) => {
+                checks.extend(remotes.key().map(|outcome| check((SIGNING, outcome))));
+                let of_remotes = remotes.checks(inside.hooks.has_pre_push(), program);
+                checks.extend(of_remotes.into_iter().map(|one| check((REMOTE, one))));
+            }
+            Err(error) => checks.push(check((REMOTE, checks::unreadable(error)))),
+        }
         checks
     }
 }
@@ -139,7 +153,7 @@ fn git_version(host: &mut impl Host) -> Result<GitVersion, HostError> {
     GitVersion::parse(&output.stdout).ok_or(HostError::GitVersionUnknown)
 }
 
-fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
+fn inside(host: &mut impl Machine, layout: &Layout) -> Inside {
     // What cannot be looked at now cannot be looked at below either, and the check of that part says so.
     if let Ok(Some(link)) = host.link_in_register(layout) {
         return Inside {
@@ -150,6 +164,8 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
             binary: binary(host),
             hooks: Hooks::look(host, layout),
             signing: signing(host),
+            // The files of the remotes would be read through it.
+            remotes: Ok(Remotes::default()),
             content: None,
         };
     }
@@ -189,8 +205,33 @@ fn inside(host: &mut impl Host, layout: &Layout) -> Inside {
         binary: binary(host),
         hooks: Hooks::look(host, layout),
         signing: signing(host),
+        remotes: remotes(host, layout),
         content,
     }
+}
+
+/// What is known of the remotes, and whether what is published there can be signed.
+fn remotes(host: &mut impl Machine, layout: &Layout) -> Result<Remotes, HostError> {
+    let settings = settings::Settings::read(host)?;
+    let store = store_state(host, layout)?;
+    let purging = purging::all(host, layout)?;
+    let all = known::all(host, layout, &settings, store, &purging)?;
+    let mut has_no_key = false;
+    if settings.signing.required == Required::Yes && !settings.signing.key.is_named() {
+        // For SSH a program of the user can name it. Without one Git signs nothing.
+        let command = entries(host, r"^(gpg\.format|gpg\.ssh\.defaultkeycommand)$");
+        // A configuration that Git does not give is no news of this line.
+        has_no_key = command.is_ok_and(|command| {
+            let command = String::from_utf8_lossy(&command);
+            let has = |start: &str| command.split('\0').any(|entry| entry.starts_with(start));
+            !(has("gpg.format\nssh") && has("gpg.ssh.defaultkeycommand\n"))
+        });
+    }
+    Ok(Remotes {
+        all,
+        unreadable: purging.unreadable,
+        has_no_key,
+    })
 }
 
 /// The setting that keeps a `sync` from knowing whether to sign. A configuration that Git does not give is no news of this

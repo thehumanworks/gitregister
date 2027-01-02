@@ -11,7 +11,7 @@ use register_core::sync::{Held, Level, cut_words};
 use register_host::{Limits, Signed};
 
 use super::cut_short::Before;
-use super::receive::{Outcome, Received};
+use super::receive::{By, Outcome, Received};
 use super::removal::Waited;
 use super::sent::Sent;
 use super::stop::Stop;
@@ -41,6 +41,8 @@ pub enum Published {
     Unreachable,
     /// A setting makes a push unsafe or impossible.
     Unfit,
+    /// Another run waits for the key of this remote, and looks for what this one was to send when it is done.
+    LeftToAnother,
 }
 
 impl Published {
@@ -58,6 +60,7 @@ impl Published {
             Published::KeptMoving => "kept moving",
             Published::Unreachable => "unreachable",
             Published::Unfit => "unfit",
+            Published::LeftToAnother => "left to another",
         }
     }
 }
@@ -75,6 +78,7 @@ pub enum Wish {
 /// What a command asks for each remote.
 #[derive(Debug, Clone, Copy)]
 pub struct Asking<'a> {
+    pub by: By,
     pub wish: Wish,
     pub is_dry: bool,
     pub limits: Limits,
@@ -95,6 +99,8 @@ pub struct Synced {
     /// The remote whose branches and tags say what is published, when it is another one.
     pub commits: Option<RemoteName>,
     pub published: Published,
+    /// Whether the run did all that there was to do at the remote. A dry run never does.
+    pub(super) is_finished: bool,
     /// How often steps 1 to 6 ran.
     pub tries: usize,
     pub heads_not_here: usize,
@@ -128,6 +134,8 @@ pub struct Signatures {
     pub(super) last: Option<Signed>,
     /// Why there was no signature. Nothing asks the key again then, whatever has moved meanwhile.
     pub(super) refused: Option<Stop>,
+    /// How the run ended at this remote when it was not to ask the key. It does nothing more there then.
+    pub(super) back: Option<Published>,
 }
 
 impl Synced {
@@ -147,6 +155,7 @@ impl Synced {
             place: None,
             commits: None,
             published: Published::NotTried,
+            is_finished: false,
             tries: 0,
             heads_not_here: 0,
             is_shallow: false,
@@ -193,6 +202,8 @@ pub(super) enum Ended {
     NotWhole(Stop),
     /// Somebody has the lock that a push needs.
     Busy,
+    /// A run that nobody typed is not to ask the key now, and there is nothing to say about it.
+    Back(Published),
     Stop(Published, Stop),
 }
 

@@ -1,5 +1,7 @@
 //! `doctor`: each outcome of each check made for real, or through the machine in memory where that is not possible.
 
+mod remotes;
+
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -10,7 +12,7 @@ use register_host::fake::{Call, FakeHost};
 use register_host::{HOOK_PROBE, Host, HostError, Mode, Output as GitOutput, RealHost, Repo};
 use register_kernel::names::LEDGER_REF;
 
-use crate::machines::{fake, layout, printed, watched};
+use crate::machines::{fake, layout, nothing_shared, printed, watched};
 use crate::make::{link, session};
 use crate::plant::{self, file, ledger_format};
 use crate::processes::{Counted, gits};
@@ -505,7 +507,9 @@ fn the_lock_is_free_or_held_or_not_supported() {
     }
     let listed = printed("gitregister-probe\n");
     host.expect(Call::git(Repo::Code, &HOOK_PROBE, b""), listed);
-    let ran = run_on(&["doctor"], &mut fake(host, Ok(layout())));
+    let mut machine = fake(host, Ok(layout()));
+    machine.instead = vec![nothing_shared()];
+    let ran = run_on(&["doctor"], &mut machine);
     let fix = Some("keep the repository on a local disk");
     expect(&ran, "lock", "warn", "this filesystem has no locks", fix);
     assert_eq!(ran.status, 0);

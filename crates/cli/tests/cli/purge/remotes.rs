@@ -108,10 +108,14 @@ fn a_remote_that_refuses_is_finished_later() {
             } else {
                 assert_eq!(results(&two.purge(&two.a, 0)), ended("origin", "done"));
             }
+            // What a `sync` remembered of a refusal goes only with a `sync`: this one may have published more than tombstones.
+            let left = (!finishes_with_sync).then_some("refused");
             assert_eq!(
                 (two.session_on_remote(SESSION), two.a.error()),
-                (None, None)
+                (None, left)
             );
+            two.a.ok(&["sync"]);
+            assert_eq!(two.a.error(), None);
             assert_eq!(two.a.names("state/purging"), [""; 0]);
             assert!(!two.a.ok(&["status"]).contains("not deleted"));
         }

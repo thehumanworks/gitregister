@@ -4,7 +4,7 @@
 
 use register_core::event::RemoteName;
 use register_core::ids::CommitId;
-use register_core::sync::consent::{Changed, Resolved, Standing, standing};
+use register_core::sync::consent::{Changed, Consent, Resolved, Standing, standing};
 use register_core::sync::receive::Last;
 use register_core::sync::sign::{Key as SigningKey, Required, Signing};
 use register_core::sync::transport::Remote;
@@ -12,8 +12,8 @@ use register_core::sync::{Level, States, check_one_push_url};
 use register_host::transport::{Transport, TransportError};
 use register_host::{Layout, Limits};
 
-use super::receive::{Asked, Run};
-use super::settings::{Key, Settings};
+use super::receive::{Asked, By, Run};
+use super::settings::{Key, OfRemote, Settings};
 use super::state::Files;
 use super::stop::Stop;
 use super::synced::{Ended, Published};
@@ -29,6 +29,7 @@ pub fn would_send(machine: &mut impl Machine, layout: &Layout, remote: &RemoteNa
         return false;
     };
     let asked = Asked {
+        by: By::OtherCommand,
         accept: false,
         with_heads: false,
         with_sessions: false,
@@ -118,7 +119,7 @@ impl Rests<'_> {
 }
 
 /// Where a remote is, when it may be pushed to. Otherwise the reason, with the place as far as it can be told.
-pub(super) type Place = Result<Remote, (Option<Remote>, String)>;
+pub type Place = Result<Remote, (Option<Remote>, String)>;
 
 /// Whether something may be sent.
 pub(super) enum Answer {
@@ -171,68 +172,39 @@ impl Run<'_> {
         let consent = self.files.consent(machine);
         let consent = consent.map_err(|error| self.of_host(error))?;
         let place = self.place(machine)?;
-        let agreed = consent
+        let most = consent
             .as_ref()
             .map_or(Level::None, |consent| consent.level());
-        let level = set.level.unwrap_or(Level::None).min(agreed);
+        let level = set.level.unwrap_or(Level::None).min(most);
         let share = format!("'{} share {}'", self.asked.program, self.remote.as_str());
-        let again = |changed: Changed, what: &str| {
-            let problem = format!(
-                "{what}, so nothing goes there until you agree again: {share} shows what would be shared and where, and agrees to it."
-            );
-            Answer::Closed(Published::ShareAgain(changed), problem)
-        };
-        let answer = match (&place, &set.level, &set.commits) {
-            (_, Ok(Level::None), _) => Answer::NotShared,
-            (Err((_, refusal)), ..) => Answer::Closed(
+        let answer = match &place {
+            _ if set.level == Ok(Level::None) => Answer::NotShared,
+            Err((_, refusal)) => Answer::Closed(
                 Published::Unfit,
                 format!("{refusal}. Until then nothing goes there."),
             ),
-            (_, Err(_), _) => {
-                let changed = Changed {
-                    level: true,
-                    ..Changed::default()
-                };
-                let key = Key::Share.of(self.remote);
-                again(
-                    changed,
-                    &format!("{key} is none of the levels none, ledger and all"),
-                )
-            }
-            (.., Err(_)) => {
-                let changed = Changed {
-                    commits: true,
-                    ..Changed::default()
-                };
-                let key = Key::Commits.of(self.remote);
-                again(changed, &format!("{key} is not the name of a remote"))
-            }
-            (Ok(place), Ok(level), Ok(commits)) => {
-                let now = Resolved {
-                    fetch: place.fetch_urls(),
-                    push: place.push_urls(),
-                    commits: commits.as_ref(),
-                };
-                match standing(consent.as_ref(), *level, now) {
-                    Standing::Never => Answer::NotShared,
-                    Standing::Good(level) => {
-                        let states = self.states(machine)?;
-                        // It is looked at last, so that nothing recorded before the answer is missed.
-                        let ledger = open(machine, self.layout).ledger_head();
-                        Answer::Open(Box::new(Basis {
-                            place: place.clone(),
-                            level,
-                            commits: commits.clone(),
-                            states,
-                            ledger: ledger.map_err(|error| self.of_store(error))?,
-                            key: key(&settings.signing, self.asked.program),
-                        }))
-                    }
-                    Standing::Changed(changed) => {
-                        again(changed, &what_changed(changed, consent.is_some()))
-                    }
+            Ok(place) => match agreed(self.remote, &set, consent.as_ref(), place) {
+                Agreed::Never => Answer::NotShared,
+                Agreed::Stands { level, commits } => {
+                    let states = self.states(machine)?;
+                    // It is looked at last, so that nothing recorded before the answer is missed.
+                    let ledger = open(machine, self.layout).ledger_head();
+                    Answer::Open(Box::new(Basis {
+                        place: place.clone(),
+                        level,
+                        commits,
+                        states,
+                        ledger: ledger.map_err(|error| self.of_store(error))?,
+                        key: key(&settings.signing, self.asked.program),
+                    }))
                 }
-            }
+                Agreed::Again(changed, what) => {
+                    let problem = format!(
+                        "{what}, so nothing goes there until you agree again: {share} shows what would be shared and where, and agrees to it."
+                    );
+                    Answer::Closed(Published::ShareAgain(changed), problem)
+                }
+            },
         };
         Ok(Gate {
             level,
@@ -243,14 +215,7 @@ impl Run<'_> {
 
     /// Where the remote is now, and whether it may be pushed to whatever was agreed to.
     pub(super) fn place(&self, machine: &mut impl Machine) -> Result<Place, Stop> {
-        match Transport::new(machine, self.layout).remote(self.remote) {
-            Ok(place) => Ok(match refusal(self.remote, &place) {
-                None => Ok(place),
-                Some(refusal) => Err((Some(place), refusal)),
-            }),
-            Err(TransportError::Refused(refusal)) => Ok(Err((None, refusal.to_string()))),
-            Err(error) => Err(self.of_transport(error)),
-        }
+        place_of(machine, self.layout, self.remote).map_err(|error| self.of_transport(error))
     }
 
     /// The key for the commit of a removal that needs no consent.
@@ -278,6 +243,77 @@ impl Run<'_> {
             }
         };
         is_open.then_some(()).ok_or(Ended::Moved)
+    }
+}
+
+/// Where a remote is now, by the configuration. No remote is asked.
+pub fn place_of(
+    machine: &mut impl Machine,
+    layout: &Layout,
+    remote: &RemoteName,
+) -> Result<Place, TransportError> {
+    match Transport::new(machine, layout).remote(remote) {
+        Ok(place) => Ok(match refusal(remote, &place) {
+            None => Ok(place),
+            Some(refusal) => Err((Some(place), refusal)),
+        }),
+        Err(TransportError::Refused(refusal)) => Ok(Err((None, refusal.to_string()))),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether what the user agreed to for a remote still stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Agreed {
+    /// Nothing is to be shared with it.
+    Never,
+    /// The level that may go there, and the remote that says which commits are published.
+    Stands {
+        level: Level,
+        commits: Option<RemoteName>,
+    },
+    /// What is not as it was agreed to, also in words.
+    Again(Changed, String),
+}
+
+/// Compares what the configuration says now with what was agreed to.
+pub fn agreed(
+    remote: &RemoteName,
+    set: &OfRemote,
+    consent: Option<&Consent>,
+    place: &Remote,
+) -> Agreed {
+    let (level, commits) = match (&set.level, &set.commits) {
+        (Err(_), _) => {
+            let changed = Changed {
+                level: true,
+                ..Changed::default()
+            };
+            let key = Key::Share.of(remote);
+            let what = format!("{key} is none of the levels none, ledger and all");
+            return Agreed::Again(changed, what);
+        }
+        (Ok(level), Err(_)) if *level != Level::None => {
+            let changed = Changed {
+                commits: true,
+                ..Changed::default()
+            };
+            let key = Key::Commits.of(remote);
+            return Agreed::Again(changed, format!("{key} is not the name of a remote"));
+        }
+        (Ok(level), commits) => (*level, commits.as_ref().ok().cloned().flatten()),
+    };
+    let now = Resolved {
+        fetch: place.fetch_urls(),
+        push: place.push_urls(),
+        commits: commits.as_ref(),
+    };
+    match standing(consent, level, now) {
+        Standing::Never => Agreed::Never,
+        Standing::Good(level) => Agreed::Stands { level, commits },
+        Standing::Changed(changed) => {
+            Agreed::Again(changed, what_changed(changed, consent.is_some()))
+        }
     }
 }
 

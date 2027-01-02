@@ -102,6 +102,14 @@ pub struct Opt {
     pub summary: &'static str,
 }
 
+impl Opt {
+    /// Whether it is for a person, so that the help lists it and a message can propose it. The others are what gitregister gives
+    /// to a program of its own that it starts.
+    pub fn is_for_a_person(&self) -> bool {
+        ![AFTER_PUSH, PID].contains(self)
+    }
+}
+
 /// An argument by its position.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Positional {
@@ -461,6 +469,28 @@ pub const RESTORE: Opt = Opt {
     value: None,
     repeats: false,
     summary: "Publish again what the remote lost",
+};
+
+/// The remote of a push that `sync` is to follow. The hook `pre-push` gives it (ARCHITECTURE section 5.5, "Auto").
+pub const AFTER_PUSH: Opt = Opt {
+    name: "--after-push",
+    value: Some(Place {
+        name: "remote",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "Wait for the end of a push to this remote, and then follow it",
+};
+
+/// The process ID of the Git that pushes. The hook gives it too.
+pub const PID: Opt = Opt {
+    name: "--pid",
+    value: Some(Place {
+        name: "pid",
+        kind: Kind::Text,
+    }),
+    repeats: false,
+    summary: "The process ID of the Git that pushes",
 };
 
 /// Whether `uninstall` changes the files of the agents.
@@ -1016,7 +1046,7 @@ pub const COMMANDS: &[Command] = &[
         is_daily: true,
         summary: "Fetch, and send what a remote may have",
         positionals: &[remote(false)],
-        options: &[DRY_RUN, ACCEPT, RESTORE],
+        options: &[DRY_RUN, ACCEPT, RESTORE, AFTER_PUSH, PID],
         json: true,
         help: &[
             "Gets what others shared, as 'fetch' does, and then sends what is recorded here and the remote lacks, as far as 'share' allows it. Without a name it does this for every remote that is fetched from or shared with. What is held back is listed with the reason.",

@@ -1191,3 +1191,203 @@ fn strange_input_of_a_hook_is_survived() {
     // And after all of that a real session is captured as always.
     assert_an_agents_commit_is_linked(&sandbox, &repo, 2);
 }
+
+// ---- a push that is followed (ARCHITECTURE §5.5, "Auto") ----
+
+/// The process IDs that the markers of pushes in the queue name, in the order of the events.
+fn pushers(repo: &Repo) -> Vec<Option<u64>> {
+    let mut events: Vec<PathBuf> = std::fs::read_dir(repo.register_dir().join("events"))
+        .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+        .unwrap_or_default();
+    events.sort();
+    let events = events.iter().filter(|path| path.is_file());
+    let events = events.map(|path| Json::parse(&std::fs::read_to_string(path).unwrap()).unwrap());
+    let markers = events.filter(|event| event.at("t").text() == "pushed");
+    markers
+        .map(|event| event.get("pusher").map(Json::number))
+        .collect()
+}
+
+/// The words of the lines that automatic syncs left in the log.
+fn followed(repo: &Repo) -> Vec<String> {
+    let log = std::fs::read_to_string(repo.register_dir().join("log")).unwrap_or_default();
+    let lines = log
+        .lines()
+        .filter_map(|line| line.split_once(" auto-sync "));
+    lines.map(|(_, word)| word.to_string()).collect()
+}
+
+/// Waits until this many automatic syncs have ended, so that nothing of them is left when the test is.
+#[track_caller]
+fn wait_for_syncs(repo: &Repo, count: usize) {
+    eventually(
+        "the automatic syncs have ended",
+        || (followed(repo).len() >= count).then_some(()),
+        || format!("{:?}\n{}", followed(repo), repo.state_of_the_register()),
+    );
+}
+
+/// Whether the ledger of a remote has a record about a commit.
+fn is_published(remote: &Repo, commit: &str) -> bool {
+    let grep = ["grep", "-q", commit, "refs/register/ledger", "--"];
+    remote.git_run(&grep).status == Some(0)
+}
+
+/// A repository with a commit of an agent, which it shares with `origin`.
+fn shared(sandbox: &Sandbox, auto: &str) -> (Place, String) {
+    let place = Place::new(sandbox, "with");
+    place.repo.register(&["init"]).ok();
+    place.repo.git(&["push", "-q", "origin", "main"]);
+    place.repo.register(&["share", "origin", "ledger"]).ok();
+    if !auto.is_empty() {
+        place.repo.git(&["config", "register.origin.auto", auto]);
+    }
+    let mut agent = Agent::claude(sandbox, &place.repo.dir, 1);
+    agent.event("SessionStart");
+    agent.prompt("Generate the readme");
+    place.repo.write("readme.txt", "generated\n");
+    place.repo.git(&["add", "readme.txt"]);
+    let commit = agent.commit(&place.repo, "Generated");
+    agent.end();
+    (place, commit)
+}
+
+// REQ-SYNC-008: a push without `auto` publishes nothing and starts nothing. With it the remote gets the ledger with the link of the
+// commit, and one that sent nothing (a dry run, a push that the remote refused) publishes nothing about its commits.
+#[test]
+fn a_push_is_followed_in_the_background() {
+    for auto in ["", "false", "true"] {
+        let sandbox = Sandbox::with_agents();
+        let (place, commit) = shared(&sandbox, auto);
+        let (repo, remote) = (&place.repo, &place.remote);
+        let count = |pushes: usize| if auto == "true" { pushes } else { 0 };
+        let dry = repo.git_run(&["push", "-q", "--dry-run", "origin", "main"]);
+        assert_eq!((dry.status, dry.all()), (Some(0), String::new()));
+        wait_for_syncs(repo, count(1));
+        assert!(!is_published(remote, &commit), "{auto}: a dry run");
+
+        let hook = remote.common_dir().join("hooks/update");
+        put_program(&hook, "#!/bin/sh\ncase $1 in refs/heads/*) exit 1;; esac\n");
+        assert_eq!(
+            repo.git_run(&["push", "-q", "origin", "main"]).status,
+            Some(1)
+        );
+        wait_for_syncs(repo, count(2));
+        assert!(!is_published(remote, &commit), "{auto}: a refused push");
+        std::fs::remove_file(hook).unwrap();
+
+        let push = repo.git_run(&["push", "-q", "origin", "main"]);
+        assert_eq!((push.status, push.all()), (Some(0), String::new()));
+        wait_for_syncs(repo, count(3));
+        assert_eq!(is_published(remote, &commit), auto == "true", "{auto}");
+        // The marker goes a moment after the line.
+        eventually(
+            "the push waits only where none is followed",
+            || {
+                let status = repo.register(&["status", "--json"]).ok().json();
+                let of_remote = status.at("remotes").items()[0].clone();
+                let waits = of_remote.at("hasPushWaiting") == &Json::Bool(true);
+                (waits == (auto != "true")).then_some(())
+            },
+            || format!("{auto}\n{}", repo.state_of_the_register()),
+        );
+        assert_eq!(followed(repo).len(), count(3));
+    }
+}
+
+// REQ-SYNC-008, REQ-CAPTURE-008, REQ-NFR-004: a push that is followed ends as it does without gitregister, with the same words and in
+// its usual time: while somebody has the lock, and in a register that nobody can write to.
+#[test]
+fn a_push_that_is_followed_is_not_held_up() {
+    let sandbox = Sandbox::with_agents();
+    let (place, commit) = shared(&sandbox, "true");
+    let (repo, remote) = (&place.repo, &place.remote);
+    let lock = hold_the_lock(repo);
+    let start = Instant::now();
+    let push = repo.git_run(&["push", "-q", "origin", "main"]);
+    // Whoever waited for the lock would take ten seconds.
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!((push.status, push.all()), (Some(0), String::new()));
+    drop(lock);
+    wait_for_syncs(repo, 1);
+    assert!(is_published(remote, &commit), "{:?}", followed(repo));
+
+    let mode = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(repo.register_dir().join("events"), mode).unwrap();
+    };
+    repo.write("readme.txt", "once more\n");
+    repo.commit("Once more");
+    repo.settle();
+    mode(0o500);
+    let push = repo.git_run(&["push", "-q", "origin", "main"]);
+    mode(0o700);
+    assert_eq!((push.status, push.all()), (Some(0), String::new()));
+    assert_eq!(remote.git(&["rev-parse", "main"]), repo.head());
+    // Without the marker nothing is started, because nothing would say that the push waits.
+    assert_eq!(followed(repo).len(), 1);
+}
+
+// REQ-SYNC-008, model: AutoSync.ShownAsDoneIsDone, rule 1: the marker names the Git that sends the commits. It is not the shell of
+// the hook, which ends before that, nor a hook manager that is called as `git <name>`, which does too.
+#[test]
+fn the_marker_names_the_git_that_pushes() {
+    let program = e2e::binary();
+    let ours = format!("'{}' hook pre-push \"$@\"", text(&program));
+    // What the hook of the repository runs. Each writes down who started it first: that is the Git that pushes.
+    let ways = [
+        ("at once", ours.clone()),
+        ("by exec", format!("exec {ours}")),
+        (
+            "by another script",
+            "\"$(dirname \"$0\")/all\" pre-push \"$@\"".to_string(),
+        ),
+        (
+            "by a manager",
+            "git manager run pre-push \"$@\"".to_string(),
+        ),
+        (
+            "by a manager that execs",
+            "exec git manager run pre-push \"$@\"".to_string(),
+        ),
+    ];
+    for (way, line) in ways {
+        let sandbox = Sandbox::with_agents();
+        let place = Place::new(&sandbox, "with");
+        let repo = &place.repo;
+        repo.register(&["init"]).ok();
+        let hooks = repo.common_dir().join("hooks");
+        let seen = sandbox.path("seen");
+        let hook = format!("#!/bin/sh\necho $PPID >'{}'\n{line}\n", text(&seen));
+        put_program(&hooks.join("pre-push"), hook);
+        put_program(
+            &hooks.join("all"),
+            format!(
+                "#!/bin/sh\nshift\n(sh -c '\"$0\" hook pre-push \"$@\"' '{}' \"$@\")\n",
+                text(&program)
+            ),
+        );
+        put_program(
+            &sandbox.env.bin().join("git-manager"),
+            format!("#!/bin/sh\nshift 2\n{ours}\ntrue\n"),
+        );
+        for alias in [
+            &["push", "-q", "origin", "main"][..],
+            &["-c", "alias.p=!git push -q origin", "p", "main"],
+        ] {
+            repo.commit(way);
+            assert_eq!(repo.git_run(alias).status, Some(0), "{way}");
+            let git: u64 = std::fs::read_to_string(&seen)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            assert_eq!(pushers(repo).last(), Some(&Some(git)), "{way} {alias:?}");
+        }
+        assert_eq!(pushers(repo).len(), 2, "{way}");
+    }
+}
