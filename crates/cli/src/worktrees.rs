@@ -4,7 +4,7 @@ use register_host::{EntryKind, Host, HostError, Layout};
 
 use crate::config::Config;
 use crate::place::list;
-use crate::real_paths::RealPaths;
+use crate::real_paths::{Place, RealPaths};
 
 /// The most bytes in a file that says where a worktree is.
 const MAX_GITDIR: u64 = 64 * 1024;
@@ -48,19 +48,21 @@ pub fn all(
             });
         }
     }
-    let real = found.iter().filter_map(|path| paths.certain(host, path));
-    let real: Vec<String> = real.collect();
-    found.extend(real);
+    let real = paths.each(host, &found).into_iter();
+    found.extend(real.filter_map(Place::certain));
     found.sort();
     found.dedup();
     Ok(found)
 }
 
-/// The real name of each path. One that is not certain stays as it is written, which is outside of every worktree.
+/// The real name of each path. One that is not certain stays as it is written, with a `..` or without a `/` at its start,
+/// which is outside of every worktree. One that did not answer can look like a path inside, so it has no name at all, which
+/// is outside too.
 pub fn resolve(host: &mut impl Host, written: &[String], paths: &mut RealPaths) -> Vec<String> {
-    let real = written.iter().map(|path| {
-        let real = paths.certain(host, path);
-        real.unwrap_or_else(|| path.clone())
+    let places = paths.each(host, written).into_iter().zip(written);
+    let real = places.map(|(place, path)| match place.is_silent {
+        true => String::new(),
+        false => place.certain().unwrap_or_else(|| path.clone()),
     });
     real.collect()
 }

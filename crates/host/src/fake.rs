@@ -10,8 +10,8 @@ use std::path::Path;
 
 use crate::forge::Bounds;
 use crate::{
-    DirEntry, EntryKind, Host, HostError, Listing, Locked, MAX_DIR_ENTRIES, Metadata, Output, Repo,
-    code_commands, files,
+    DirEntry, EntryKind, Host, HostError, Listing, Locked, Look, MAX_DIR_ENTRIES, Metadata, Output,
+    Repo, code_commands, files,
 };
 
 /// A call of a program.
@@ -78,6 +78,11 @@ pub struct FakeHost {
     pub meanwhile: Option<(usize, String, Vec<u8>)>,
     /// How many entries of a directory have names that are not UTF-8.
     pub unnamed: BTreeMap<String, usize>,
+    /// Places in a file system that never answers. [`Host::look_each`] says so of what is there or below, and every other call
+    /// about a file is noted in `waiting`.
+    pub silent: BTreeSet<String>,
+    /// The paths of the calls that would never have ended on the real machine. Here they get an error.
+    pub waiting: Vec<String>,
     files: BTreeMap<String, Vec<u8>>,
     dirs: BTreeSet<String>,
     locks: BTreeSet<String>,
@@ -127,6 +132,38 @@ impl FakeHost {
         }
     }
 
+    /// Whether a call about `path` would never end, because a name in it is in a file system that never answers. Links are
+    /// followed, also a last one if the call `follows` it.
+    fn is_silent(&self, path: &str, follows: bool) -> bool {
+        let is_there = |path: &str| {
+            let mut places = self.silent.iter();
+            places.any(|place| {
+                let below = path.strip_prefix(place.as_str());
+                below.is_some_and(|below| below.is_empty() || below.starts_with('/'))
+            })
+        };
+        if is_there(path) {
+            return true;
+        }
+        // The call stops at a link that it does not follow. Otherwise it goes by every place on the way.
+        let is_end = !follows && self.links.contains_key(path);
+        !is_end && self.ways(path).any(|path| is_there(&path))
+    }
+
+    /// Stops a call that would never end.
+    fn go_to(
+        &mut self,
+        operation: &'static str,
+        path: &str,
+        follows: bool,
+    ) -> Result<(), HostError> {
+        if !self.is_silent(path, follows) {
+            return Ok(());
+        }
+        self.waiting.push(path.to_string());
+        Err(refusal(operation, path, ErrorKind::TimedOut))
+    }
+
     fn answer(&mut self, call: Call, program: &str) -> Result<Output, HostError> {
         match self.expected.pop_front() {
             Some((expected, answer)) if expected == call => answer,
@@ -144,19 +181,21 @@ impl FakeHost {
 
     /// Where `path` leads when every link on the way is followed.
     fn follow(&self, path: &str) -> String {
+        self.ways(path).last().unwrap_or_else(|| path.to_string())
+    }
+
+    /// The path after each link on the way, one after the other.
+    fn ways(&self, path: &str) -> impl Iterator<Item = String> {
         let mut path = path.to_string();
-        // As on the real machine, links that lead in a circle end somewhere, and nothing is there.
-        for _ in 0..40 {
-            let next = self.links.iter().find_map(|(link, target)| {
+        let next = move || {
+            path = self.links.iter().find_map(|(link, target)| {
                 let rest = path.strip_prefix(link)?;
                 (rest.is_empty() || rest.starts_with('/')).then(|| format!("{target}{rest}"))
-            });
-            match next {
-                Some(next) => path = next,
-                None => break,
-            }
-        }
-        path
+            })?;
+            Some(path.clone())
+        };
+        // As on the real machine, links that lead in a circle end somewhere, and nothing is there.
+        std::iter::from_fn(next).take(40)
     }
 
     /// What a directory holds, by name.
@@ -277,6 +316,7 @@ impl Host for FakeHost {
 
     fn read_file(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, HostError> {
         self.begin();
+        self.go_to("read", path, true)?;
         let path_string = path.to_string();
         let target = self.follow(path);
         match self.files.get(&target) {
@@ -410,6 +450,7 @@ impl Host for FakeHost {
 
     fn list_dir(&mut self, path: &str) -> Result<Listing, HostError> {
         self.begin();
+        self.go_to("list", path, true)?;
         let entries = self.entries(path)?;
         if entries.len() > MAX_DIR_ENTRIES {
             return Err(HostError::TooManyEntries {
@@ -429,6 +470,7 @@ impl Host for FakeHost {
         see: &mut dyn FnMut(Option<&str>, EntryKind) -> bool,
     ) -> Result<(), HostError> {
         self.begin();
+        self.go_to("list", path, true)?;
         let mut entries = self.entries(path)?.into_iter();
         let unnamed = self.unnamed.get(path).copied().unwrap_or(0);
         // `all` stops at the first false.
@@ -452,6 +494,7 @@ impl Host for FakeHost {
 
     fn metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
         self.begin();
+        self.go_to("look at", path, false)?;
         match self.links.contains_key(path) {
             true => self.describe(path, path),
             false => self.describe(&self.follow(path), path),
@@ -460,6 +503,7 @@ impl Host for FakeHost {
 
     fn target_metadata(&mut self, path: &str) -> Result<Metadata, HostError> {
         self.begin();
+        self.go_to("look at", path, true)?;
         self.describe(&self.follow(path), path)
     }
 
@@ -469,6 +513,7 @@ impl Host for FakeHost {
 
     fn resolve(&mut self, path: &str) -> Result<String, HostError> {
         self.begin();
+        self.go_to("resolve", path, true)?;
         let target = self.follow(&self.absolute(path)?);
         match self.files.contains_key(&target) || self.dirs.contains(&target) {
             true => Ok(target),
@@ -478,6 +523,7 @@ impl Host for FakeHost {
 
     fn read_link(&mut self, path: &str) -> Result<String, HostError> {
         self.begin();
+        self.go_to("read the symbolic link", path, false)?;
         let refused = |kind| Err(refusal("read the symbolic link", path, kind));
         match self.links.get(path) {
             Some(target) => Ok(target.clone()),
@@ -486,6 +532,17 @@ impl Host for FakeHost {
             }
             None => refused(ErrorKind::NotFound),
         }
+    }
+
+    fn look_each(&mut self, paths: &[&str]) -> Vec<Look> {
+        let look = |path: &&str| match self.is_silent(path, true) {
+            true => Look::Silent,
+            false => match self.resolve(path) {
+                Ok(found) => Look::At(found),
+                Err(_) => self.read_link(path).map_or(Look::Missing, Look::Link),
+            },
+        };
+        paths.iter().map(look).collect()
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {

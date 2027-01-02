@@ -15,11 +15,12 @@ use crate::code_commands::{InOwn, OfSignature};
 use crate::discover::{Asked, TIME_TO_LOOK};
 use crate::environment::{Environment, OWN_GIT, git_dir_option, store_options};
 use crate::forge::{self, Bounds};
+use crate::looks::{LOOK_AT_PATHS, Looks};
 use crate::process::{Ended, Late, Lent, MAX_OUTPUT_BYTES, capture, capture_into};
 use crate::reader::{Question, Readers};
 use crate::{
-    EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, MAX_DIR_ENTRIES, Metadata,
-    Mode, Output, PATIENCE, Repo, Waits, code_commands, discover, files, store,
+    EntryKind, HookPlace, Host, HostError, Layout, Listing, Locked, Look, MAX_DIR_ENTRIES,
+    Metadata, Mode, Output, PATIENCE, Repo, Waits, code_commands, discover, files, store,
 };
 use store::Removal;
 
@@ -42,8 +43,10 @@ pub struct RealHost {
     readers: Readers,
     /// How long a Git that waits for a person may take before that is told.
     patience: Duration,
-    /// How long Git may take to find the repositories of a hook.
+    /// How long Git may take to find the repositories of a hook, and the file system to say what is at a path.
     time_to_look: Duration,
+    /// What looks at the paths that somebody else wrote. It ends with this host.
+    looks: Looks,
     /// How long the command has waited for others. None when no person typed it.
     waits: Option<Waits>,
 }
@@ -67,6 +70,7 @@ impl RealHost {
             readers: Readers::default(),
             patience: PATIENCE,
             time_to_look: TIME_TO_LOOK,
+            looks: Looks::default(),
             waits: (mode == Mode::Foreground).then(Waits::default),
         }
     }
@@ -76,7 +80,8 @@ impl RealHost {
         RealHost { patience, ..self }
     }
 
-    /// The same host with another time in the place of the 2 seconds in which a hook finds its repositories, for a test.
+    /// The same host with another time in the place of the 2 seconds in which a hook finds its repositories and a file system
+    /// says what is at a path, for a test.
     pub fn with_time_to_look(self, time_to_look: Duration) -> RealHost {
         RealHost {
             time_to_look,
@@ -711,6 +716,16 @@ impl Host for RealHost {
 
     fn read_link(&mut self, path: &str) -> Result<String, HostError> {
         files::read_link(&self.at(path), path)
+    }
+
+    fn look_each(&mut self, paths: &[&str]) -> Vec<Look> {
+        let (program, environment) = (&self.self_exe, &self.environment);
+        self.looks.ask(paths, self.time_to_look, || {
+            let mut command = Command::new(program);
+            environment.without_repository(&mut command);
+            command.arg(LOOK_AT_PATHS);
+            command
+        })
     }
 
     fn try_lock(&mut self, path: &str) -> Result<Locked, HostError> {

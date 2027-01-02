@@ -8,6 +8,7 @@ use register_core::ids::SessionKey;
 use register_host::{HostError, Layout};
 
 use super::files::{now, there};
+use super::folders::answers;
 use super::places::Places;
 use super::queue::Queue;
 use super::round::MAX_SESSION_STATE;
@@ -62,6 +63,10 @@ fn has_changed(
 ) -> bool {
     let captured = captured(machine, capture);
     let transcript = state.transcript().as_str();
+    // One that does not answer says nothing either.
+    if answers(machine, transcript).is_err() {
+        return false;
+    }
     let files = places.parts(machine, state.session(), transcript);
     let found = files.and_then(|files| {
         let found = files.into_iter().map(|path| {

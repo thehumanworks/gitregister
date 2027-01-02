@@ -10,6 +10,10 @@ use crate::{Format, Repo, Run, Started};
 /// The author and committer of every commit that the harness makes.
 pub const AUTHOR: (&str, &str) = ("Ada Example", "ada@example.com");
 
+/// The configuration of the user and that of the system, which are empty, by their names in the sandbox.
+const GLOBAL: &str = "configuration/global";
+const SYSTEM: &str = "configuration/system";
+
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
 /// Where the sandboxes are. Without symbolic links (macOS: /tmp), so that paths compare equal to the ones that Git prints.
@@ -47,8 +51,9 @@ impl Env {
             .env("HOME", self.root.join("home"))
             .env("TMPDIR", self.root.join("tmp"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            // Files and not `/dev/null`: Git replaces the one that it changes, and as root that would be done to the machine.
+            .env("GIT_CONFIG_GLOBAL", self.root.join(GLOBAL))
+            .env("GIT_CONFIG_SYSTEM", self.root.join(SYSTEM))
             // Remotes of the tests have the names of real hosts. Git refuses every other way to a remote before it looks for
             // the host, whatever a command or the configuration of a repository says.
             .env("GIT_ALLOW_PROTOCOL", "file");
@@ -160,8 +165,11 @@ impl Sandbox {
         if root.exists() {
             remove(&root);
         }
-        for dir in ["home", "tmp", "bin"] {
+        for dir in ["home", "tmp", "bin", "configuration"] {
             std::fs::create_dir_all(root.join(dir)).expect("the sandbox can be made");
+        }
+        for file in [GLOBAL, SYSTEM] {
+            std::fs::write(root.join(file), "").expect("the sandbox can be made");
         }
         Sandbox { env: Env { root } }
     }

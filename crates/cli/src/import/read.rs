@@ -91,8 +91,12 @@ pub fn facts(format: &str, given: Given<'_>, transcript: &Redacted) -> Result<Fa
 }
 
 /// Whether the session changed a file that is excluded, or can have, by its name in the transcript or by where that leads
-/// now. A name that is not absolute is tried from each of `directories` too: nothing says in which directory of the session
-/// the agent meant it. The names are those of the source, because redaction can change a name, and all that leaves here is yes or no.
+/// now. None when no name says so and a file system did not answer where one leads: the file can be an excluded one, so
+/// nothing may be stored.
+///
+/// A name that is not absolute is tried from each of `directories` too: nothing says in which directory of the session the
+/// agent meant it. The names are those of the source, because redaction can change a name, and all that leaves here is yes,
+/// no or that.
 pub fn is_excluded_known(
     host: &mut impl Host,
     (bytes, format, known): (&[u8], Format, Known<'_>),
@@ -100,18 +104,16 @@ pub fn is_excluded_known(
     exclude: &Exclude,
     worktrees: &[String],
     paths: &mut RealPaths,
-) -> bool {
+) -> Option<bool> {
     if exclude.is_empty() {
-        return false;
+        return Some(false);
     }
     let Ok(files) = tried_files(format, bytes, Limits::TRANSCRIPT, known) else {
-        return false;
+        return Some(false);
     };
-    let roots: Vec<String> = exclude
-        .roots()
-        .iter()
-        .map(|root| paths.of(host, root))
-        .collect();
+    let roots = paths.each(host, &exclude.roots());
+    let has_silent_root = roots.iter().any(|root| root.is_silent);
+    let roots: Vec<String> = roots.into_iter().map(|root| root.name).collect();
     let exclude = exclude.with_real_roots(&roots);
     let mut places = BTreeSet::new();
     for (file, directory) in files {
@@ -123,13 +125,21 @@ pub fn is_excluded_known(
         let others = others.iter().copied().map(Some);
         for directory in [directory.as_deref()].into_iter().chain(others) {
             if exclude.matches(&file, directory, worktrees) {
-                return true;
+                return Some(true);
             }
             places.extend(Exclude::places(&file, directory, worktrees));
         }
     }
-    let mut places = places.iter();
-    places.any(|place| exclude.matches(&paths.of(host, place), None, worktrees))
+    let places: Vec<String> = places.into_iter().collect();
+    let places = paths.each(host, &places);
+    let mut names = places.iter().map(|place| &place.name);
+    if names.any(|name| exclude.matches(name, None, worktrees)) {
+        return Some(true);
+    }
+    // A session that changed no file is not excluded, wherever the pathspecs lead.
+    let is_known =
+        places.is_empty() || (!has_silent_root && !places.iter().any(|place| place.is_silent));
+    is_known.then_some(false)
 }
 
 /// Refuses a provider that is not the one of the file. `stated` has gone through redaction.
@@ -269,7 +279,7 @@ mod tests {
             let (mut host, mut paths) = (FakeHost::new(), RealPaths::default());
             let found =
                 is_excluded_known(&mut host, file, &[], &exclude, &["/w".into()], &mut paths);
-            assert_eq!(found, is_excluded);
+            assert_eq!(found, Some(is_excluded));
         }
         // The cut file has the name in escapes.
         let exclude = Exclude::new(&["privé".to_string()]).unwrap();
@@ -280,14 +290,8 @@ mod tests {
         };
         let file = (cut.as_bytes(), Format::AntigravityJsonl, known);
         let (mut host, mut paths) = (FakeHost::new(), RealPaths::default());
-        assert!(is_excluded_known(
-            &mut host,
-            file,
-            &[],
-            &exclude,
-            &["/w".into()],
-            &mut paths
-        ));
+        let found = is_excluded_known(&mut host, file, &[], &exclude, &["/w".into()], &mut paths);
+        assert_eq!(found, Some(true));
     }
 
     // REQ-PRIV-004: a relative path starts where the session worked, which only the hook of Antigravity says.
@@ -315,6 +319,7 @@ mod tests {
                 &["/w".to_string()],
                 &mut paths,
             )
+            .unwrap()
         };
         assert!(is_excluded(Some("/w/private")));
         assert!(!is_excluded(Some("/w")));

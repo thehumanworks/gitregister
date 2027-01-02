@@ -11,7 +11,7 @@ use register_core::drain::Fault;
 use register_core::ids::SessionKey;
 use register_host::{EntryKind, Host, HostError};
 
-use super::folders::{Folders, resolved};
+use super::folders::{Folders, answers, resolved};
 use crate::antigravity::whole_beside;
 use crate::place::list;
 
@@ -113,8 +113,8 @@ impl Places {
         Ok(found)
     }
 
-    /// The files in a directory that name a session that started theirs. One that cannot be read or that leads out of the
-    /// folders can be anybody's, and would keep every other session from being captured.
+    /// The files in a directory that name a session that started theirs. One that cannot be read, that does not answer or that
+    /// leads out of the folders can be anybody's, and would keep every other session from being captured.
     fn by_parent(
         &mut self,
         host: &mut impl Host,
@@ -125,7 +125,7 @@ impl Places {
         let mut found: BTreeMap<SessionKey, Vec<Child>> = BTreeMap::new();
         for name in names(host, directory, is_file)? {
             let path = format!("{directory}/{name}");
-            if !file.matches(&name) || !self.folders.have(host, format, &path) {
+            if !file.matches(&name) || self.folders.have(host, format, &path) != Some(true) {
                 continue;
             }
             if let Ok(Some(Started {
@@ -152,7 +152,8 @@ impl Places {
         let format = format_of(session);
         if format == Format::AntigravityJsonl
             && let Some(whole) = whole_beside(host, path)
-            && self.folders.have(host, format, &whole)
+            && let is_inside = self.folders.have(host, format, &whole)
+            && is_inside.ok_or(Fault::Unreadable)?
         {
             // One that the program has only begun is no transcript yet.
             let is_one =
@@ -198,11 +199,11 @@ impl Places {
         }));
 
         let mut found: Vec<(String, String)> = Vec::new();
-        let real = resolved(host, path);
+        let real = resolved(host, path).ok_or(Fault::Unreadable)?;
         for candidate in candidates {
             let files = self.files_of_days(host, candidate);
             for file in files.map_err(|_| Fault::Unreadable)?.0 {
-                let at = resolved(host, &file);
+                let at = resolved(host, &file).ok_or(Fault::Unreadable)?;
                 if found.iter().all(|(_, other)| *other != at) {
                     // The name that the event has is the one that is compared with the last capture.
                     let file = if at == real { path.to_string() } else { file };
@@ -243,6 +244,7 @@ impl Places {
         };
         for directory in directories(host, candidate.directory, steps)? {
             if !self.days.contains_key(&directory) {
+                answers(host, &directory)?;
                 let listing = list(host, &directory)?;
                 let entries = listing.map_or(Vec::new(), |listing| listing.entries);
                 let names = entries.into_iter().map(|entry| (entry.name, entry.kind));
@@ -342,6 +344,7 @@ fn names(
     directory: &str,
     is_wanted: fn(EntryKind) -> bool,
 ) -> Result<Vec<String>, HostError> {
+    answers(host, directory)?;
     let listing = list(host, directory)?;
     let entries = listing.map_or(Vec::new(), |listing| listing.entries);
     let wanted = entries.into_iter().filter(|entry| is_wanted(entry.kind));

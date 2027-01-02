@@ -12,6 +12,7 @@ mod links;
 mod lock;
 mod log;
 mod looking;
+mod looks;
 #[path = "../support/outer.rs"]
 mod outer;
 mod process;
