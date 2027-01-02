@@ -105,9 +105,17 @@ fn info(pid: u32) -> Option<Process> {
     })
 }
 
+/// The largest process ID of macOS. Its `ps` fails for a larger one as it does for a mistake in its arguments.
+#[cfg(target_os = "macos")]
+const LARGEST: u32 = 99_999;
+
 /// Whether the pushing Git has gone or is waiting to be reaped by its parent.
 #[cfg(not(target_os = "linux"))]
 pub fn gone(pid: NonZeroU32) -> bool {
+    #[cfg(target_os = "macos")]
+    if pid.get() > LARGEST {
+        return true;
+    }
     let Some(out) = ps(pid.get(), "state=") else {
         return false;
     };

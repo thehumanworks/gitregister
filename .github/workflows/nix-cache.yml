@@ -23,7 +23,8 @@ jobs:
           - system: aarch64-darwin
             runner: macos-15
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # The tests start thousands of programs, which takes the Mac runner more than two hours. GitHub ends a job after six.
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

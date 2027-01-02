@@ -399,6 +399,8 @@ fn state_files_of_another_name_stop_a_sync() {
         "{:?} belongs to a name that differs from 'up'",
         one.at("UP")
     );
+    // There the renamed directory is still found as `up`, so each look before the last one sees it too.
+    let folds_case = fs::exists(one.at("UP")).unwrap();
     let mut stopped = 0;
     for at in 1.. {
         let (from, to) = (one.at("up"), one.at("UP"));
@@ -419,5 +421,8 @@ fn state_files_of_another_name_stop_a_sync() {
             stopped += 1;
         }
     }
-    assert_eq!(stopped, 1, "the one moment between the two looks");
+    match folds_case {
+        true => assert!(stopped >= 1, "no look saw the other name"),
+        false => assert_eq!(stopped, 1, "the one moment between the two looks"),
+    }
 }

@@ -322,9 +322,10 @@ fn a_command_that_makes_or_deletes_the_store_says_that_it_waits() {
         let directory = File::open(world.register()).unwrap();
         directory.lock().unwrap();
         let name = world.dir.at("said");
+        // Nobody reads what the other one says, so writing it fails.
         let said = match takes {
-            true => File::create(&name).unwrap(),
-            false => File::options().write(true).open("/dev/full").unwrap(),
+            true => Stdio::from(File::create(&name).unwrap()),
+            false => Stdio::from(std::io::pipe().unwrap().1),
         };
         let mut command = world.command(&world.program(), args);
         let since = Instant::now();

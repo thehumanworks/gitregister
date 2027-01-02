@@ -340,6 +340,11 @@ fn the_command_for_a_ref_works_as_it_is_printed() {
         // A blob goes into no bundle, and nothing else of the line is wrong.
         run(&keeps);
 
+        if !can_be_a_file(&planted, odd) {
+            assert!(!run(&command), "{command}");
+            assert_eq!(refs_of(store), with_it);
+            continue;
+        }
         assert!(run(&command), "{command}");
         assert_eq!(refs_of(store), before);
         let ran = planted.fixture.run(&import);
@@ -372,6 +377,16 @@ fn what_a_ref_leads_to_can_be_kept_in_a_file() {
         git(&other, &["cat-file", "blob", &blob]),
         "text of nobody else\n"
     );
+}
+
+/// Whether a file here can have this name. Git deletes no ref whose name cannot be that of its lock file, and the file system of
+/// macOS takes only UTF-8.
+fn can_be_a_file(planted: &Planted, name: &[u8]) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let name = name.rsplit(|byte| *byte == b'/').next().unwrap();
+    let path = Path::new(&planted.fixture.dir.at("")).join(std::ffi::OsStr::from_bytes(name));
+    fs::write(&path, b"").is_ok_and(|()| fs::remove_file(&path).is_ok())
 }
 
 /// Does what the line about a ref says, as far as it gives a command or a file.
@@ -508,6 +523,12 @@ fn a_ref_that_git_only_warns_about_goes_as_it_is_said() {
             let is_name = shown.ends_with("zeros");
             assert_eq!(line.contains("does not take for a ref"), !is_name, "{line}");
             assert_eq!(line.contains(", move the file "), !is_packed, "{line}");
+            if !can_be_a_file(&planted, name) {
+                let refs = refs_of(&planted.store);
+                assert!(!in_a_shell(command_for_ref(line)), "{line}");
+                assert_eq!(refs_of(&planted.store), refs);
+                continue;
+            }
             follow(&planted, line);
             is_whole_after_one(&planted, &program, &shown);
         }

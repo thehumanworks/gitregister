@@ -15,6 +15,7 @@ mod looking;
 #[path = "../support/outer.rs"]
 mod outer;
 mod process;
+mod pushing;
 #[path = "../support/running.rs"]
 mod running;
 mod store;
