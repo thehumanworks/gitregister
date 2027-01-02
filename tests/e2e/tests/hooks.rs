@@ -6,12 +6,13 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use e2e::{
     Agent, Format, Json, Program, Repo, Sandbox, Started, copy_program, eventually, hook_commands,
-    next_second, put_program, text,
+    kill_group, next_second, put_program, text,
 };
 
 /// The hooks that `init` installs (REQ-INST-001).
@@ -1190,4 +1191,194 @@ fn strange_input_of_a_hook_is_survived() {
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
     // And after all of that a real session is captured as always.
     assert_an_agents_commit_is_linked(&sandbox, &repo, 2);
+}
+
+// ---- a directory that never answers ----
+
+/// A `git` in front of the real one that never answers for the directories whose path has `slow` in it, wherever the caller
+/// says which one it means. It ignores the polite signal. Gives the `PATH` and the file that gets the number of its process.
+fn stalling_git(sandbox: &Sandbox, slow: &str) -> (String, PathBuf) {
+    let caller = std::env::var("PATH").unwrap();
+    let real = std::env::split_paths(&caller).map(|dir| dir.join("git"));
+    let real = real.into_iter().find(|git| git.is_file()).unwrap();
+    let (dir, stalled) = (sandbox.path("stalling"), sandbox.path("stalled"));
+    std::fs::write(&stalled, "").unwrap();
+    let body = format!(
+        "#!/bin/sh
+case \"$* $(pwd -P)\" in
+*'{slow}'*)
+  trap '' TERM
+  echo $$ >>'{}'
+  exec sleep 60 ;;
+esac
+exec '{}' \"$@\"
+",
+        text(&stalled),
+        text(&real)
+    );
+    put_program(&dir.join("git"), body);
+    (format!("{}:{caller}", text(&dir)), stalled)
+}
+
+/// Calls the hook of an agent, which must end with status 0, say nothing and take less time than `init` gives it. The
+/// outputs have to be closed too: an agent waits for that.
+#[track_caller]
+fn call_in_time(sandbox: &Sandbox, agent: &str, path: &str, input: &str) {
+    let mut command = sandbox
+        .env
+        .register_command(Path::new("/"), &["hook", "agent", agent]);
+    command.env("PATH", path);
+    let start = Instant::now();
+    let run = Started::new(command, input.as_bytes()).wait();
+    let took = start.elapsed();
+    assert_eq!(run.ok().all(), "", "{}", run.describe());
+    assert!(took < Duration::from_secs(5), "{agent}: {took:?}");
+}
+
+/// Checks that so many calls of Git gave no answer, and that nothing of them is left. One that has ended and whose status
+/// nobody took is not left: its parent is gone, and the first process of a container can take its time.
+#[track_caller]
+fn assert_all_ended(stalled: &Path, calls: usize) {
+    let numbers = std::fs::read_to_string(stalled).unwrap();
+    assert_eq!(numbers.lines().count(), calls, "{numbers}");
+    let is_there = |number: &str| {
+        let mut ask = std::process::Command::new("/bin/sh");
+        let script =
+            "kill -s 0 \"$1\" 2>/dev/null && ! grep -q ') Z ' \"/proc/$1/stat\" 2>/dev/null";
+        ask.args(["-c", script, "sh", number]);
+        ask.envs([e2e::ceiling()]).status().unwrap().success()
+    };
+    let start = Instant::now();
+    while let Some(left) = numbers.split_whitespace().find(|one| is_there(one)) {
+        // They would end by themselves after a minute.
+        let is_late = start.elapsed() > Duration::from_secs(20);
+        assert!(!is_late, "process {left} is still there: {numbers}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(stalled, "").unwrap();
+}
+
+/// The working directory of each event that waits, and whether it says `outside`. The queue is empty after that.
+fn take_places(repo: &Repo) -> Vec<(String, bool)> {
+    let events = repo.register_dir().join("events");
+    let entries = std::fs::read_dir(&events).map(|entries| entries.map(|entry| entry.unwrap()));
+    let mut files: Vec<PathBuf> = entries.into_iter().flatten().map(|it| it.path()).collect();
+    files.sort();
+    let place = |file: &PathBuf| {
+        let event = std::fs::read_to_string(file).unwrap();
+        std::fs::remove_file(file).unwrap();
+        let place = Json::parse(&event).unwrap().at("cwd").text().to_string();
+        (place, event.contains("\"outside\":true"))
+    };
+    files.iter().map(place).collect()
+}
+
+/// What Antigravity gives its hook at the end of a turn of a conversation about these directories.
+fn turn_about(paths: &[&str]) -> String {
+    let id = "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5";
+    let paths: Vec<String> = paths.iter().map(|path| format!("{path:?}")).collect();
+    let paths = paths.join(",");
+    format!(
+        r#"{{"conversationId":"{id}","transcriptPath":"/invented/{id}/transcript.jsonl","workspacePaths":[{paths}],"executionNum":1}}"#
+    )
+}
+
+// REQ-CAPTURE-008, REQ-CAPTURE-009, REQ-NFR-004, REQ-PRIV-004 (DECISIONS D100 point 7): one workspace path on a dead mount
+// would cost the agent the whole time of the hook at every turn, and every repository of the conversation its event.
+#[test]
+fn a_directory_that_never_answers_costs_no_other_repository_its_event() {
+    let sandbox = Sandbox::with_agents();
+    let (one, two) = (sandbox.repo("one"), sandbox.repo("two"));
+    let locks = [&one, &two].map(|repo| {
+        repo.register(&["init"]).ok();
+        // Nobody takes the events away.
+        hold_the_lock(repo)
+    });
+    let stuck = ["slow/one", "slow/two"].map(|name| {
+        std::fs::create_dir_all(sandbox.path(name)).unwrap();
+        text(&sandbox.path(name)).to_string()
+    });
+    let (path, stalled) = stalling_git(&sandbox, text(&sandbox.path("slow")));
+    let (a, b) = (text(&one.dir), text(&two.dir));
+    let [s, t] = [stuck[0].as_str(), &stuck[1]];
+    let outside = |place: &str| (place.to_string(), true);
+    for (paths, calls, in_one, in_two) in [
+        (&[a, s][..], 1, vec![outside(a)], vec![]),
+        (&[s, a, b], 1, vec![outside(a)], vec![outside(b)]),
+        (&[s, a, s, a], 1, vec![outside(a)], vec![]),
+        // More than one, and the same place in two spellings: they have the time together.
+        (
+            &[s, t, &format!("{s}/"), a, &format!("{t}/."), b],
+            4,
+            vec![outside(a)],
+            vec![outside(b)],
+        ),
+        (&[s], 1, vec![], vec![]),
+    ] {
+        call_in_time(&sandbox, "antigravity", &path, &turn_about(paths));
+        assert_all_ended(&stalled, calls);
+        let found = (take_places(&one), take_places(&two));
+        assert_eq!(found, (in_one, in_two), "{paths:?}");
+    }
+    // The others name one place.
+    for agent in ["claude-code", "codex"] {
+        let of = |place: &str| {
+            format!(
+                r#"{{"session_id":"0f8e1c52-6a3b-4d7e-9b10-2c4d5e6f7a8b","transcript_path":"/invented/x.jsonl","cwd":"{place}","hook_event_name":"Stop"}}"#
+            )
+        };
+        call_in_time(&sandbox, agent, &path, &of(s));
+        assert_all_ended(&stalled, 1);
+        call_in_time(&sandbox, agent, &path, &of(a));
+        assert_all_ended(&stalled, 0);
+        let found = (take_places(&one), take_places(&two));
+        assert_eq!(found, (vec![(a.to_string(), false)], vec![]), "{agent}");
+    }
+    drop(locks);
+    let log = |repo: &Repo| std::fs::read_to_string(repo.register_dir().join("log"));
+    assert!(log(&one).is_err() && log(&two).is_err());
+}
+
+// REQ-CAPTURE-008, REQ-NFR-004: a hook of Git would hold up the commit that it is called for.
+#[test]
+fn a_git_that_never_answers_holds_up_no_hook_of_git() {
+    let sandbox = Sandbox::with_agents();
+    let repo = sandbox.repo("slow");
+    repo.register(&["init"]).ok();
+    let (path, stalled) = stalling_git(&sandbox, text(&repo.dir));
+    for hook in [&["post-commit"][..], &["pre-push", "origin", "x"]] {
+        let args = [&["hook"], hook].concat();
+        let mut command = sandbox.env.register_command(&repo.dir, &args);
+        command.env("PATH", &path);
+        let start = Instant::now();
+        let run = Started::new(command, b"").wait();
+        assert_eq!(run.ok().all(), "", "{}", run.describe());
+        assert!(start.elapsed() < Duration::from_secs(5), "{hook:?}");
+        assert_all_ended(&stalled, 1);
+        assert_eq!(repo.waiting(), 0, "{hook:?}");
+    }
+}
+
+// REQ-CAPTURE-008: whoever gives up on a hook ends its process group, an agent at its own limit and the terminal at Ctrl-C.
+// The Git that the hook waits for is in this group.
+#[test]
+fn a_git_that_never_answers_ends_with_the_group_of_its_hook() {
+    let sandbox = Sandbox::with_agents();
+    let repo = sandbox.repo("slow");
+    repo.register(&["init"]).ok();
+    let (path, stalled) = stalling_git(&sandbox, text(&repo.dir));
+    let mut command = sandbox
+        .env
+        .register_command(&repo.dir, &["hook", "post-commit"]);
+    command.env("PATH", &path).process_group(0);
+    let hook = Started::new(command, b"");
+    let read = || std::fs::read_to_string(&stalled).unwrap();
+    eventually(
+        "Git is asked",
+        || read().ends_with('\n').then_some(()),
+        read,
+    );
+    assert!(kill_group(hook.id()));
+    hook.wait();
+    assert_all_ended(&stalled, 1);
 }

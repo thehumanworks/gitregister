@@ -5,6 +5,7 @@ use register_host::{HostError, Packed, StoreError};
 use super::captures::Found;
 use super::damaged::Losses;
 use super::{GC_LOCK, INDEX_FIRST, PACK_FIRST, Place, Remaining, Step};
+use crate::advice;
 use crate::machine::Machine;
 use crate::words::things;
 
@@ -13,8 +14,6 @@ const CANNOT_PACK: &str = "the store cannot be packed: `git gc` failed, and ever
 
 /// How it went.
 pub enum Packing {
-    /// The lock could not be had, for this reason.
-    NoLock(String),
     /// Git would stop at the first object that has no whole copy, so it was not started.
     LeftOut,
     Ended(Result<Packed, StoreError>),
@@ -24,6 +23,11 @@ impl Packing {
     /// Whether nothing in the store changed.
     pub fn changed_nothing(&self) -> bool {
         !matches!(self, Packing::Ended(Ok(Packed::Now { .. }) | Err(_)))
+    }
+
+    /// Whether something is said about the `gc.pid.lock` when it is there.
+    pub fn names_gc(&self) -> bool {
+        !matches!(self, Packing::Ended(Ok(_)))
     }
 
     /// Whether Git began to pack and did not get through.
@@ -42,6 +46,23 @@ pub fn pack(
     match found.has_damaged_ref() || !losses.can_be_packed() {
         true => Packing::LeftOut,
         false => Packing::Ended(place.open(machine).pack(place.lock)),
+    }
+}
+
+/// Says in the step that the store got the settings that it lacked, or why it has not got them (DECISIONS D102).
+pub fn add_keys(step: &mut Step, keys: Result<bool, StoreError>, place: &Place<'_>) {
+    match keys {
+        Ok(false) => {}
+        Ok(true) => step
+            .done
+            .push_str("; gave the store the settings that it lacked"),
+        Err(error) => {
+            let error = advice::of_store(&error, place.program);
+            step.remaining.push(Remaining::new(
+                format!("the settings that keep a `git gc` of others from harm could not be written: {error}"),
+                "then run this again",
+            ));
+        }
     }
 }
 
@@ -67,10 +88,6 @@ pub fn step(
     };
     let untold = losses.untold(place, is_told);
     match packing {
-        Packing::NoLock(problem) => step.remaining.push(Remaining::new(
-            format!("the store cannot be packed: {problem}"),
-            "run this again later",
-        )),
         // What is said about each of them is enough.
         Packing::LeftOut => {
             step.done = format!("not done, because {}", why(place, losses));

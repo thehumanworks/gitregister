@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::environment::{Environment, store_options};
 use crate::files::{LOCK_TRIES, create_dir, is_same, lock_and_count, lock_within, unique_name};
 use crate::process::capture;
+use crate::store_io::keys::with_keys;
 use crate::{GitVersion, HostError, Layout, Locked};
 
 /// How long to wait for another process that creates the store.
@@ -333,6 +334,11 @@ fn build(
             operation: "init",
             status: output.status,
         });
+    }
+    let config = Path::new(path).join("config");
+    let made = fs::read(&config).map_err(&failed)?;
+    if let Some(with_keys) = with_keys(&made) {
+        fs::write(&config, with_keys).map_err(&failed)?;
     }
     for entry in fs::read_dir(path).map_err(&failed)? {
         let file = entry.map_err(&failed)?.path();

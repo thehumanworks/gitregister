@@ -313,6 +313,8 @@ fn a_damaged_pack_goes_only_when_every_ref_can_be_walked() {
     let (mut fixture, pack) = packed("sha1");
     let store = fixture.layout.store();
     let head = fixture.store().ledger_head().unwrap().unwrap();
+    // The `git gc` of a person leaves the refs, and Git packs none that leads to what is not there.
+    git_with(&store, &["pack-refs", "--all"], b"");
     lose_index(&fixture, &pack);
     let full = format!("{pack}.pack");
     let mut bytes = fs::read(&full).unwrap();
@@ -332,7 +334,6 @@ fn a_damaged_pack_goes_only_when_every_ref_can_be_walked() {
     let (ours, others) = (Some(Needed::ByRegister), Some(Needed::ByOthers));
     assert_eq!(run(), ours, "the ledger needs it");
     // Nothing leads into it any more, but one ref cannot be read.
-    git_with(&store, &["pack-refs", "--all"], b"");
     let packed_refs = format!("{store}/packed-refs");
     let refs = fs::read_to_string(&packed_refs).unwrap();
     let kept: String = refs
@@ -509,6 +510,42 @@ fn nothing_is_removed_or_packed_while_a_pack_waits_for_its_index() {
     }
     let is_gc = |(args, _): &(Vec<String>, Vec<u8>)| args.contains(&"gc".to_string());
     assert!(!watched.git.iter().any(is_gc));
+}
+
+// REQ-STORE-007, DECISIONS D76, D80: a command that is about to pack and is no repair gives each pack its index first. The error is
+// that one stays without, and why. It does not try one that Git refuses a second time.
+// model: Store.APackWithoutItsIndexStays, Store.ADrainCanPack
+#[test]
+fn whoever_is_about_to_pack_gives_the_packs_their_indexes() {
+    for lock in [Locked::Held, Locked::Unsupported] {
+        let (fixture, pack) = packed("sha256");
+        let mut watched = at_now(&fixture);
+        let index = |watched: &mut Watched| {
+            Store::new(watched, &fixture.layout, Limits::default()).index_packs(lock)
+        };
+        assert_eq!(index(&mut watched), Ok(0));
+        let path = lose_index(&fixture, &pack);
+        let file = of_gc(&fixture, "gc.pid", NOW, HOUR);
+        let waits = StoreError::PackWaits {
+            path,
+            file: "gc.pid".to_string(),
+        };
+        assert_eq!(index(&mut watched), Err(waits));
+        fs::remove_file(file).unwrap();
+        assert_eq!(index(&mut watched), Ok(1));
+        assert!(fs::exists(format!("{pack}.idx")).unwrap());
+
+        let path = broken(&fixture);
+        let before = tries(&watched);
+        let expected = StoreError::PackWithoutIndex { path: path.clone() };
+        assert_eq!(index(&mut watched), Err(expected));
+        assert_eq!(tries(&watched), (before.0 + 1, before.1));
+        assert!(fs::exists(format!("{}/{path}", fixture.layout.store())).unwrap());
+    }
+    let (fixture, _) = packed("sha1");
+    let mut host = host(&fixture.code);
+    let mut store = Store::new(&mut host, &fixture.layout, Limits::default());
+    assert_eq!(store.index_packs(Locked::Busy), Err(StoreError::Busy));
 }
 
 /// Takes the index of the pack away and gives the store each of its objects as a single one too, as a `git gc` leaves them

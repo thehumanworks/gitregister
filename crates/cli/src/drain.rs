@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 use register_core::drain::{Carried, Fault, Parsed, StateError, Tried};
 use register_core::ids::{CommitId, Time};
 use register_host::log::{self, Entry, Kind};
-use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, Repo};
+use register_host::{Host, HostError, Layout, Locked, Mode, RealHost, Repo, StoreError};
 
 use crate::config::{self, ConfigError};
 use crate::machine::Machine;
@@ -411,7 +411,7 @@ fn rounds(
         }
         if !is_packed && done.has_written {
             is_packed = true;
-            pack(machine, layout);
+            pack(machine, layout, lock);
             if look(machine, layout, queue, &tried, &carried)?.is_new {
                 continue;
             }
@@ -452,8 +452,24 @@ pub fn tried(machine: &mut impl Machine, layout: &Layout) -> Result<Parsed<Tried
 }
 
 /// Lets Git pack the store when there is enough to pack, with its own thresholds, and in the foreground, because the lock
-/// is only held until this program ends.
-fn pack(machine: &mut impl Machine, layout: &Layout) {
+/// is only held until this program ends. Before that the store gets the settings that it lacks, and each pack without its index the
+/// index, and at the first of these that fails nothing is packed (DECISIONS D76).
+fn pack(machine: &mut impl Machine, layout: &Layout, lock: Locked) {
+    let mut store = open(machine, layout);
+    let is_ready = store.write_keys().and_then(|_| store.index_packs(lock));
+    if let Err(error) = is_ready {
+        let failure = match &error {
+            StoreError::Host(error) => Entry::of(PACK, error),
+            // A pack that waits for its index, or gets none.
+            _ => Entry::new(PACK, Kind::Unreadable),
+        };
+        return note(machine, layout, &failure);
+    }
+    // Without locks somebody can have found an old object and not written it again (DECISIONS D72).
+    let prune = match lock {
+        Locked::Unsupported => "gc.pruneExpire=never",
+        Locked::Held | Locked::Busy => "gc.pruneExpire=2.weeks.ago",
+    };
     let args = [
         "-c",
         "gc.auto=6700",
@@ -462,10 +478,12 @@ fn pack(machine: &mut impl Machine, layout: &Layout) {
         "-c",
         "gc.autoDetach=false",
         "-c",
-        "gc.pruneExpire=2.weeks.ago",
+        prune,
         // As for every `git gc` of this program (DECISIONS D96, point 9).
         "-c",
         "repack.packKeptObjects=true",
+        "-c",
+        "gc.packRefs=true",
         "gc",
         "--auto",
         "--quiet",

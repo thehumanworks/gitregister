@@ -1,5 +1,7 @@
 //! `repair`: what it puts right, what it leaves and says, and that a second one has nothing to do.
 
+mod beside_gc;
+pub mod beside_git;
 mod in_pack;
 mod reading;
 mod strangers;
@@ -80,10 +82,11 @@ fn ledger_paths(store: &str) -> Vec<String> {
 /// The file that a `git gc` makes first. Beside it no Git packs, and only the word of a person has it removed.
 const GC_LOCK: &str = "gc.pid.lock";
 
-/// Leaves everything that a killed writer can leave, with and without Git's own names for it, but for that file.
+/// Leaves everything that a killed writer can leave, with and without Git's own names for it, but for that file and the one of a
+/// `git config`, which only the same word removes.
 fn leave_everything(store: &str) {
     for (path, _) in LEFTOVERS {
-        if path != GC_LOCK {
+        if ![GC_LOCK, "config.lock"].contains(&path) {
             leave(store, path);
         }
     }
@@ -820,6 +823,7 @@ fn in_disorder(format: &str) -> Planted {
     let mut planted = Planted::new(format);
     half_done(&mut planted, 1);
     leave_everything(&planted.store);
+    beside_git::take_all_out(&planted.store);
     let state = format!("{}/state", planted.fixture.register());
     write(&format!("{state}/verified"), b"garbage");
     let captured = format!("{state}/captured/{}", session(5).id().as_str());

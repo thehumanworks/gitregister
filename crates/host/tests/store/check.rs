@@ -1081,6 +1081,42 @@ fn a_store_is_packed_once_and_loses_nothing() {
     }
 }
 
+// REQ-STORE-007, DECISIONS D72, D102: our own packing gives its values on the command line, whatever the store's `config` says. With
+// locks what nothing reaches goes when it is two weeks old. Without them it stays, because a writer that nobody sees can have found
+// it and not written it again.
+// model: Store.RefsNameWhatIsThere
+#[test]
+fn only_with_locks_what_is_old_is_dropped() {
+    for git in crate::reader::gits() {
+        for lock in [Locked::Unsupported, Locked::Held] {
+            let mut site = crate::reader::Noted::new("sha1", &git);
+            let mut own = site.host();
+            let fixture = &mut site.fixture;
+            grow(fixture, 1);
+            let store = fixture.layout.store();
+            let lonely = plant::object(&store, "blob", b"of nobody");
+            let path = format!("{store}/objects/{}/{}", &lonely[..2], &lonely[2..]);
+            let weeks = std::time::Duration::from_secs(15 * 86_400);
+            let file = fs::File::open(path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - weeks)
+                .unwrap();
+            assert!(!fs::exists(format!("{store}/packed-refs")).unwrap());
+            let refs = fixture.refs();
+
+            let mut packing = Store::new(&mut own, &fixture.layout, Limits::default());
+            assert!(matches!(packing.pack(lock), Ok(Packed::Now { .. })));
+            let all = fixture.git(&["cat-file", "--batch-all-objects", "--batch-check"]);
+            assert_eq!(
+                all.contains(&lonely),
+                lock == Locked::Unsupported,
+                "{git:?}"
+            );
+            assert_eq!(fixture.refs(), refs);
+            assert!(fs::exists(format!("{store}/packed-refs")).unwrap());
+        }
+    }
+}
+
 // REQ-INST-006: a pack that somebody keeps is no reason to pack again.
 #[test]
 fn a_pack_that_somebody_keeps_is_not_counted() {

@@ -38,6 +38,8 @@ mod outer;
 mod parsing;
 mod partial;
 mod pause;
+#[path = "../../../host/tests/support/person.rs"]
+mod person;
 #[path = "../../../host/tests/store/plant.rs"]
 #[allow(dead_code)] // allow: shared with the tests of the host, which use more of it
 mod plant;

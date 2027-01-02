@@ -14,6 +14,9 @@ use crate::machine::Machine;
 use crate::place::there;
 use crate::words::things;
 
+/// What is said when no event was set aside.
+pub const NONE: &str = "none had failed";
+
 /// The events that are in the queue again.
 pub struct Back {
     moved: BTreeSet<EventName>,
@@ -22,10 +25,12 @@ pub struct Back {
     remaining: Vec<Remaining>,
 }
 
-impl Back {
-    pub fn is_empty(&self) -> bool {
-        self.moved.is_empty()
-    }
+/// Whether an event waits or was set aside, or nobody can tell. This asks the file system alone and needs no lock.
+pub fn has_any(host: &mut impl Host, place: &Place<'_>) -> bool {
+    let queue = queue(place);
+    let aside = names(host, &format!("{queue}/{FAILED}"));
+    let has_aside = aside.map_or(true, |(events, others)| !events.is_empty() || others > 0);
+    has_aside || names(host, &queue).map_or(true, |(events, _)| !events.is_empty())
 }
 
 /// Moves the events that were set aside back into the queue, as if they had never been tried. The lock is held.
@@ -70,17 +75,33 @@ fn move_back(
     Ok(())
 }
 
-/// Runs a drain when there is something for it, and says what became of the events. The lock is free.
+/// Runs a drain for whatever waits, and says what became of the events that were put back. The lock is free.
 pub fn settle(machine: &mut impl Machine, place: &Place<'_>, back: Back) -> Step {
-    let mut step = Step::new("events", "none had failed");
+    let mut step = Step::new("events", NONE);
     step.remaining = back.remaining;
-    if !back.moved.is_empty() {
-        let what = "the events that failed cannot be tried again";
-        if let Err(stopped) = drain::drain(machine, place.layout, Purpose::Answer) {
+    let what = match back.moved.is_empty() {
+        true => "the events that wait cannot be handled",
+        false => "the events that failed cannot be tried again",
+    };
+    let waiting =
+        names(machine, &queue(place)).map_or_else(|_| BTreeSet::new(), |(events, _)| events);
+    let waiting = waiting.difference(&back.moved).copied().collect();
+    let earlier = tried(machine, place).unwrap_or_default();
+    match drain::drain(machine, place.layout, Purpose::Answer) {
+        Ok(_) => {
+            let failed = failed_now(machine, place, &waiting, &earlier);
+            if failed > 0 {
+                let what = format!("{} that waited failed", things(failed, "event"));
+                step.remaining.push(failed_again(what, place));
+            }
+        }
+        Err(stopped) => {
             let why = of_drain(machine, &stopped, place);
             let failed = Remaining::new(format!("{what}: {why}"), "then run this again");
             step.remaining.push(failed);
         }
+    }
+    if !back.moved.is_empty() {
         step.done = match sort(machine, place, &back.moved) {
             Ok(sorted) => sorted.told(&mut step.remaining, place),
             Err(error) => {
@@ -99,6 +120,23 @@ pub fn settle(machine: &mut impl Machine, place: &Place<'_>, back: Back) -> Step
             .push_str(&format!("; {others} that {verb} no event left"));
     }
     step
+}
+
+/// How many of these events, which waited, a drain has just tried and could not handle. They wait for the next try or were set
+/// aside. `earlier` is what was known of their tries before.
+fn failed_now(
+    machine: &mut impl Machine,
+    place: &Place<'_>,
+    waiting: &BTreeSet<EventName>,
+    earlier: &Tried,
+) -> u64 {
+    let now = tried(machine, place).unwrap_or_default();
+    let aside = names(machine, &format!("{}/{FAILED}", queue(place)));
+    let aside = aside.map_or_else(|_| BTreeSet::new(), |(events, _)| events);
+    let has_failed =
+        |event: &&EventName| now.count(event) > earlier.count(event) || aside.contains(event);
+    let failed = waiting.iter().filter(has_failed).count();
+    u64::try_from(failed).unwrap_or(u64::MAX)
 }
 
 /// What became of the events that were put back.
@@ -142,14 +180,8 @@ impl Sorted {
             failed,
         } = *self;
         if failed > 0 {
-            let aside = format!("{}/{FAILED}", queue(place));
-            remaining.push(Remaining::new(
-                format!("{} failed again", things(failed, "event")),
-                format!(
-                    "'{} status' shows what failed last; when it is put right, run this again, and remove from {aside:?} what cannot be",
-                    place.program
-                ),
-            ));
+            let what = format!("{} failed again", things(failed, "event"));
+            remaining.push(failed_again(what, place));
         }
         let all = settled.saturating_add(waiting).saturating_add(failed);
         let wait = if waiting == 1 { "waits" } else { "wait" };
@@ -158,6 +190,18 @@ impl Sorted {
             things(all, "event")
         )
     }
+}
+
+/// What there is to say of events of which a try failed.
+fn failed_again(what: String, place: &Place<'_>) -> Remaining {
+    let aside = format!("{}/{FAILED}", queue(place));
+    Remaining::new(
+        what,
+        format!(
+            "'{} status' shows what failed last; when it is put right, run this again, and remove from {aside:?} what cannot be",
+            place.program
+        ),
+    )
 }
 
 fn queue(place: &Place<'_>) -> String {

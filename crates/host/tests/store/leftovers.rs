@@ -25,7 +25,7 @@ const HOUR: u64 = 3_600_000_000_000;
 const LEFT: u64 = 1_766_430_000_000_000_000;
 
 /// Everything that an interrupted Git leaves, by kind.
-const LEFT_FILES: [(Leftover, &str); 18] = [
+const LEFT_FILES: [(Leftover, &str); 19] = [
     (RefLock, "refs/register/ledger.lock"),
     (RefLock, "refs/register/sessions/ab/codex_1.lock"),
     (RefLock, "refs/register/tmp/5-6-7/ledger.lock"),
@@ -35,6 +35,7 @@ const LEFT_FILES: [(Leftover, &str); 18] = [
     (PackedRefsLock, "packed-refs.new"),
     (GcPid, "gc.pid"),
     (GcLock, "gc.pid.lock"),
+    (ConfigLock, "config.lock"),
     (UnfinishedPack, "objects/pack/.tmp-12-pack-ab.pack"),
     (UnfinishedPack, "objects/pack/tmp_pack_Ab12"),
     (UnfinishedPack, "objects/pack/tmp_idx_Ab12"),
@@ -50,7 +51,7 @@ const LEFT_FILES: [(Leftover, &str); 18] = [
 ];
 
 /// What looks like it and is not.
-const OTHER_FILES: [(&str, &str); 15] = [
+const OTHER_FILES: [(&str, &str); 14] = [
     ("objects/pack/pack-2.keep", ""),
     ("objects/pack/pack-3.keep", "reason\n"),
     ("objects/pack/pack-4.keep", "fast-import\n"),
@@ -67,7 +68,6 @@ const OTHER_FILES: [(&str, &str); 15] = [
     ("objects/info/tmp_obj_Ab12", ""),
     ("hooks/tmp_pack_Ab12", ""),
     ("refs/other.lock", ""),
-    ("config.lock", ""),
     ("old_fast_import_crash_7", ""),
 ];
 
@@ -96,6 +96,7 @@ fn counts(found: &Leftovers) -> Vec<(Leftover, usize)> {
         PackedRefsLock,
         GcPid,
         GcLock,
+        ConfigLock,
         UnfinishedPack,
         PackWithoutIndex,
         UnfinishedObject,
@@ -184,10 +185,10 @@ fn each_kind_is_found_and_removed() {
             };
             let is_fixed = matches!(kind, RefLock | PackedRefsLock);
             if (who == Who::WithoutLocks && is_fixed)
-                || (who != Who::Person && matches!(kind, GcPid | GcLock))
+                || (who != Who::Person && matches!(kind, GcPid | GcLock | ConfigLock))
             {
                 // A name that others take again stays, however old the file is, until a person says so (D35). Those of a `git gc`
-                // stay with locks too, because a person starts one without the lock of the store (D76).
+                // and of a `git config` stay with locks too, because a person starts one without the lock of the store (D76).
                 stays(who);
                 who = Who::Person;
             }
@@ -227,6 +228,7 @@ fn what_no_killed_writer_left_stays() {
         "objects/pack/tmp_x",
         "objects/pack/.tmp-x",
         "gc.pid.lock",
+        "config.lock",
         "packed-refs.new",
     ] {
         let path = format!("{store}/{path}");
@@ -278,6 +280,7 @@ fn everything_goes_at_once_and_is_counted() {
         (PackedRefsLock, 2),
         (GcPid, 1),
         (GcLock, 1),
+        (ConfigLock, 1),
     ];
     let mut late = at(&fixture, LEFT + HOUR + 1);
     // Without locks the locks of Git stay (D35), and with them the ref that Git cannot delete meanwhile. They are found.
@@ -302,7 +305,7 @@ fn everything_goes_at_once_and_is_counted() {
     assert!(fs::exists(format!("{store}/gc.pid")).unwrap());
 
     // Where no lock of Git is in the way, everything with a name of its own goes without locks too.
-    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcPid | GcLock);
+    let is_own = |kind| !matches!(kind, RefLock | PackedRefsLock | GcPid | GcLock | ConfigLock);
     for (kind, path) in LEFT_FILES.into_iter().filter(|(kind, _)| is_own(*kind)) {
         match kind {
             TemporaryRef => plant::point(&store, path, first.ledger.as_ref().unwrap().as_str()),

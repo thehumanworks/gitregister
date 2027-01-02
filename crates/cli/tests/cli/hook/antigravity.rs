@@ -414,6 +414,7 @@ fn antigravity_costs_one_run_of_git_for_each_path() {
     }
     let subs: Vec<&str> = subs.iter().map(String::as_str).collect();
     let env = [("PATH", path.as_str())];
+    // How many of the directories are looked at, from the first on.
     for (input, expected) in [
         (stop(&list(&subs[..1])), 1),
         (stop(&list(&subs[..3])), 3),
@@ -425,11 +426,15 @@ fn antigravity_costs_one_run_of_git_for_each_path() {
     ] {
         let hook = format!("{} ", call("/", &HOOK, &env, input.as_bytes()));
         let ran = fs::read_to_string(&calls).unwrap_or_default();
-        let ran: Vec<&str> = ran
+        let mut ran: Vec<&str> = ran
             .lines()
             .filter_map(|line| line.strip_prefix(&hook))
             .collect();
-        assert_eq!(ran, vec![find; expected]);
+        // They run at the same time.
+        ran.sort_unstable();
+        let expected = subs[..expected].iter();
+        let expected: Vec<String> = expected.map(|sub| format!("-C {sub} {find}")).collect();
+        assert_eq!(ran, expected);
     }
 }
 

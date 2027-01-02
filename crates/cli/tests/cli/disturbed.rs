@@ -373,6 +373,10 @@ impl Machine for &mut Disturbed {
         panic!("this command is no hook")
     }
 
+    fn discover_each_for_hook(&mut self, _: &[&str]) -> Vec<Result<HookPlace, HostError>> {
+        panic!("this command is no hook")
+    }
+
     fn return_to(&mut self, _: &str) -> bool {
         panic!("this command is no hook")
     }
@@ -641,7 +645,8 @@ impl Host for &mut Disturbed {
         new: &[u8],
         mode: u32,
     ) -> Result<bool, HostError> {
-        assert!(self.installs, "exchanged {path}");
+        let is_config = path.ends_with("/register/store.git/config");
+        assert!(self.installs || is_config, "exchanged {path}");
         if self.unwritten.is_some_and(|part| path.contains(part)) {
             return failed("write", path);
         }
@@ -652,6 +657,9 @@ impl Host for &mut Disturbed {
                 kind: std::io::ErrorKind::StorageFull,
                 code: Some(28),
             });
+        }
+        if is_config {
+            self.changes.push(self.calls + 1);
         }
         let mode = self.mode_of(mode);
         self.whole(|host| host.exchange(path, old, new, mode))

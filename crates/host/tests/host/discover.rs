@@ -296,7 +296,7 @@ fn a_hook_finds_the_same_repository_with_one_run_of_git() {
     make_repository(&long, "sha256");
     let (sub, inside) = (format!("{code}/sub"), format!("{code}/.git/refs"));
     let body = format!(
-        "echo \"$1\" >> '{}'; exec '{}' \"$@\"",
+        "echo \"$1 $2 $3\" >> '{}'; exec '{}' \"$@\"",
         dir.at("calls"),
         real_git()
     );
@@ -313,7 +313,7 @@ fn a_hook_finds_the_same_repository_with_one_run_of_git() {
         assert_eq!(place.head.unwrap().as_str(), head.trim_end(), "{cwd}");
         assert!(!place.has_unsupported_worktree);
         let calls = fs::read_to_string(dir.at("calls")).unwrap();
-        assert_eq!(calls, "rev-parse\n", "{cwd}");
+        assert_eq!(calls, format!("-C {cwd} rev-parse\n"));
         fs::remove_file(dir.at("calls")).unwrap();
 
         // From elsewhere, and without the commit. The host then works on that repository.

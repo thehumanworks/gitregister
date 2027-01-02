@@ -38,6 +38,11 @@ fn is_of_signing(path: &str) -> bool {
 /// What another process does.
 type Happens = Box<dyn FnOnce()>;
 
+/// The one file of the store that the store writes itself.
+fn is_config(path: &str) -> bool {
+    path.ends_with("/register/store.git/config")
+}
+
 /// A question about the input of a Git command.
 pub type OfInput = fn(&str) -> bool;
 
@@ -56,6 +61,8 @@ pub struct Watched {
     pub before: Option<(&'static str, Happens)>,
     /// The same just before this call, from 1 on.
     pub before_call: Option<(usize, Happens)>,
+    /// What happens each time just before the `config` of the store is replaced.
+    pub before_exchange: Option<Box<dyn FnMut()>>,
     /// The time, if it is not that of the clock.
     pub time: Option<u64>,
     /// A directory that has one more entry, with a name that is not UTF-8. Some filesystems do not take such a name.
@@ -83,6 +90,7 @@ impl Watched {
             refusal: None,
             before: None,
             before_call: None,
+            before_exchange: None,
             time: None,
             not_utf8: None,
             vanishes: None,
@@ -246,7 +254,7 @@ impl Host for Watched {
         // The IDs of what is in a pack, and none of its content.
         let is_index = path.contains("/store.git/objects/pack/") && path.ends_with(".idx");
         assert!(
-            is_keep || names || is_index,
+            is_keep || names || is_index || is_config(path),
             "the store reads {path}, and a report of a crash least of all"
         );
         self.meets(path)?;
@@ -288,8 +296,21 @@ impl Host for Watched {
         panic!("the store writes no file itself")
     }
 
-    fn exchange(&mut self, _: &str, _: Option<&[u8]>, _: &[u8], _: u32) -> Result<bool, HostError> {
-        panic!("the store writes no file itself")
+    fn exchange(
+        &mut self,
+        path: &str,
+        old: Option<&[u8]>,
+        new: &[u8],
+        mode: u32,
+    ) -> Result<bool, HostError> {
+        assert!(is_config(path), "the store writes {path} itself");
+        if let Some(happens) = &mut self.before_exchange {
+            happens();
+        }
+        self.pass(format!("exchange {path}"), |host, whole| match whole {
+            true => host.exchange(path, old, new, mode),
+            false => Ok(true),
+        })
     }
 
     fn set_mode(&mut self, _: &str, _: &[u8], _: u32) -> Result<bool, HostError> {

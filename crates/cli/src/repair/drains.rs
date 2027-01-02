@@ -37,7 +37,7 @@ pub fn look(host: &mut impl Host, place: &Place<'_>) -> Drains {
         }
     };
     for one in announced {
-        if one.is_running() && !place.is_alone {
+        if one.is_running() && !place.has_word {
             drains.left += 1;
             drains.oldest = drains.oldest.max(one.age);
             continue;
@@ -59,14 +59,19 @@ pub fn look(host: &mut impl Host, place: &Place<'_>) -> Drains {
     drains
 }
 
+/// So many files that were removed, if there were any.
+pub fn told(removed: u64) -> Option<String> {
+    match removed {
+        0 => None,
+        1 => Some("1 note of a drain".to_string()),
+        removed => Some(format!("{} of drains", things(removed, "note"))),
+    }
+}
+
 impl Drains {
-    /// What was removed, if anything was.
-    pub fn removed(&self) -> Option<String> {
-        match self.removed {
-            0 => None,
-            1 => Some("1 note of a drain".to_string()),
-            removed => Some(format!("{} of drains", things(removed, "note"))),
-        }
+    /// How many files were removed.
+    pub fn removed(&self) -> u64 {
+        self.removed
     }
 
     /// What remains. `alone` is what the person can do about the files that were left.

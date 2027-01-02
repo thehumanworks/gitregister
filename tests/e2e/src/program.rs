@@ -46,3 +46,17 @@ fn finish(mut writer: Child, path: &Path) {
     let status = writer.wait().expect("the status of a child");
     assert!(status.success(), "{} was not written", path.display());
 }
+
+/// Ends every process of this group at once. True when the group was there. The `kill` of the shell is asked, in the way
+/// that this shell understands: most need the `--` before a group, that of busybox takes it for a process that is not there.
+/// The program `kill` does not agree with itself from one system to the next.
+pub fn kill_group(leader: u32) -> bool {
+    const KILL: &str =
+        "if kill -s 0 -- $$ 2>/dev/null; then kill -s KILL -- \"$1\"; else kill -s KILL \"$1\"; fi";
+    let sent = std::process::Command::new("/bin/sh")
+        .envs([crate::ceiling()])
+        .args(["-c", KILL, "sh", &format!("-{leader}")])
+        .stderr(std::process::Stdio::null())
+        .status();
+    sent.expect("a shell starts").success()
+}

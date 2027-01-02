@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use register_core::ids::CommitId;
 use register_host::{BadPacks, Damaged, Locked, StoreError, Unread, Unreadable, Why};
 
+use super::leftovers::Cleared;
 use super::{
     FILE_FIRST, INDEX_FIRST, NEEDS_FIRST, PACK_FIRST, PACKS_FIRST, Place, Remaining, STORE_FIRST,
-    Step,
 };
 use crate::advice;
 use crate::machine::Machine;
@@ -18,42 +18,28 @@ use crate::words::things;
 pub const NOT_LOOKED_AT: &str =
     "not looked at, because it is not known which files of single objects are damaged";
 
-/// Removes the files that are no object where nothing is lost with them, and says so in the step for leftovers. Gives those that
-/// stay. None when Git could not be asked: then nothing may be written.
-pub fn step(
+/// Removes the files that are no object where nothing is lost with them, and counts them among what was cleared. Gives those that
+/// stay. The error is that Git could not be asked: then nothing may be written.
+pub fn clear(
     machine: &mut impl Machine,
     place: &Place<'_>,
-    step: &mut Step,
-) -> Option<Vec<Damaged>> {
+    cleared: &mut Cleared,
+) -> Result<Vec<Damaged>, Remaining> {
     // Such a file has a fixed name, so without locks somebody else can have written a good one there meanwhile.
     if place.lock != Locked::Held {
-        return Some(Vec::new());
+        return Ok(Vec::new());
     }
-    let found = match place.open(machine).remove_no_objects() {
-        Ok(found) => found,
-        Err(error) => {
-            let error = advice::of_store(&error, place.program);
-            let what = "the damaged files of single objects could not be found and removed";
-            step.remaining.push(Remaining::new(
-                format!("{what}: {error}"),
-                "nothing else was looked at or changed; when that is put right, run this again",
-            ));
-            return None;
-        }
-    };
-    if found.removed > 0 {
-        let removed = u64::try_from(found.removed).unwrap_or(u64::MAX);
-        let removed = things(removed, "damaged file");
-        // What was said there is that there was nothing, or what was removed.
-        step.done = match step.done.strip_prefix("none to remove") {
-            Some(rest) => format!("removed {removed}{rest}"),
-            None => {
-                let rest = step.done.strip_prefix("removed ").unwrap_or(&step.done);
-                format!("removed {removed}, {rest}")
-            }
-        };
-    }
-    Some(found.stay)
+    let found = place.open(machine).remove_no_objects();
+    let found = found.map_err(|error| {
+        let error = advice::of_store(&error, place.program);
+        let what = "the damaged files of single objects could not be found and removed";
+        Remaining::new(
+            format!("{what}: {error}"),
+            "nothing else was looked at or changed; when that is put right, run this again",
+        )
+    })?;
+    cleared.add_files(found.removed);
+    Ok(found.stay)
 }
 
 /// What there is to say of those that are still there at the end.
