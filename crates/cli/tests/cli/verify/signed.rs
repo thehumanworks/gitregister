@@ -11,7 +11,7 @@ use register_core::ids::CommitId;
 use register_core::json::Json;
 use register_kernel::names::{LEDGER_REF, remote_ledger_ref};
 
-use from::{advice, after_signed};
+use from::{advice, among_signed};
 
 use super::{Planted, below, of, results};
 use crate::disturbed::Disturbed;
@@ -137,11 +137,15 @@ impl Signed {
 
     /// The commit that another clone would have published: with the tree of the ledger here, signed or not. No ref has it.
     fn commit(&self, key: Option<&str>, parent: Option<&CommitId>) -> CommitId {
+        self.commit_on(key, parent.as_slice())
+    }
+
+    fn commit_on(&self, key: Option<&str>, parents: &[&CommitId]) -> CommitId {
         let tree = format!("{}^{{tree}}", self.planted.head.as_str());
         let tree = git(&self.planted.store, &["rev-parse", &tree]);
         let mut args = vec!["commit-tree".to_string(), "-m".into(), "publish".into()];
         args.extend(key.map(|key| format!("-S{}", self.at(key))));
-        args.extend(parent.map(|parent| format!("-p{}", parent.as_str())));
+        args.extend(parents.iter().map(|parent| format!("-p{}", parent.as_str())));
         args.push(tree.trim_end().to_string());
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let objects = format!("{}/objects", self.planted.store);
@@ -311,8 +315,8 @@ fn an_unsigned_commit_fails_until_it_is_gone() {
                 stranger.as_str()
             ),
             FOR_GOOD.to_string(),
-            after_signed("fork", &bare),
-            after_signed("origin", &bare),
+            among_signed("fork", &bare),
+            among_signed("origin", &bare),
             format!("  To see why Git does not accept one, run here: {command}"),
         ];
         for _ in 0..2 {

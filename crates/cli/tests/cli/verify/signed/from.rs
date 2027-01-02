@@ -62,10 +62,10 @@ pub fn advice(remote: &str, commit: &CommitId) -> String {
     )
 }
 
-pub fn after_signed(remote: &str, commit: &CommitId) -> String {
+pub fn among_signed(remote: &str, commit: &CommitId) -> String {
     let commit = commit.as_str();
     format!(
-        "  In the ledger of {remote}, {commit} has no signature and came after commits that have one. Ask who published it."
+        "  In the ledger of {remote}, {commit} has no signature, and commits that have one are before it or beside it. Ask who published it."
     )
 }
 
@@ -139,8 +139,46 @@ fn the_printed_command_leaves_out_what_came_before_the_first_signature() {
         assert!(!red.ran.out.contains("git config"), "{}", red.ran.out);
         assert_eq!(
             below(&red.ran)[2..],
-            [FOR_GOOD, &after_signed("origin", &bare)]
+            [FOR_GOOD, &among_signed("origin", &bare)]
         );
+    });
+}
+
+// REQ-LEDGER-006: `sync --restore` can join a start without a key with the signed ledger of before. The command would wave that start
+// through, so it is offered only when everything signed came after the commit that it would name.
+#[test]
+fn no_command_is_offered_for_a_start_beside_something_signed() {
+    each(|signed| {
+        let good = Some("good");
+        // The parents of a join are the new start first and then what was accepted last.
+        let join = |start: &CommitId, last: &CommitId| {
+            let join = signed.commit_on(good, &[start, last]);
+            signed.publish("origin", &join);
+        };
+        let start = signed.commit(None, None);
+        let start = signed.commit(None, Some(&start));
+        for old in [&[good, good][..], &[None, good], &[Some("other")]] {
+            let old = signed.line("origin", old);
+            join(&start, old.last().unwrap());
+            let red = signed.run(&REQUIRED);
+            assert_eq!(red.ran.status, 1);
+            let lines = below(&red.ran);
+            assert!(!red.ran.out.contains("git config"), "{}", red.ran.out);
+            assert!(lines.contains(&FOR_GOOD));
+            let expected = among_signed("origin", &start);
+            assert!(lines.contains(&expected.as_str()), "{}", red.ran.out);
+        }
+
+        // Nobody signed before the two were joined, and one commit has all of them before it.
+        let old = signed.line("origin", &[None, None]);
+        let both = signed.commit_on(None, &[&start, &old[1]]);
+        signed.next("origin", good, Some(&both));
+        let red = signed.run(&REQUIRED);
+        assert_eq!(below(&red.ran).last(), Some(&&*advice("origin", &both)));
+        signed.from("origin", both.as_str());
+        let green = signed.run(&REQUIRED);
+        assert_eq!(green.ran.status, 0, "{}", green.ran.out);
+        assert!(green.line().ends_with(&left_out(5)), "{}", green.line());
     });
 }
 
@@ -154,8 +192,8 @@ fn no_command_is_offered_once_a_commit_is_named() {
                 &[None, None, None][..],
                 not_left_out as fn(&str, &CommitId) -> String,
             ),
-            (&[good, None, None], after_signed),
-            (&[None, None, good, None], after_signed),
+            (&[good, None, None], among_signed),
+            (&[None, None, good, None], among_signed),
         ] {
             let line = signed.line("origin", keys);
             let last = line.last().unwrap();
@@ -423,7 +461,7 @@ fn git_is_not_asked_about_what_is_left_out() {
     // A signature came before the one without: that is no beginning of a ledger that nobody signed.
     let red = signed.run(&REQUIRED);
     assert!(!red.ran.out.contains("git config"), "{}", red.ran.out);
-    assert!(red.ran.out.contains(&after_signed("origin", &line[2])));
+    assert!(red.ran.out.contains(&among_signed("origin", &line[2])));
     signed.from("origin", line[2].as_str());
     let looked = signed.run(&REQUIRED);
     assert_eq!(looked.ran.status, 0);

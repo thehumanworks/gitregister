@@ -29,10 +29,10 @@ pub struct Published {
 /// How the commits without a signature lie in a ledger, without those that are left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsigned {
-    /// They end with this commit, and neither it nor any commit before it has a signature.
+    /// They end with this commit, and every commit that has a signature comes after it.
     Beginning(CommitId),
-    /// A commit before this one has a signature.
-    AfterSigned(CommitId),
+    /// Not every commit that has a signature comes after this one: one is before it or beside it.
+    AmongSigned(CommitId),
     /// The user names a commit up to which this ledger needs no signature. This one is neither that commit nor before it, and no
     /// commit before it has a signature.
     NotLeftOut(CommitId),
@@ -127,7 +127,7 @@ impl Unsigned {
         let signed = commits.iter().filter(|one| one.is_signed);
         let after = reached(&children, signed.map(|one| &one.commit).collect());
         if let Some(found) = unsigned.iter().find(|commit| after.contains(*commit)) {
-            return Some(Unsigned::AfterSigned((*found).clone()));
+            return Some(Unsigned::AmongSigned((*found).clone()));
         }
         // The commit that is named is left out itself, so without one the user has named none.
         if !left_out.is_empty() {
@@ -141,12 +141,41 @@ impl Unsigned {
             let mut children = children.get(**commit).into_iter().flatten();
             !children.any(|child| all.contains(child))
         };
-        let mut last = unsigned.iter().filter(is_last);
+        let last: Vec<&CommitId> = unsigned.iter().filter(is_last).copied().collect();
+        if let Some(beside) = beside_signed(commits, &children, &last) {
+            return Some(Unsigned::AmongSigned(beside.clone()));
+        }
+        let mut last = last.iter();
         match (last.next(), last.next()) {
             (Some(last), None) => Some(Unsigned::Beginning((*last).clone())),
             _ => None,
         }
     }
+}
+
+/// The first of these commits that some signed commit does not come after. They are the last unsigned ones of a history in which
+/// no signature came before an unsigned commit.
+///
+/// It is enough to look at the signed commits without a signed parent, because every other one comes after one of those. All
+/// before such a commit is unsigned, and after a last unsigned commit there are signed ones only, so it comes after that one
+/// only as its child.
+fn beside_signed<'l>(
+    commits: &[Listed],
+    children: &Lines<'_>,
+    last: &[&'l CommitId],
+) -> Option<&'l CommitId> {
+    let signed = commits.iter().filter(|one| one.is_signed);
+    let signed: BTreeSet<&CommitId> = signed.map(|one| &one.commit).collect();
+    let first = commits.iter().filter(|one| {
+        let mut parents = one.parents.iter();
+        one.is_signed && !parents.any(|parent| signed.contains(parent))
+    });
+    let first: BTreeSet<&CommitId> = first.map(|one| &one.commit).collect();
+    let is_before_all = |commit: &CommitId| {
+        let children = children.get(commit).into_iter().flatten().copied();
+        first.is_subset(&children.collect())
+    };
+    last.iter().copied().find(|commit| !is_before_all(commit))
 }
 
 /// The parents of each commit, or its children.

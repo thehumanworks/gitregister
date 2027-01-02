@@ -205,13 +205,13 @@ pub fn below(looked: &Looked, layout: &Layout) -> Vec<String> {
     lines
 }
 
-/// What to do about the unsigned commits of a remote. A command that leaves them out is offered only when no signature came
-/// before one of them and the user has named no commit yet: to publish without a key after that is what the check is there to
-/// find.
+/// What to do about the unsigned commits of a remote. A command that leaves them out is offered only when everything signed came
+/// after them and the user has named no commit yet: to publish without a key after that, or to start the ledger anew without
+/// one, is what the check is there to find.
 fn of_unsigned((remote, how): &(String, Unsigned)) -> Option<String> {
     match how {
-        Unsigned::AfterSigned(commit) => Some(format!(
-            "  In the ledger of {remote}, {} has no signature and came after commits that have one. Ask who published it.",
+        Unsigned::AmongSigned(commit) => Some(format!(
+            "  In the ledger of {remote}, {} has no signature, and commits that have one are before it or beside it. Ask who published it.",
             commit.as_str()
         )),
         // It can be on a side branch that forks before the named commit, so it is not said to come after that one.

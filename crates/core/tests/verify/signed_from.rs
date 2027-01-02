@@ -278,10 +278,10 @@ fn without_the_setting_nothing_is_left_out() {
     });
 }
 
-// REQ-LEDGER-006: the commit that can be named for the unsigned ones is the last of them, and there is none when a signature
-// came before one of them, or when the user has named one already.
+// REQ-LEDGER-006: the commit that can be named for the unsigned ones is the last of them, and there is none when something signed
+// does not come after it, or when the user has named one already.
 #[test]
-fn unsigned_commits_are_a_beginning_when_no_signature_came_before_them() {
+fn unsigned_commits_are_a_beginning_when_everything_signed_came_after_them() {
     check(6_000, 12, world, |world| {
         let before = world.before();
         let (Ok(judged), _) = world.judge(&before, &world.from()) else {
@@ -300,16 +300,29 @@ fn unsigned_commits_are_a_beginning_when_no_signature_came_before_them() {
                 all.any(|other| before[**number][other] && world.says[other] != NotSigned)
             };
             let is_last = |last: &&usize| unsigned.iter().all(|number| before[**last][*number]);
+            // An end has no unsigned commit after it.
+            let is_end = |end: &&usize| {
+                let mut unsigned = unsigned.iter();
+                !unsigned.any(|number| number != *end && before[*number][**end])
+            };
+            let is_beside = |one: &&usize| {
+                let mut signed = history.iter().filter(|n| world.says[**n] != NotSigned);
+                signed.any(|signed| !before[*signed][**one])
+            };
+            let beside = || unsigned.iter().filter(is_end).find(is_beside);
             let how = match unsigned.iter().find(is_after) {
-                Some(after) => Some(Unsigned::AfterSigned(id(*after))),
+                Some(after) => Some(Unsigned::AmongSigned(id(*after))),
                 None if remote.from.is_some() => {
                     let first = unsigned.first();
                     first.map(|first| Unsigned::NotLeftOut(id(*first)))
                 }
-                None => {
-                    let last = unsigned.iter().find(is_last);
-                    last.map(|last| Unsigned::Beginning(id(*last)))
-                }
+                None => match beside() {
+                    Some(beside) => Some(Unsigned::AmongSigned(id(*beside))),
+                    None => {
+                        let last = unsigned.iter().find(is_last);
+                        last.map(|last| Unsigned::Beginning(id(*last)))
+                    }
+                },
             };
             expected.extend(how.map(|how| (name.to_string(), how)));
         }
@@ -344,11 +357,49 @@ fn an_unsigned_commit_that_the_named_one_does_not_leave_out_is_no_beginning() {
     assert_eq!(how(&line, &nothing, Some(2)), []);
     // The signature can be left out itself.
     let first = [Accepted, NotSigned, NotSigned];
-    assert_eq!(how(&line, &first, Some(1)), [Unsigned::AfterSigned(id(2))]);
+    assert_eq!(how(&line, &first, Some(1)), [Unsigned::AmongSigned(id(2))]);
     // The third commit forks below the named one, and a signed merge brings it in.
     let side: [&[usize]; 4] = [&[], &[0], &[0], &[1, 2]];
     let says = [NotSigned, NotSigned, NotSigned, Accepted];
     assert_eq!(how(&side, &says, Some(1)), [Unsigned::NotLeftOut(id(2))]);
+}
+
+// REQ-LEDGER-006: a start that nobody signed, joined with a ledger that has something signed, is no beginning.
+#[test]
+fn an_unsigned_start_beside_something_signed_is_no_beginning() {
+    let how = |parents: &[&[usize]], says: &[Signature]| {
+        let world = World {
+            parents: parents.iter().map(|parents| parents.to_vec()).collect(),
+            says: says.to_vec(),
+            remotes: vec![Remote {
+                head: says.len() - 1,
+                is_whole: true,
+                from: None,
+            }],
+            earlier: BTreeSet::new(),
+            is_mixed: false,
+        };
+        let (judged, _) = world.judge(&world.before(), &BTreeMap::new());
+        let unsigned = judged.unwrap().unsigned.into_iter();
+        unsigned.map(|(_, how)| how).collect::<Vec<_>>()
+    };
+    // Two commits of before, a new start, and the join.
+    let joined: [&[usize]; 4] = [&[], &[0], &[], &[2, 1]];
+    let among = [Unsigned::AmongSigned(id(2))];
+    for old in [Accepted, NotAccepted, CannotVerify] {
+        assert_eq!(how(&joined, &[old, old, NotSigned, Accepted]), among);
+        // The old ledger had a beginning of its own.
+        assert_eq!(how(&joined, &[NotSigned, old, NotSigned, Accepted]), among);
+    }
+    // A signed commit that forks below the last unsigned one.
+    let fork: [&[usize]; 4] = [&[], &[0], &[0], &[1, 2]];
+    let says = [NotSigned, Accepted, NotSigned, Accepted];
+    assert_eq!(how(&fork, &says), among);
+    // Only the join is signed, and it follows both ends: nothing signed is beside them, and no one commit has both before it.
+    let says = [NotSigned, NotSigned, NotSigned, Accepted];
+    assert_eq!(how(&joined, &says), []);
+    // The join is unsigned too, so it can be named.
+    assert_eq!(how(&joined, &[NotSigned; 4]), [Unsigned::Beginning(id(3))]);
 }
 
 // REQ-LEDGER-003: what Git could not say is no verdict of a commit.
