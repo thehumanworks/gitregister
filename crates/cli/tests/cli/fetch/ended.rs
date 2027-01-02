@@ -85,10 +85,11 @@ fn additional_checks(machine: &Disturbed, register: &str, start: &str, is_first:
     // After gc, Git's object list alone cannot reveal a crash report or an unfinished pack.
     let last = listed.iter().rposition(|path| path == &store).unwrap();
     assert_eq!(listed[last..last + root.len()], root);
-    // Only those listings and the update of the purge file separate the two Git calls.
+    // After the listings, D112 retires the session's marker, then updates the purge file.
+    // Both writes are included in the fault sweep and in the original overall call bound.
     assert_eq!(
         machine.of_git[asked + 1] - machine.of_git[asked] - 1,
-        root.len() + 1
+        root.len() + 2
     );
     extra + root.len()
 }
@@ -117,11 +118,14 @@ fn interrupt_everywhere(is_first: bool, fault: Fault, words: [&str; 2]) {
     let register = pair.here.register();
     let config = format!("{}/.git/config", pair.here.code);
     let (start, old_config) = (pair.here.dir.at("start"), fs::read(&config).unwrap());
+    let marker = format!("{register}/state/drafts/{}", session(1).id().as_str());
+    crate::write(&marker, b"");
     copy(&register, &start);
     let mut machine = Disturbed::new(&pair.here.code);
     let one = pair.fetch_on(&mut machine, 0);
     let calls = machine.calls;
     let extra = additional_checks(&machine, &register, &start, is_first);
+    assert!(!fs::exists(&marker).unwrap());
     assert!(
         (40..280).contains(&(calls - extra)),
         "{calls} including {extra} additional checks"
@@ -158,6 +162,10 @@ fn interrupt_everywhere(is_first: bool, fault: Fault, words: [&str; 2]) {
         drop(machine);
         let one = pair.fetch(0);
         assert_eq!(content(&pair), expected, "{fault:?} at {at} of {calls}");
+        assert!(
+            !fs::exists(&marker).unwrap(),
+            "{fault:?} at {at} of {calls}"
+        );
         assert!(is_enabled(&pair), "{fault:?} at {at}");
         said.push(text(&one, "fetched"));
     }

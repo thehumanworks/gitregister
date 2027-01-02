@@ -113,6 +113,15 @@
         ];
       };
 
+      # Nix builders on macOS cannot execute the setuid /bin/ps. Use the
+      # unprivileged Darwin tool for the hook and its real-process tests.
+      darwinPs =
+        pkgs:
+        lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+          substituteInPlace crates/host/src/pushing.rs \
+            --replace-fail '"/bin/ps"' '"${pkgs.darwin.ps}/bin/ps"'
+        '';
+
       # A consumer's overlay can supply its own Rust and Git. Keep one recipe
       # for that package, the default package and the executable application.
       packageFor =
@@ -121,6 +130,7 @@
           pname = "gitregister";
           version = (lib.importTOML ./Cargo.toml).workspace.package.version;
           src = rustSources;
+          postPatch = darwinPs pkgs;
           cargoLock.lockFile = ./Cargo.lock;
           cargoBuildFlags = [
             "--package"
@@ -238,6 +248,7 @@
           gate = pkgs.stdenv.mkDerivation {
             name = "gitregister-gate";
             src = gateSources;
+            postPatch = darwinPs pkgs;
             inherit (testGit pkgs) GITREGISTER_OLD_GIT GITREGISTER_TEST_OLD_GIT;
             nativeBuildInputs = toolsFor pkgs;
             GITREGISTER_DEVSHELL = "1";
